@@ -220,10 +220,12 @@ internal class HomeQuickAppsScreen(private val instrument: Instrumentation, priv
         }
         val unavailable = permission.backends[Backend.SHIZUKU_SHELL]?.status
         if (unavailable in setOf(BackendStatus.UNAVAILABLE, BackendStatus.LOST, BackendStatus.INCOMPATIBLE)) {
+            val reason = instrument.onMain { page.findViewById<View>(R.id.backend_shizuku_shell).contentDescription?.toString() }
+            check(!reason.isNullOrBlank()) { "Shizuku availability missing from its segment" }
             click { page.findViewById(R.id.backend_shizuku_shell) }
             awaitUi("unavailable Shizuku lacks feedback or displaced Standard") {
                 val feedback = page.findViewById<TextView>(R.id.active_backend)
-                feedback.isShown && feedback.text.isNotBlank() && soundAccessVisible(page, Backend.STANDARD) &&
+                feedback.isShown && feedback.text.toString() == reason && soundAccessVisible(page, Backend.STANDARD) &&
                     runtime.currentSnapshot().permissions.generation == permission.generation
             }
             result.putString("unavailable_shizuku", "manual tap explained availability and preserved Standard")
