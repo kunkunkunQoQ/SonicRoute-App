@@ -100,6 +100,20 @@ val checkSrapDisplay by tasks.registering(JavaExec::class) {
 }
 tasks.check { dependsOn(checkSrapDisplay) }
 
+val checkAppReleaseUpdate by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Checks version comparison, Android release recognition, APK matching and GitHub update errors."
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.sonicroute.core.AppReleaseUpdateCheckKt")
+}
+
 tasks.check {
-    dependsOn(checkPermissionState, checkSrapVectors, checkSrapTlsIntegration, checkSrapAliasIntegration, checkConnectionLifecycle)
+    dependsOn(
+        checkPermissionState,
+        checkSrapVectors,
+        checkSrapTlsIntegration,
+        checkSrapAliasIntegration,
+        checkConnectionLifecycle,
+        checkAppReleaseUpdate
+    )
 }

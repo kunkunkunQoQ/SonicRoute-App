@@ -56,4 +56,65 @@
             style="@style/SonicRoute.ActionButton"
             android:text="@string/media_grant" />
     </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/about_section"
+        style="@style/SonicRoute.ListGroup"
+        android:layout_marginTop="10dp">
+
+        <TextView
+            android:id="@+id/about_version"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:gravity="start|center_vertical"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="8dp"
+            android:fontFamily="sans-serif-medium"
+            android:textSize="15sp"
+            android:textColor="@color/sonic_ink" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <Button
+                android:id="@+id/about_check_update"
+                style="@style/SonicRoute.BackendButton"
+                android:drawableEnd="@drawable/ic_next"
+                android:saveEnabled="false"
+                android:text="@string/about_check_update" />
+
+            <ProgressBar
+                android:id="@+id/about_update_progress"
+                style="?android:attr/progressBarStyleSmall"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end|center_vertical"
+                android:layout_marginEnd="14dp"
+                android:indeterminateTint="?android:attr/colorAccent"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/about_update_status"
+            style="@style/SonicRoute.Body"
+            android:layout_marginHorizontal="10dp"
+            android:layout_marginBottom="4dp"
+            android:accessibilityLiveRegion="polite"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/about_view_update"
+            style="@style/SonicRoute.ActionButton"
+            android:text="@string/about_view_update"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/about_github"
+            style="@style/SonicRoute.BackendButton"
+            android:drawableEnd="@drawable/ic_next"
+            android:saveEnabled="false"
+            android:text="@string/about_github" />
+    </LinearLayout>
 </LinearLayout>

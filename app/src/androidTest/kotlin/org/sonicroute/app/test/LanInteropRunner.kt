@@ -94,6 +94,10 @@ class LanInteropRunner : Instrumentation() {
             AppearanceInterop(this, args.getString("evidence")).run()
             return
         }
+        if (args.getString("mode") == "about-updates") {
+            AboutUpdatesInterop(this, args.getString("evidence")).run()
+            return
+        }
         if (args.getString("mode") == "route") {
             NativeRouteInterop(this, args).run()
             return

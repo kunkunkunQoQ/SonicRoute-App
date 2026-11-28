@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="update_dialog_versions" type="id" />
+    <item name="update_dialog_apk" type="id" />
+    <item name="update_dialog_notes" type="id" />
+    <string name="about_version_label">Version</string>
+    <string name="about_check_update">Check for updates</string>
+    <string name="about_checking_update">Checking for updates…</string>
+    <string name="about_view_update">View update details</string>
+    <string name="about_github">GitHub</string>
+    <string name="about_update_up_to_date">You’re up to date (v%1$s).</string>
+    <string name="about_update_available_inline">Update available · v%1$s</string>
+    <string name="about_update_dialog_title">Update available</string>
+    <string name="about_update_versions">Current version: v%1$s\nLatest version: v%2$s</string>
+    <string name="about_update_apk">APK package: %1$s</string>
+    <string name="about_update_notes_heading">Release notes</string>
+    <string name="about_update_notes_empty">No release notes were provided for this version.</string>
+    <string name="about_update_download">Open download page</string>
+    <string name="about_update_close">Close</string>
+    <string name="about_update_error_network">Could not check for updates. Check your network and try again.</string>
+    <string name="about_update_error_rate_limit">GitHub API rate limit reached. Please try again later.</string>
+    <string name="about_update_error_no_android_release">No official Android release was found.</string>
+    <string name="about_update_error_no_apk">An Android release was found, but no matching APK package is attached.</string>
+    <string name="about_update_error_server">Update check failed (HTTP %1$d). Please try again later.</string>
+    <string name="about_update_error_invalid_response">Could not read update information. Please try again later.</string>
+    <string name="about_link_unavailable">No app is available to open this link.</string>
+</resources>

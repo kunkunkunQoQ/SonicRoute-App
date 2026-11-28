@@ -144,6 +144,8 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     private val automation = LocalVolumeAutomation(appContext, audioController::applyRuleVolume, ::onRulesChanged)
 
+    val appUpdates: AppUpdateController = AppUpdateController(::resolveAppVersion)
+
     private val lanController = LanServerController(
         context = appContext,
         appVersion = resolveAppVersion(),
@@ -353,6 +355,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         probeInProgress = false
         feasibilityRunner?.close()
         feasibilityRunner = null
+        appUpdates.cancelInFlight()
 
         lifecycleMachine.onUiDetached()
         appPickerOwners.clear()
@@ -970,6 +973,8 @@ class SonicRouteRuntime private constructor(context: Context) {
             }
         }
     }
+
+    fun appVersionName(): String = resolveAppVersion()
 
     private fun resolveAppVersion(): String = runCatching {
         if (Build.VERSION.SDK_INT >= 33) {

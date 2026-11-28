@@ -54,6 +54,7 @@ class MainActivity : Activity() {
     private lateinit var pcListeningPage: PcAudioListeningPage
     private lateinit var screenPage: ScreenSharingPage
     private lateinit var appearancePage: AppearancePage
+    private lateinit var aboutSection: AboutSection
     private lateinit var nativeRouteDialog: NativeAppRouteDialog
     private var restoreRouteDialog: Bundle? = null
     private var stoppedRouteDialog: Bundle? = null
@@ -126,6 +127,7 @@ class MainActivity : Activity() {
         pcListeningPage = PcAudioListeningPage(this, runtime, peerNames)
         screenPage = ScreenSharingPage(this, runtime, savedInstanceState, peerNames)
         appearancePage = AppearancePage(this, runtime::refreshAppearance)
+        aboutSection = AboutSection(this, runtime, savedInstanceState)
         runtime.refreshAppearance()
         quickApps = HomeQuickApps(this, runtime, savedInstanceState?.getBundle("quickApps"), ::showAccessMode,
             ::requestLocalOutputNotification) { nativeRouteDialog.show() }
@@ -217,6 +219,7 @@ class MainActivity : Activity() {
         started = true
         lastOutputSignature = ""
         runtime.attachUi(uiObserver)
+        aboutSection.start()
         quickApps.setVisible(activePage == R.id.nav_audio)
         stoppedQuickApps = null
         restoreRouteDialog?.let { if (activePage == R.id.nav_audio) nativeRouteDialog.show(it) }
@@ -228,6 +231,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         appearancePage.render()
+        aboutSection.renderStatic()
         runtime.refreshForeground()
         handleNotification()
     }
@@ -252,6 +256,7 @@ class MainActivity : Activity() {
         capturePage.dismissPicker()
         pcListeningPage.dismiss()
         screenPage.dismissPicker()
+        aboutSection.stop(isChangingConfigurations)
         runtime.setSharingWindowFocused(false, window.decorView)
         runtime.detachUi(uiObserver, isChangingConfigurations)
         super.onStop()
@@ -277,6 +282,7 @@ class MainActivity : Activity() {
         outState.putBoolean("previewExpanded", previewExpanded)
         outState.putBoolean("bluetoothExpanded", bluetoothExpanded)
         outState.putBoolean("notificationsRequested", notificationPermissionPrompted)
+        aboutSection.save(outState)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
