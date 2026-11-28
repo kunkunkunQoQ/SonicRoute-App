@@ -45,13 +45,15 @@
 2. 在支持 App 互联的 **Windows Full 版**打开「设备 → 连接设备 → Android」，查找附近手机，选中手机上显示的名称。
 3. 核对两端显示的 **8 位数字**，一致时分别确认。配对后，可以从手机直接收听这台电脑的声音。以后只要手机「接收」开着，回到同一网络就会尝试重连，无需开启无线调试。[电脑版与互联说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md)
 
-通过 SonicRoute App 连接时，Windows 按正在播放的手机应用显示图标。需要在电脑版固定应用、设置手机智能音量、传输文件或同步剪贴板时，请在「设备 → 连接设备 → Android」选择无线调试（ADB）。同一台手机可绑定这两种连接。[Windows 连接说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md)
+通过 SonicRoute App 连接时，Windows 按正在播放的手机应用显示图标。在 Windows 2.00 Full 的设备页打开「智能音量」，可以减小手机声音在电脑上播放时的音量突变。这个开关默认关闭，对所有通过 App 连接的手机生效。
+
+需要按手机应用分别设置智能音量、在电脑版固定应用、传输文件或同步剪贴板时，请选择已授权的无线调试或 USB 调试（ADB）。同一台手机可绑定 App 和 ADB 两种连接。[Windows 连接说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md)
 
 ## ✨ 常用功能
 
 手机连接电脑后，展开 SonicRoute 的连接通知，可直接点「听电脑声音」「共享手机声音」或「投屏」。一台电脑在线时直接使用它，多台在线时先选择目标。手机分享声音或画面时按 Android 提示选择共享范围。正在使用的按钮会变成对应的停止操作。
 
-单独用手机时也能从通知栏控制本次输出。原生切换可恢复系统输出。在两个设备上同时播放时，可以单独静音、恢复第二路音量，或停止第二路。点本地播放通知回到「声音」页。
+在两个设备上同时播放时，展开 SonicRoute 通知，点「−」或「＋」就能调第二路音量，每次调 10 个百分点。通知显示第二路实际生效的音量，也可以一键静音、恢复或停止第二路。原设备继续按原音量播放。单独切换应用输出时，通知提供「恢复系统输出」。
 
 | 想做什么 | 在哪里操作 |
 | --- | --- |
@@ -114,7 +116,7 @@ Android 10 上使用海蓝主题色的播放器和设置选项。左图为测试
 
 **手机 App 能像电脑的无线调试一样，把一个应用单独送到电脑吗？** 如果要看画面，Android 14 及以上可以在系统投屏窗口选一个应用，电脑版显示它的镜像。通过 ADB 打开应用时，电脑版还可以为它创建独立的虚拟屏并发送输入。如果只要声音，手机可按应用共享允许捕获的播放音频；应用的捕获策略和手机权限会影响结果。要把抖音从蓝牙耳机切到手机扬声器，用「声音 → 应用输出」，手机会读回抖音的实际播放设备。[屏幕共享](docs/screen-transport.md) · [Android 播放捕获说明](https://developer.android.com/media/platform/av-capture) · [手机本机应用输出](docs/native-app-routing.md)
 
-**需要 Root 或 Shizuku 吗？** 添加快捷应用、调节手机媒体音量、配对、收听电脑声音和经系统授权投屏都可以使用普通权限。切换第三方应用的输出时，在「声音」顶部点选 Shizuku Shell、Shizuku Root 或直接 Root。Shizuku 需要自行安装和启动，选择器会提示当前可用的方式。[权限与兼容性](docs/permissions.md)
+**需要 Root 或 Shizuku 吗？** 添加快捷应用、调节手机媒体音量、配对、收听电脑声音和经系统授权投屏都可以使用普通权限。切换第三方应用输出时，在「声音」顶部选择 Shizuku Shell、Shizuku Root 或直接 Root。手机会记住你的选择，包括切回普通权限。下次打开时会核实授权。若授权已撤销，恢复授权后再点一次所选方式即可。Shizuku 需自行安装和启动。[权限与兼容性](docs/permissions.md)
 
 **为什么点「在电脑播放手机声音」会出现系统投屏窗口？** Android 的播放捕获使用系统投屏授权。Android 10 至 13 提供整屏选项，Android 14 及以上还可提供单应用选项。如果系统没有告诉 SonicRoute 你选中了哪个应用，手机会再让你指定声音来源，也可以选择共享所有可录制的媒体声音。部分播放器会禁止录制其声音。[声音共享说明](docs/media-transport.md)
 
