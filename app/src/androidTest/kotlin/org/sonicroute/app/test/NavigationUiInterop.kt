@@ -35,7 +35,7 @@ internal fun soundBackendButton(backend: Backend): Int = when (backend) {
     Backend.DIRECT_ROOT -> R.id.backend_direct_root
 }
 
-internal fun soundAccessVisible(page: Activity, active: Backend): Boolean {
+internal fun soundAccessVisible(page: Activity, preferred: Backend): Boolean {
     if (page.findViewById<RadioGroup>(R.id.navigation).checkedRadioButtonId != R.id.nav_audio) return false
     val panel = page.findViewById<View>(R.id.panel_audio)
     val group = panel.findViewById<View>(R.id.backend_list) ?: return false
@@ -43,7 +43,7 @@ internal fun soundAccessVisible(page: Activity, active: Backend): Boolean {
     if (!group.isShown || !group.getGlobalVisibleRect(visible) || visible.height() + 1 < group.height) return false
     return Backend.entries.all { backend ->
         val button = group.findViewById<RadioButton>(soundBackendButton(backend))
-        button?.isShown == true && button.isChecked == (backend == active)
+        button?.isShown == true && button.isChecked == (backend == preferred)
     }
 }
 
@@ -163,7 +163,7 @@ internal fun photographNavigation(
     tap(R.id.nav_audio)
     photograph(R.id.panel_audio, R.id.nav_audio, false, "nav_audio")
     if (verifyRestore) check(instrument.onMain {
-        soundAccessVisible(current(), SonicRouteRuntime.getInstance(current()).currentSnapshot().permissions.active)
+        soundAccessVisible(current(), SonicRouteRuntime.getInstance(current()).currentSnapshot().preferredBackend)
     }) { "four permission modes missing from top of Sound" }
     tap(R.id.open_devices)
     photograph(R.id.panel_devices, R.id.nav_audio, true, "nav_devices")

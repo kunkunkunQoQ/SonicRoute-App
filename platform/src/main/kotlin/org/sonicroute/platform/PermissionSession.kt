@@ -24,15 +24,15 @@ class PermissionSession(
     private val shizuku = ShizukuAccess(canShowRequest, ::onShizukuChanged)
     private val main = Handler(Looper.getMainLooper())
     private var rootProbe: DirectRootProbe? = null
-    private var directReturn = false
+    private var directReturnUntil = 0L
     private val expireReturn = Runnable {
-        directReturn = false
+        directReturnUntil = 0L
         publish()
     }
     private var foreground = false
     private var closed = false
 
-    val awaitingAuthorization: Boolean get() = rootProbe != null || directReturn || shizuku.selectionPending
+    val awaitingAuthorization: Boolean get() = rootProbe != null || directReturnUntil != 0L || shizuku.selectionPending
 
     fun start() {
         shizuku.start()
@@ -44,15 +44,21 @@ class PermissionSession(
     }
 
     fun enterForeground() {
-        if (closed || foreground) return
+        if (closed || !canShowRequest()) return
+        val returning = !foreground
         foreground = true
         when (preference.mode) {
-            Backend.SHIZUKU_SHELL, Backend.SHIZUKU_ROOT -> shizuku.refresh()
-            Backend.DIRECT_ROOT -> if (directReturn) {
+            Backend.SHIZUKU_SHELL, Backend.SHIZUKU_ROOT -> if (returning || state.snapshot().active != preference.mode) {
+                shizuku.refresh()
+            }
+            Backend.DIRECT_ROOT -> if (directReturnUntil > SystemClock.elapsedRealtime()) {
                 clearDirectReturn()
                 state.activate(Backend.DIRECT_ROOT)
                 publish()
-            } else checkDirect(automatic = true)
+            } else if (returning || state.snapshot().active != Backend.DIRECT_ROOT) {
+                clearDirectReturn()
+                checkDirect(automatic = true)
+            }
             Backend.STANDARD -> Unit
         }
     }
@@ -117,9 +123,9 @@ class PermissionSession(
             if (closed || preference.mode != Backend.DIRECT_ROOT) return@DirectRootProbe
             preference.directResult(reading)
             state.observe(Backend.DIRECT_ROOT, reading)
-            if (foreground) state.activate(Backend.DIRECT_ROOT) else {
+            if (foreground && canShowRequest()) state.activate(Backend.DIRECT_ROOT) else {
                 // A full-screen su manager can stop the Activity before returning this exact probe's result.
-                directReturn = true
+                directReturnUntil = SystemClock.elapsedRealtime() + 5_000
                 main.postDelayed(expireReturn, 5_000)
             }
             publish()
@@ -138,14 +144,14 @@ class PermissionSession(
     }
 
     private fun clearDirectReturn() {
-        if (!directReturn) return
-        directReturn = false
+        if (directReturnUntil == 0L) return
+        directReturnUntil = 0L
         main.removeCallbacks(expireReturn)
     }
 
     private fun onShizukuChanged(shell: BackendReading, root: BackendReading) {
         if (closed) return
-        preference.observeShizuku(state, shell, root, foreground)
+        preference.observeShizuku(state, shell, root, foreground && canShowRequest())
         publish()
     }
 

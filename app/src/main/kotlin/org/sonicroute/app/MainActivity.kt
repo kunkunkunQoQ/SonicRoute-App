@@ -252,7 +252,7 @@ class MainActivity : Activity() {
         capturePage.dismissPicker()
         pcListeningPage.dismiss()
         screenPage.dismissPicker()
-        runtime.setSharingWindowFocused(false)
+        runtime.setSharingWindowFocused(false, window.decorView)
         runtime.detachUi(uiObserver, isChangingConfigurations)
         super.onStop()
     }

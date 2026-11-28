@@ -221,25 +221,37 @@ internal class HomeQuickAppsScreen(private val instrument: Instrumentation, priv
             val chips = (0 until outputs.childCount).map { outputs.getChildAt(it) }.filter { it.id == R.id.home_quick_output }
             check(chips.isNotEmpty() && chips.none { it.isEnabled || it.isSelected }) { "unverified output state" }
         }
-        val permission = instrument.onMain { runtime.currentSnapshot().permissions }
+        val initial = instrument.onMain { runtime.currentSnapshot() }
+        val permission = initial.permissions
         click { row(pkg)?.findViewWithTag(R.string.access_method) }
         awaitUi("permission action did not show the Sound selector") {
-            soundAccessVisible(page, Backend.STANDARD) && runtime.currentSnapshot().permissions.generation == permission.generation
+            soundAccessVisible(page, initial.preferredBackend) && runtime.currentSnapshot().permissions.generation == permission.generation
         }
         val unavailable = permission.backends[Backend.SHIZUKU_SHELL]?.status
-        if (unavailable in setOf(BackendStatus.UNAVAILABLE, BackendStatus.LOST, BackendStatus.INCOMPATIBLE)) {
+        if (initial.preferredBackend == Backend.STANDARD &&
+            unavailable in setOf(BackendStatus.UNAVAILABLE, BackendStatus.LOST, BackendStatus.INCOMPATIBLE)) {
             val reason = instrument.onMain { page.findViewById<View>(R.id.backend_shizuku_shell).contentDescription?.toString() }
             check(!reason.isNullOrBlank()) { "Shizuku availability missing from its segment" }
-            click { page.findViewById(R.id.backend_shizuku_shell) }
-            awaitUi("unavailable Shizuku lacks feedback or displaced Standard") {
-                val feedback = page.findViewById<TextView>(R.id.active_backend)
-                val mode = page.findViewById<TextView>(R.id.backend_shizuku_shell).text
-                val message = feedback.text.toString()
-                feedback.isShown && message.isNotBlank() && reason in setOf(message, page.getString(R.string.home_access_detail, mode, message)) &&
-                    soundAccessVisible(page, Backend.STANDARD) &&
-                    runtime.currentSnapshot().permissions.generation == permission.generation
+            try {
+                repeat(2) {
+                    click { page.findViewById(R.id.backend_shizuku_shell) }
+                    awaitUi("saved Shizuku lacks its Standard fallback") {
+                        val feedback = page.findViewById<TextView>(R.id.active_backend)
+                        val standard = page.findViewById<TextView>(R.id.backend_standard).text
+                        val current = runtime.currentSnapshot()
+                        feedback.isShown && standard in feedback.text && soundAccessVisible(page, Backend.SHIZUKU_SHELL) &&
+                            current.preferredBackend == Backend.SHIZUKU_SHELL && current.permissions.active == Backend.STANDARD &&
+                            current.permissions.generation == permission.generation
+                    }
+                }
+            } finally {
+                click { page.findViewById(R.id.backend_standard) }
             }
-            result.putString("unavailable_shizuku", "manual tap explained availability and preserved Standard")
+            awaitUi("Standard selection was not saved") {
+                soundAccessVisible(page, Backend.STANDARD) && runtime.currentSnapshot().preferredBackend == Backend.STANDARD &&
+                    !page.findViewById<View>(R.id.active_backend).isShown
+            }
+            result.putString("unavailable_shizuku", "saved Shell showed Standard fallback; retry and reset to Standard passed")
         }
     }
 

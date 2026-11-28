@@ -77,8 +77,12 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
             cleanup = {
                 ui { if (runtime.currentSnapshot().nativeAppRoute.active) runtime.restoreLocalAppRoute() }
                 check(await(6000) { ui { !runtime.currentSnapshot().nativeAppRoute.active } })
-                ui { if (runtime.currentSnapshot().permissions.active != initial.permissions.active) runtime.selectBackend(initial.permissions.active) }
-                check(await(4000) { ui { runtime.currentSnapshot().permissions.active == initial.permissions.active } })
+                ui { if (runtime.currentSnapshot().let {
+                    it.preferredBackend != initial.preferredBackend || it.permissions.active != initial.permissions.active
+                }) runtime.selectBackend(initial.preferredBackend) }
+                check(await(4000) { ui { runtime.currentSnapshot().let {
+                    it.permissions.active == initial.permissions.active && it.preferredBackend == initial.preferredBackend
+                } } })
                 mark?.delete()
             }
             ui {

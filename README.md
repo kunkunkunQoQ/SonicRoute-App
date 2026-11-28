@@ -17,16 +17,17 @@
 
 ## 🚀 安装与快速上手
 
-安卓版 1.0 支持 **Android 10 及以上**。目前本仓库提供源码，尚未发布可直接下载的正式 APK。
+安卓版 1.0 支持 **Android 10 及以上**。[下载正式版 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.0/SonicRoute-Android-v1.0.apk) · [发布说明与校验文件](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.0)
 
-1. [下载安卓源码 ZIP](https://github.com/kunkunkunQoQ/SonicRoute-App/archive/refs/heads/main.zip)，解压后用 Android Studio 打开含 `settings.gradle.kts` 的目录。
-2. 等待项目同步，选择已连接的安卓手机，运行 `app` 即可安装。也可以用下方命令生成 APK，再传到手机上安装。
-3. 打开 SonicRoute，在「声音」页调节手机媒体音量。点「音频设备」可以查看当前输出，用试听音确认声音从哪里播放。
+1. 在手机上下载并打开 APK。若系统询问安装来源，按提示允许本次安装。
+2. 打开 SonicRoute，在「声音」页调节手机媒体音量。点「音频设备」可以查看当前输出，用试听音确认声音从哪里播放。
+
+早期调试版与正式版的签名不同。已装调试版的用户可以继续使用。若要换装正式版，需要先卸载调试版，届时其本地配对和设置也会清除。
 
 <details>
 <summary>用命令行生成 APK</summary>
 
-准备 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.1，在项目根目录运行对应命令。
+[下载安卓源码](https://github.com/kunkunkunQoQ/SonicRoute-App/archive/refs/heads/main.zip)，解压后用 Android Studio 打开含 `settings.gradle.kts` 的目录。也可准备 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.1，在项目根目录运行对应命令。
 
 | 系统 | 构建命令 |
 | --- | --- |

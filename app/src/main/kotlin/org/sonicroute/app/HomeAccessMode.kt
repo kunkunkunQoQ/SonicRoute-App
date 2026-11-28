@@ -101,7 +101,7 @@ internal class HomeAccessMode(
     fun render(snapshot: PermissionSnapshot, savedMode: Backend) {
         val previous = state
         state = snapshot
-        if (preferred == savedMode && previous?.active == snapshot.active && previous.backends == snapshot.backends) return
+        if (preferred == savedMode && previous != null && previous.active == snapshot.active && previous.backends == snapshot.backends) return
         preferred = savedMode
         for ((mode, segment) in modes) {
             val chosen = mode == savedMode
@@ -138,9 +138,15 @@ internal class HomeAccessMode(
         val message = when {
             preferred != snapshot.active -> {
                 val reading = snapshot.backends.getValue(preferred)
-                val template = if (reading.status == BackendStatus.VERIFYING) R.string.home_access_checking
-                    else R.string.home_access_retry
-                activity.getString(template, modes.getValue(snapshot.active).text, detail(preferred, snapshot))
+                val current = modes.getValue(snapshot.active).text
+                val shizuku = preferred == Backend.SHIZUKU_SHELL || preferred == Backend.SHIZUKU_ROOT
+                when {
+                    reading.status == BackendStatus.NEEDS_AUTHORIZATION ->
+                        activity.getString(R.string.home_access_authorize, current, modes.getValue(preferred).text)
+                    reading.status == BackendStatus.VERIFYING || shizuku && reading.status in serviceLimitations ->
+                        activity.getString(R.string.home_access_status, current, detail(preferred, snapshot))
+                    else -> activity.getString(R.string.home_access_retry, current, detail(preferred, snapshot))
+                }
             }
             showGuide && snapshot.active == Backend.STANDARD -> activity.getString(R.string.native_route_needs_backend)
             else -> ""
@@ -182,5 +188,9 @@ internal class HomeAccessMode(
             BackendStatus.TIMED_OUT -> R.string.state_timed_out
         }
         return activity.getString(R.string.home_access_detail, name, activity.getString(label))
+    }
+
+    private companion object {
+        val serviceLimitations = setOf(BackendStatus.UNAVAILABLE, BackendStatus.LOST, BackendStatus.INCOMPATIBLE, BackendStatus.UNCHECKED)
     }
 }

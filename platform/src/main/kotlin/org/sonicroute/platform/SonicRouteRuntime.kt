@@ -365,14 +365,19 @@ class SonicRouteRuntime private constructor(context: Context) {
         reconcileResources()
     }
 
-    fun setSharingWindowFocused(value: Boolean, view: android.view.View? = null) {
-        sharingWindow = if (value && view != null) java.lang.ref.WeakReference(view) else null
-        if (value && listeners.isNotEmpty() && hasFocusedAppWindow()) permissionSession?.enterForeground()
+    fun setSharingWindowFocused(value: Boolean, view: android.view.View) {
+        if (!value) {
+            if (sharingWindow?.get() === view) sharingWindow = null
+            return
+        }
+        if (listeners.isEmpty() || !view.isAttachedToWindow || !view.hasWindowFocus()) return
+        sharingWindow = java.lang.ref.WeakReference(view)
+        permissionSession?.enterForeground()
     }
 
     private fun hasFocusedAppWindow(): Boolean = sharingWindow?.get()?.let {
         it.isAttachedToWindow && it.hasWindowFocus() && it.isShown && it.windowVisibility == android.view.View.VISIBLE &&
-            keyguard?.isDeviceLocked == false
+            keyguard?.let { !it.isDeviceLocked && !it.isKeyguardLocked } == true
     } == true
 
     fun refreshForeground() {
