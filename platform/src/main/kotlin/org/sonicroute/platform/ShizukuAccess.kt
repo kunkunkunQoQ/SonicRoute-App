@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** One Binder carries either the Shell or the Root backend. Their UID and readiness are independent. */
 internal class ShizukuAccess(
+    private val canShowRequest: () -> Boolean,
     private val onChange: (shell: BackendReading, root: BackendReading, selected: Backend?) -> Unit
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
@@ -27,6 +28,7 @@ internal class ShizukuAccess(
     @Volatile private var request: Int? = null
     private var deniedFor: IBinder? = null
     private var closed = false
+    val selectionPending: Boolean get() = wanted != null || request != null
     private val expiry = Runnable { expireRequest() }
     private val received = Shizuku.OnBinderReceivedListener { refresh() }
     private val dead = Shizuku.OnBinderDeadListener {
@@ -149,7 +151,7 @@ internal class ShizukuAccess(
             return
         }
         val intended = selected != null && selected == wanted && result.uid == expectedUid(selected)
-        if (intended && mayRequest && result.status == BackendStatus.NEEDS_AUTHORIZATION) {
+        if (intended && mayRequest && result.status == BackendStatus.NEEDS_AUTHORIZATION && canShowRequest()) {
             requestPermission(candidate, result)
             return
         }

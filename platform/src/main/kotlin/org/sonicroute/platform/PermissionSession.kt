@@ -1,6 +1,8 @@
 package org.sonicroute.platform
 
 import android.os.Process
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import org.sonicroute.core.Backend
 import org.sonicroute.core.BackendPreference
@@ -15,13 +17,22 @@ import org.sonicroute.core.PermissionState
 /** A UI or connection can own the observers. Only the unlocked phone UI can restore a choice. */
 class PermissionSession(
     private val preference: BackendPreference,
+    private val canShowRequest: () -> Boolean,
     private val onChange: (PermissionSnapshot) -> Unit
 ) : AutoCloseable {
     private val state = PermissionState(Process.myUid(), ::baselineCapabilities)
-    private val shizuku = ShizukuAccess(::onShizukuChanged)
+    private val shizuku = ShizukuAccess(canShowRequest, ::onShizukuChanged)
+    private val main = Handler(Looper.getMainLooper())
     private var rootProbe: DirectRootProbe? = null
+    private var directReturn = false
+    private val expireReturn = Runnable {
+        directReturn = false
+        publish()
+    }
     private var foreground = false
     private var closed = false
+
+    val awaitingAuthorization: Boolean get() = rootProbe != null || directReturn || shizuku.selectionPending
 
     fun start() {
         shizuku.start()
@@ -37,18 +48,17 @@ class PermissionSession(
         foreground = true
         when (preference.mode) {
             Backend.SHIZUKU_SHELL, Backend.SHIZUKU_ROOT -> shizuku.refresh()
-            Backend.DIRECT_ROOT -> checkDirect(automatic = true)
+            Backend.DIRECT_ROOT -> if (directReturn) {
+                clearDirectReturn()
+                state.activate(Backend.DIRECT_ROOT)
+                publish()
+            } else checkDirect(automatic = true)
             Backend.STANDARD -> Unit
         }
     }
 
     fun leaveForeground() {
         foreground = false
-        shizuku.cancelSelection()
-        if (rootProbe != null) {
-            cancelRoot()
-            publish()
-        }
     }
 
     fun currentSnapshot(): PermissionSnapshot = state.snapshot()
@@ -97,28 +107,40 @@ class PermissionSession(
     }
 
     private fun checkDirect(automatic: Boolean) {
-        if (rootProbe != null || !preference.startDirectCheck(automatic, SystemClock.elapsedRealtime())) return
-        if (state.snapshot().active != Backend.DIRECT_ROOT) {
+        val active = state.snapshot().active == Backend.DIRECT_ROOT
+        if (rootProbe != null || !preference.startDirectCheck(automatic, active, SystemClock.elapsedRealtime())) return
+        if (!active) {
             state.observe(Backend.DIRECT_ROOT, BackendReading(BackendStatus.VERIFYING))
         }
         rootProbe = DirectRootProbe { reading ->
             rootProbe = null
-            if (closed || !foreground || preference.mode != Backend.DIRECT_ROOT) return@DirectRootProbe
+            if (closed || preference.mode != Backend.DIRECT_ROOT) return@DirectRootProbe
             preference.directResult(reading)
             state.observe(Backend.DIRECT_ROOT, reading)
-            state.activate(Backend.DIRECT_ROOT)
+            if (foreground) state.activate(Backend.DIRECT_ROOT) else {
+                // A full-screen su manager can stop the Activity before returning this exact probe's result.
+                directReturn = true
+                main.postDelayed(expireReturn, 5_000)
+            }
             publish()
         }.also { it.start() }
         if (automatic) publish()
     }
 
     private fun cancelRoot() {
+        clearDirectReturn()
         val hadProbe = rootProbe != null
         rootProbe?.close()
         rootProbe = null
         if (hadProbe || state.snapshot().active == Backend.DIRECT_ROOT) {
             state.observe(Backend.DIRECT_ROOT, BackendReading(BackendStatus.UNCHECKED))
         }
+    }
+
+    private fun clearDirectReturn() {
+        if (!directReturn) return
+        directReturn = false
+        main.removeCallbacks(expireReturn)
     }
 
     private fun onShizukuChanged(shell: BackendReading, root: BackendReading, selected: Backend?) {

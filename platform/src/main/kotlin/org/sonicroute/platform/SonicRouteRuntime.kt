@@ -770,7 +770,8 @@ class SonicRouteRuntime private constructor(context: Context) {
             val lc = lifecycleMachine.snapshot()
 
             // A selected output and an armed preference each need backend revocation events.
-            if (lc.shouldHoldPermissionListeners || nativeAppRouting.state.active || nativeRouteRules.active) {
+            if (lc.shouldHoldPermissionListeners || nativeAppRouting.state.active || nativeRouteRules.active ||
+                permissionSession?.awaitingAuthorization == true) {
                 ensurePermissionSessionStarted()
             } else {
                 teardownPermissionSession()
@@ -803,7 +804,7 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     private fun ensurePermissionSessionStarted() {
         if (permissionSession != null) return
-        val session = PermissionSession(backendPreference, ::onPermissionsChanged)
+        val session = PermissionSession(backendPreference, ::hasFocusedAppWindow, ::onPermissionsChanged)
         permissionSession = session
         lastKnownGeneration = -1L
         session.start()
@@ -846,6 +847,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         if (lastPermissionSnapshot !== snapshot) return
         lanController.onPermissionSnapshotChanged(snapshot)
         publish()
+        if (listeners.isEmpty() && !lifecycleMachine.snapshot().uiAttached) reconcileResources()
     }
 
     private fun onLocalCapabilitiesObserved(updates: Map<Capability, CapabilityEntry>) {

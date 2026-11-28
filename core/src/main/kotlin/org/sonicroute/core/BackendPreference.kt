@@ -18,10 +18,10 @@ class BackendPreference(
         save(mode, false)
     }
 
-    fun startDirectCheck(automatic: Boolean, nowMs: Long): Boolean {
+    fun startDirectCheck(automatic: Boolean, alreadyActive: Boolean, nowMs: Long): Boolean {
         if (mode != Backend.DIRECT_ROOT) return false
         val last = lastDirectCheckMs
-        if (automatic && (!mayRecheckDirect || last != null && nowMs - last < 30_000)) return false
+        if (automatic && (!mayRecheckDirect || alreadyActive && last != null && nowMs - last < 30_000)) return false
         lastDirectCheckMs = nowMs
         // An interrupted, timed-out or refused request must not prompt again at the next launch.
         allowDirectRecheck(false)
