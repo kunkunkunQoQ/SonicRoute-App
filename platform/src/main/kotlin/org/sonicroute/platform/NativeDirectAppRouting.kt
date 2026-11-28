@@ -7,6 +7,7 @@ import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import org.sonicroute.core.AppCatalogEntry
+import org.sonicroute.core.LocalCopyGain
 import org.sonicroute.core.NativeAppRoutingPipe
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -85,27 +86,54 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
             }
             channel.soTimeout = 0
             while (!closed.get()) {
-                if (input.read() != wire.STATE) return
-                val phase = wire.text(input)
-                require(wire.acceptsResult(operation, phase))
-                val reason = wire.text(input)
-                val original = wire.ids(input)
-                val actual = wire.ids(input)
-                observer.routeState(phase, reason, original, actual)
-                if (!wire.ongoing(phase)) return
+                when (input.read()) {
+                    wire.STATE -> {
+                        val phase = wire.text(input)
+                        require(wire.acceptsResult(operation, phase))
+                        val reason = wire.text(input)
+                        val original = wire.ids(input)
+                        val actual = wire.ids(input)
+                        observer.routeState(phase, reason, original, actual)
+                        if (!wire.ongoing(phase)) return
+                    }
+                    wire.COPY_GAIN_APPLIED -> {
+                        val (target, gain) = wire.copyGain(input)
+                        require(operation == wire.COPY && target == output?.id)
+                        observer.copyGainApplied(target, gain.requestId, gain.percent)
+                    }
+                    -1 -> return
+                    else -> error("Unknown route reply")
+                }
             }
         } finally { nonce.fill(0) }
     }
 
+    fun setCopyGain(gain: LocalCopyGain): Boolean = synchronized(lock) {
+        val out = writer ?: return false
+        val target = output ?: return false
+        if (operation != NativeAppRoutingPipe.COPY || closed.get() || restoreRequested || gain.requestId <= 0) return false
+        out.writeByte(NativeAppRoutingPipe.SET_COPY_GAIN)
+        NativeAppRoutingPipe.copyGain(out, target.id, gain)
+        out.flush()
+        true
+    }
+
     fun restore() {
-        val pending = synchronized(lock) {
-            if (restoreRequested || closed.get()) return
-            restoreRequested = true
-            writer
+        try {
+            synchronized(lock) {
+                if (restoreRequested || closed.get()) return
+                restoreRequested = true
+                val pending = writer
+                if (pending != null) {
+                    pending.writeByte(NativeAppRoutingPipe.RESTORE)
+                    pending.flush()
+                    return
+                }
+            }
+        } catch (_: Exception) {
+            // Closing the owner channel releases the operation if the restore byte could not reach it.
         }
-        if (pending == null) { close(); return }
-        try { pending.writeByte(NativeAppRoutingPipe.RESTORE); pending.flush() }
-        catch (_: Exception) { close() }
+        close()
     }
 
     override fun close() {

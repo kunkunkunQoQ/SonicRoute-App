@@ -1,0 +1,182 @@
+package org.sonicroute.app
+
+import android.app.Activity
+import android.content.Context
+import android.util.AttributeSet
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.RadioButton
+import android.widget.ScrollView
+import android.widget.TextView
+import org.sonicroute.core.Backend
+import org.sonicroute.core.BackendStatus
+import org.sonicroute.core.PermissionSnapshot
+
+/** The permission session owns the checked state, including while an authorization dialog is open. */
+internal class AccessSegment(context: Context, attrs: AttributeSet) : RadioButton(context, attrs) {
+    override fun toggle() = Unit
+}
+
+/** Fit four, two, or one segments per line using their translated labels at the current font scale. */
+internal class AccessSegments(context: Context, attrs: AttributeSet) : ViewGroup(context, attrs) {
+    private var columns = 1
+    private val cellWidths = IntArray(4)
+    private val rowHeights = IntArray(4)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val available = (width - paddingLeft - paddingRight).coerceAtLeast(0)
+        val unspecified = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        for (i in 0 until childCount) getChildAt(i).measure(unspecified, unspecified)
+
+        columns = childCount
+        while (true) {
+            cellWidths.fill(0)
+            for (i in 0 until childCount) {
+                val c = i % columns
+                cellWidths[c] = maxOf(cellWidths[c], getChildAt(i).measuredWidth)
+            }
+            if (cellWidths.sum() <= available || columns == 1) break
+            columns /= 2
+        }
+        if (columns == 1) cellWidths[0] = available
+        val extra = available - cellWidths.sum()
+        for (c in 0 until columns) cellWidths[c] += extra / columns + if (c < extra % columns) 1 else 0
+
+        rowHeights.fill(0)
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            child.measure(MeasureSpec.makeMeasureSpec(cellWidths[i % columns], MeasureSpec.EXACTLY), unspecified)
+            rowHeights[i / columns] = maxOf(rowHeights[i / columns], child.measuredHeight)
+        }
+        setMeasuredDimension(width, resolveSize(paddingTop + rowHeights.sum() + paddingBottom, heightMeasureSpec))
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        var x = 0
+        var y = paddingTop
+        for (i in 0 until childCount) {
+            val c = i % columns
+            val width = cellWidths[c]
+            val height = rowHeights[i / columns]
+            val childLeft = if (layoutDirection == LAYOUT_DIRECTION_RTL) right - left - paddingRight - x - width
+                else paddingLeft + x
+            getChildAt(i).layout(childLeft, y, childLeft + width, y + height)
+            x += width
+            if (c == columns - 1) { x = 0; y += height }
+        }
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.collectionInfo = AccessibilityNodeInfo.CollectionInfo.obtain(
+            (childCount + columns - 1) / columns, columns, false, AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE)
+    }
+}
+
+internal class HomeAccessMode(private val activity: Activity, private val select: (Backend) -> Unit) {
+    private val modes = mapOf(
+        Backend.STANDARD to activity.findViewById<AccessSegment>(R.id.backend_standard),
+        Backend.SHIZUKU_SHELL to activity.findViewById<AccessSegment>(R.id.backend_shizuku_shell),
+        Backend.SHIZUKU_ROOT to activity.findViewById<AccessSegment>(R.id.backend_shizuku_root),
+        Backend.DIRECT_ROOT to activity.findViewById<AccessSegment>(R.id.backend_direct_root)
+    )
+    private val status = activity.findViewById<TextView>(R.id.active_backend)
+    private var state: PermissionSnapshot? = null
+    private var inspected: Backend? = null
+    private var showGuide = false
+
+    init {
+        for ((mode, segment) in modes) segment.setOnClickListener {
+            val snapshot = state ?: return@setOnClickListener
+            val cancelRequest = mode == Backend.STANDARD && inspected != null
+            inspected = mode.takeUnless { it == snapshot.active }
+            showGuide = false
+            if (canSelect(mode, snapshot) && (mode != snapshot.active || cancelRequest)) select(mode)
+            showStatus()
+        }
+    }
+
+    fun render(snapshot: PermissionSnapshot) {
+        val previous = state
+        state = snapshot
+        if (previous?.active == snapshot.active && previous.backends == snapshot.backends) return
+        if (inspected == null && previous != null && previous.active != Backend.STANDARD && previous.active != snapshot.active &&
+            snapshot.backends.getValue(previous.active).status != BackendStatus.READY) inspected = previous.active
+        if (snapshot.active == inspected) { inspected = null; showGuide = false }
+        for ((mode, segment) in modes) {
+            val active = mode == snapshot.active
+            segment.isChecked = active
+            segment.isActivated = active
+            segment.isSelected = active
+            segment.setTextColor(activity.getColor(when {
+                active -> R.color.sonic_accent
+                canSelect(mode, snapshot) -> R.color.sonic_ink
+                else -> R.color.sonic_secondary
+            }))
+            segment.contentDescription = if (active) segment.text else detail(mode, snapshot)
+        }
+        showStatus()
+    }
+
+    fun reveal() {
+        showGuide = true
+        inspected = null
+        showStatus()
+        val scroll = activity.findViewById<ScrollView>(R.id.content_scroll)
+        scroll.post {
+            if (!status.isShown && !modes.getValue(Backend.STANDARD).isShown) return@post
+            scroll.smoothScrollTo(0, 0)
+            val selected = modes[state?.active] ?: return@post
+            if (!selected.isInTouchMode) selected.requestFocus()
+        }
+    }
+
+    private fun showStatus() {
+        val snapshot = state ?: return
+        val requested = inspected ?: snapshot.backends.entries.firstOrNull { it.value.status == BackendStatus.VERIFYING }?.key
+        val message = when {
+            requested != null -> detail(requested, snapshot)
+            showGuide && snapshot.active == Backend.STANDARD -> activity.getString(R.string.native_route_needs_backend)
+            else -> ""
+        }
+        if (status.text.toString() != message) status.text = message
+        status.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun canSelect(mode: Backend, snapshot: PermissionSnapshot) = when (snapshot.backends.getValue(mode).status) {
+        BackendStatus.VERIFYING, BackendStatus.INCOMPATIBLE -> false
+        BackendStatus.UNCHECKED, BackendStatus.UNAVAILABLE, BackendStatus.LOST -> mode == Backend.DIRECT_ROOT
+        else -> true
+    }
+
+    private fun detail(mode: Backend, snapshot: PermissionSnapshot): String {
+        val name = modes.getValue(mode).text
+        val reading = snapshot.backends.getValue(mode)
+        if (mode == Backend.SHIZUKU_SHELL || mode == Backend.SHIZUKU_ROOT) {
+            val other = if (mode == Backend.SHIZUKU_SHELL) Backend.SHIZUKU_ROOT else Backend.SHIZUKU_SHELL
+            when (reading.status) {
+                BackendStatus.UNAVAILABLE, BackendStatus.LOST -> return if (snapshot.backends.getValue(other).uid != null)
+                    activity.getString(R.string.home_access_other, modes.getValue(other).text)
+                else activity.getString(R.string.home_access_stopped, name)
+                BackendStatus.INCOMPATIBLE -> return activity.getString(R.string.home_access_incompatible)
+                BackendStatus.UNCHECKED -> return activity.getString(R.string.home_access_unknown)
+                else -> Unit
+            }
+        }
+        val label = when (reading.status) {
+            BackendStatus.UNCHECKED -> R.string.state_unchecked
+            BackendStatus.UNAVAILABLE -> R.string.state_unavailable
+            BackendStatus.INCOMPATIBLE -> R.string.state_incompatible
+            BackendStatus.NEEDS_AUTHORIZATION -> R.string.state_needs_auth
+            BackendStatus.VERIFYING -> R.string.state_verifying
+            BackendStatus.READY -> R.string.state_ready
+            BackendStatus.DENIED -> R.string.state_denied
+            BackendStatus.LOST -> R.string.state_lost
+            BackendStatus.FAILED -> R.string.state_failed
+            BackendStatus.TIMED_OUT -> R.string.state_timed_out
+        }
+        return activity.getString(R.string.home_access_detail, name, activity.getString(label))
+    }
+}

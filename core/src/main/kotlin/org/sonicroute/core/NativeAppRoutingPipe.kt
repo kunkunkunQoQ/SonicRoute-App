@@ -15,6 +15,8 @@ object NativeAppRoutingPipe {
     const val STATE = 3
     const val OBSERVE = 4
     const val COPY = 5
+    const val SET_COPY_GAIN = 6
+    const val COPY_GAIN_APPLIED = 7
     const val LEASE_MS = 300000L
     const val PLAYBACK_WAIT_MS = 30000L
     val phases = setOf("waiting_playback", "verified", "copy_verified", "released", "restored", "observed", "error")
@@ -57,5 +59,17 @@ object NativeAppRoutingPipe {
         val count = input.readUnsignedByte()
         require(count <= 32)
         return IntArray(count) { input.readInt().also { require(it > 0) } }
+    }
+
+    fun copyGain(out: DataOutputStream, targetId: Int, gain: LocalCopyGain) {
+        require(targetId > 0)
+        out.writeInt(targetId)
+        out.writeLong(gain.requestId)
+        out.writeByte(gain.percent)
+    }
+
+    fun copyGain(input: DataInputStream): Pair<Int, LocalCopyGain> {
+        val targetId = input.readInt().also { require(it > 0) }
+        return targetId to LocalCopyGain(input.readLong(), input.readUnsignedByte())
     }
 }

@@ -1,0 +1,28 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/home_access_mode" style="@style/SonicRoute.Column"
+    android:layout_marginBottom="12dp">
+
+    <TextView style="@style/SonicRoute.SectionTitle"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginStart="2dp" android:layout_marginBottom="5dp"
+        android:text="@string/access_method" android:textSize="14sp"
+        android:accessibilityHeading="true" />
+
+    <org.sonicroute.app.AccessSegments
+        android:id="@+id/backend_list" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:padding="3dp"
+        android:background="@drawable/home_access_track">
+        <org.sonicroute.app.AccessSegment android:id="@+id/backend_standard"
+            style="@style/SonicRoute.AccessSegment" android:text="@string/backend_standard" />
+        <org.sonicroute.app.AccessSegment android:id="@+id/backend_shizuku_shell"
+            style="@style/SonicRoute.AccessSegment" android:text="@string/backend_shizuku_shell" />
+        <org.sonicroute.app.AccessSegment android:id="@+id/backend_shizuku_root"
+            style="@style/SonicRoute.AccessSegment" android:text="@string/backend_shizuku_root" />
+        <org.sonicroute.app.AccessSegment android:id="@+id/backend_direct_root"
+            style="@style/SonicRoute.AccessSegment" android:text="@string/backend_direct_root" />
+    </org.sonicroute.app.AccessSegments>
+
+    <TextView android:id="@+id/active_backend" style="@style/SonicRoute.Body"
+        android:paddingHorizontal="4dp" android:paddingVertical="3dp"
+        android:accessibilityLiveRegion="polite" android:visibility="gone" />
+</LinearLayout>

@@ -1,0 +1,10 @@
+<resources>
+    <string name="quick_no_more_apps">No more apps to add.</string>
+    <string name="quick_launch_app">Open app</string>
+    <string name="quick_app_unavailable">This app is no longer available in this profile.</string>
+    <string name="quick_shared_identity">Android cannot route this app separately.</string>
+    <string name="quick_other_route">Another app has an active output.</string>
+    <string name="quick_manage_active">Manage active output</string>
+    <string name="quick_reading_output">Checking the current output…</string>
+    <string name="quick_gain_unavailable">This output’s volume is no longer available.</string>
+</resources>

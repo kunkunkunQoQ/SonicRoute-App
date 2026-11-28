@@ -39,11 +39,12 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
         var page: Activity? = null
         try {
             val copy = args.getString("operation") == "local-copy"
+            val scenario = args.getString("scenario") ?: "allow"
             val pkg = if (copy) instrument.context.packageName else requireNotNull(args.getString("player")).also {
                 require(it in setOf("bin.mt.plus", "cn.wenyu.bodian"))
             }
             val requestedTarget = args.getString("target")
-            val useSourcePort = copy && args.getString("scenario") in setOf("same_output", "backend_denied", "idle_cancel")
+            val useSourcePort = copy && scenario in setOf("same_output", "backend_denied", "idle_cancel", "home_output")
             val targetId = if (useSourcePort && requestedTarget == null) 0
                 else requireNotNull(requestedTarget).toInt().also { require(it > 0) }
             val backend = when (args.getString("backend")) {
@@ -58,7 +59,7 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
             }
             val monitor = instrument.addMonitor(MainActivity::class.java.name, null, false)
             status("launch", "ready")
-            val activity = requireNotNull(instrument.waitForMonitorWithTimeout(monitor, 25_000))
+            val activity = requireNotNull(instrument.waitForMonitorWithTimeout(monitor, 25_000) as? MainActivity)
             page = activity
             instrument.removeMonitor(monitor)
             instrument.waitForIdleSync()
@@ -76,26 +77,23 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
                 ui { if (runtime.currentSnapshot().nativeAppRoute.active) runtime.restoreLocalAppRoute() }
                 check(await(6000) { ui { !runtime.currentSnapshot().nativeAppRoute.active } })
                 ui { if (runtime.currentSnapshot().permissions.active != initial.permissions.active) runtime.selectBackend(initial.permissions.active) }
+                check(await(4000) { ui { runtime.currentSnapshot().permissions.active == initial.permissions.active } })
                 mark?.delete()
             }
             ui {
-                press(R.id.nav_settings)
-                if (!activity.findViewById<View>(R.id.backend_list).isShown) press(R.id.backend_options)
-                press(when (backend) {
-                    Backend.SHIZUKU_ROOT -> R.id.backend_shizuku_root
-                    Backend.SHIZUKU_SHELL -> R.id.backend_shizuku_shell
-                    else -> R.id.backend_direct_root
-                })
+                press(R.id.nav_audio)
+                press(soundBackendButton(backend))
             }
             check(await(20_000) { ui { runtime.currentSnapshot().permissions.let { it.active == backend && it.backends[backend]?.status == BackendStatus.READY } } })
-            ui { press(R.id.nav_audio) }
             stage = "catalog"
             check(ui { runtime.currentSnapshot().audio.catalogState == org.sonicroute.platform.LauncherCatalogState.IDLE })
-            ui { press(R.id.native_app_route) }
-            check(await(8000) { ui { runtime.currentSnapshot().audio.appCatalog.entries.any { it.packageName == pkg } } })
+            if (!copy || scenario != "home_output") {
+                ui { press(R.id.native_app_route) }
+                check(await(8000) { ui { runtime.currentSnapshot().audio.appCatalog.entries.any { it.packageName == pkg } } })
+            }
             if (copy) {
                 stage = "local-copy"
-                LocalCopyInterop(instrument, runtime).run(args.getString("scenario") ?: "allow", pkg, targetId, result)
+                LocalCopyInterop(instrument, runtime, activity).run(scenario, pkg, targetId, result)
                 result.putString("interop", "passed")
                 return
             }

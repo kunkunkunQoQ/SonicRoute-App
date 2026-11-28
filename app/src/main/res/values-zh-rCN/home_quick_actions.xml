@@ -1,0 +1,10 @@
+<resources>
+    <string name="quick_no_more_apps">没有更多可添加的应用。</string>
+    <string name="quick_launch_app">打开应用</string>
+    <string name="quick_app_unavailable">此应用在当前用户下已不可用。</string>
+    <string name="quick_shared_identity">Android 无法单独切换此应用的输出。</string>
+    <string name="quick_other_route">另一个应用正在使用自选输出。</string>
+    <string name="quick_manage_active">管理正在使用的输出</string>
+    <string name="quick_reading_output">正在读取当前输出…</string>
+    <string name="quick_gain_unavailable">此输出的音量已不可调。</string>
+</resources>

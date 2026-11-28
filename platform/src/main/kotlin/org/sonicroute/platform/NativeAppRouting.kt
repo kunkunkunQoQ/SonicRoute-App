@@ -16,6 +16,8 @@ import moe.shizuku.server.IShizukuService
 import org.sonicroute.core.AppCatalogEntry
 import org.sonicroute.core.Backend
 import org.sonicroute.core.BackendStatus
+import org.sonicroute.core.LocalCopyGain
+import org.sonicroute.core.LocalCopyGainRequests
 import org.sonicroute.core.NativeAppRoutingPipe
 import org.sonicroute.core.PermissionSnapshot
 import rikka.shizuku.Shizuku
@@ -29,7 +31,9 @@ data class NativeAppRoutingState(
     val targetId: Int = 0,
     val originalDeviceIds: List<Int> = emptyList(),
     val actualDeviceIds: List<Int> = emptyList(),
-    val isLocalCopy: Boolean = false
+    val isLocalCopy: Boolean = false,
+    val copyGainPercent: Int? = null,
+    val copyGainPending: Boolean = false
 ) {
     val active: Boolean get() = phase in setOf("applying", "copying", "waiting_playback", "verified", "copy_verified", "restoring")
 }
@@ -53,13 +57,14 @@ internal class NativeAppRouting(private val context: Context, private val change
         start(app, output, snapshot, savedSigner)
     }
 
-    fun playCopy(app: AppCatalogEntry, output: NativeAppOutput, snapshot: PermissionSnapshot) {
-        start(app, output, snapshot, null, localCopy = true)
+    fun playCopy(app: AppCatalogEntry, output: NativeAppOutput, snapshot: PermissionSnapshot, savedSigner: String? = null) {
+        start(app, output, snapshot, savedSigner, localCopy = true)
     }
 
-    fun readOutput(app: AppCatalogEntry, snapshot: PermissionSnapshot) {
-        if (binding?.let { it.output == null && it.app.packageName == app.packageName && it.app.uid == app.uid } == true) return
-        start(app, null, snapshot, null)
+    fun readOutput(app: AppCatalogEntry, snapshot: PermissionSnapshot, savedSigner: String? = null) {
+        if (binding?.let { it.output == null && it.app.packageName == app.packageName && it.app.uid == app.uid &&
+                (savedSigner == null || it.signer == savedSigner) } == true) return
+        start(app, null, snapshot, savedSigner)
     }
 
     fun cancelRead() {
@@ -116,11 +121,33 @@ internal class NativeAppRouting(private val context: Context, private val change
         if (api == null && b.direct == null) { finish(b, "released", "operation_canceled"); return }
         main.removeCallbacks(b.timeout)
         main.postDelayed(b.timeout, 5000L)
-        update(state.copy(phase = "restoring", reason = ""))
+        b.clearGain(keepLatest = false)
+        update(state.copy(phase = "restoring", reason = "", copyGainPercent = null, copyGainPending = false))
         try {
             val direct = b.direct
             if (direct != null) direct.restore() else api?.restoreRoute(b.observer)
         } catch (_: Exception) { finish(b, "released", "backend_closed") }
+    }
+
+    /** Returns whether the command was accepted. Only the target track's playback-head reply changes the displayed gain. */
+    fun setCopyGain(packageName: String, percent: Int): Boolean {
+        val b = binding ?: return false
+        val output = b.output ?: return false
+        if (percent !in 0..100 || b.operation != NativeAppRoutingPipe.COPY || !b.connected || b.app.packageName != packageName ||
+            state.phase != "copy_verified" || state.copyGainPercent == null || state.actualDeviceIds.singleOrNull() != output.id) return false
+        if (!b.gains.awaitingReply && b.backend != Backend.DIRECT_ROOT && !shizukuGranted(b.backend)) {
+            finish(b, "released", "routing_permission_required")
+            return false
+        }
+        val gain = b.gains.request(percent) ?: return true
+        return try {
+            val direct = b.direct
+            if (direct != null) check(direct.setCopyGain(gain))
+            else requireNotNull(b.api).setCopyGain(packageName, output.id, gain.requestId, gain.percent, b.observer)
+            main.postDelayed(b.gainTimeout, 4000)
+            if (!state.copyGainPending) update(state.copy(copyGainPending = true))
+            true
+        } catch (_: Exception) { finish(b, "released", "backend_closed"); false }
     }
 
     private fun ready(s: PermissionSnapshot): Boolean {
@@ -164,11 +191,40 @@ internal class NativeAppRouting(private val context: Context, private val change
                 .daemon(false).apply {
                     if (output == null) tag("read-" + java.util.UUID.randomUUID()).processNameSuffix("app_route_read")
                     else processNameSuffix("app_route")
-                }.debuggable(false).version(3)
+                }.debuggable(false).version(4)
         }
         var api: INativeAppRouting? = null
         var direct: NativeDirectAppRouting? = null
         var connected = false
+        val gains = LocalCopyGainRequests()
+        val gainTimeout = Runnable {
+            if (gains.awaitingReply) finish(this, "error", "copy_output_unverified")
+        }
+        fun clearGain(keepLatest: Boolean) {
+            main.removeCallbacks(gainTimeout)
+            gains.clearPending(keepLatest)
+        }
+
+        private fun confirmGain(target: Int, requestId: Long, percent: Int) {
+            if (binding !== this || state.phase != "copy_verified") return
+            if (operation != NativeAppRoutingPipe.COPY || output?.id != target || state.actualDeviceIds.singleOrNull() != target ||
+                percent !in 0..100 || requestId < 0) {
+                finish(this, "error", "backend_invalid_result")
+                return
+            }
+            val accepted = try { gains.confirm(LocalCopyGain(requestId, percent)) } catch (_: IllegalArgumentException) {
+                finish(this, "error", "backend_invalid_result")
+                return
+            }
+            if (!accepted) return
+            if (backend != Backend.DIRECT_ROOT && !shizukuGranted(backend)) { finish(this, "released", "routing_permission_required"); return }
+            main.removeCallbacks(gainTimeout)
+            val next = gains.takeQueued()
+            val confirmed = state.copy(copyGainPercent = percent, copyGainPending = next != null)
+            if (state != confirmed) update(confirmed)
+            if (next != null && binding === this) setCopyGain(app.packageName, next)
+        }
+
         val timeout = Runnable { finish(this, "error", when {
             state.phase == "restoring" -> "release_readback_unavailable"
             !connected -> "backend_connection_timed_out"
@@ -177,6 +233,9 @@ internal class NativeAppRouting(private val context: Context, private val change
             else -> "target_readback_failed"
         }) }
         val observer = object : INativeAppRouteObserver.Stub() {
+            override fun copyGainApplied(targetDeviceId: Int, requestId: Long, percent: Int) {
+                main.post { confirmGain(targetDeviceId, requestId, percent) }
+            }
             override fun routeState(phase: String, reason: String, originalDeviceIds: IntArray, actualDeviceIds: IntArray) { main.post {
                 if (binding !== this@Binding) return@post
                 if (!NativeAppRoutingPipe.acceptsResult(operation, phase)) {
@@ -191,11 +250,12 @@ internal class NativeAppRouting(private val context: Context, private val change
                     return@post
                 }
                 val readback = state.copy(phase = phase, reason = reason, originalDeviceIds = originalDeviceIds.toList(),
-                    actualDeviceIds = actualDeviceIds.toList())
+                    actualDeviceIds = actualDeviceIds.toList(), copyGainPercent = null, copyGainPending = false)
                 when (phase) {
                     "waiting_playback" -> if (output != null && (state.phase == "applying" || state.phase == "copying" ||
                         operation == NativeAppRoutingPipe.COPY && state.phase == "copy_verified")) {
                         main.removeCallbacks(timeout)
+                        clearGain(keepLatest = true)
                         main.postDelayed(timeout, NativeAppRoutingPipe.PLAYBACK_WAIT_MS + 5000)
                         update(readback.copy(actualDeviceIds = emptyList()))
                     }
@@ -240,6 +300,7 @@ internal class NativeAppRouting(private val context: Context, private val change
         if (binding !== b) return
         binding = null
         main.removeCallbacks(b.timeout)
+        b.clearGain(keepLatest = false)
         b.packageReceiver?.let { runCatching { context.unregisterReceiver(it) } }
         // The app may lose contact with Shizuku while its private user service is still reachable.
         // Release only this observer's operation over that service's own binder as well.
@@ -249,7 +310,7 @@ internal class NativeAppRouting(private val context: Context, private val change
         else runCatching { Shizuku.unbindUserService(b.args, b, true) }
         b.direct = null
         b.api = null
-        update(result)
+        update(result.copy(copyGainPercent = null, copyGainPending = false))
     }
 
     private fun update(next: NativeAppRoutingState) { state = next; changed() }

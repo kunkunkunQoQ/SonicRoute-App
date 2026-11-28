@@ -2,13 +2,36 @@ package org.sonicroute.app.test
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.widget.RadioButton
 import android.widget.RadioGroup
 import org.sonicroute.app.MainActivity
 import org.sonicroute.app.R
+import org.sonicroute.core.Backend
+import org.sonicroute.platform.SonicRouteRuntime
+
+internal fun soundBackendButton(backend: Backend): Int = when (backend) {
+    Backend.STANDARD -> R.id.backend_standard
+    Backend.SHIZUKU_SHELL -> R.id.backend_shizuku_shell
+    Backend.SHIZUKU_ROOT -> R.id.backend_shizuku_root
+    Backend.DIRECT_ROOT -> R.id.backend_direct_root
+}
+
+internal fun soundAccessVisible(page: Activity, active: Backend): Boolean {
+    if (page.findViewById<RadioGroup>(R.id.navigation).checkedRadioButtonId != R.id.nav_audio) return false
+    val panel = page.findViewById<View>(R.id.panel_audio)
+    val group = panel.findViewById<View>(R.id.backend_list) ?: return false
+    val visible = Rect()
+    if (!group.isShown || !group.getGlobalVisibleRect(visible) || visible.height() + 1 < group.height) return false
+    return Backend.entries.all { backend ->
+        val button = group.findViewById<RadioButton>(soundBackendButton(backend))
+        button?.isShown == true && button.isChecked == (backend == active)
+    }
+}
 
 internal class NavigationUiInterop(private val instrument: Instrumentation, private val evidence: String?) {
     fun run() {
@@ -59,6 +82,9 @@ internal fun photographNavigation(
     }
     tap(R.id.nav_audio)
     photograph(R.id.panel_audio, R.id.nav_audio, false, "nav_audio")
+    if (verifyRestore) check(instrument.onMain {
+        soundAccessVisible(current(), SonicRouteRuntime.getInstance(current()).currentSnapshot().permissions.active)
+    }) { "four permission modes missing from top of Sound" }
     tap(R.id.open_devices)
     photograph(R.id.panel_devices, R.id.nav_audio, true, "nav_devices")
     if (verifyRestore) {
@@ -71,6 +97,11 @@ internal fun photographNavigation(
     photograph(R.id.panel_pc, R.id.nav_pc, false, "nav_pc")
     tap(R.id.nav_settings)
     photograph(R.id.panel_settings, R.id.nav_settings, false, "nav_settings")
+    if (verifyRestore) check(instrument.onMain {
+        val settings = current().findViewById<View>(R.id.panel_settings)
+        settings.findViewById<View>(R.id.owned_audio_focus)?.isShown == true &&
+            settings.findViewById<View>(R.id.media_share)?.isShown == true && settings.findViewById<View>(R.id.backend_list) == null
+    }) { "Settings controls require an extra disclosure" }
     tap(R.id.open_rules)
     photograph(R.id.panel_rules, R.id.nav_settings, true, "nav_rules")
     tap(R.id.page_back)

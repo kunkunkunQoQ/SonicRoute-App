@@ -1,0 +1,14 @@
+<resources>
+    <string name="home_quick_title">快捷应用</string>
+    <string name="home_quick_add_app">添加应用</string>
+    <string name="home_quick_empty_hint">添加应用后，可在这里选择它的播放设备。</string>
+    <string name="home_quick_remove_app">取消固定</string>
+    <string name="home_quick_remove_named">取消固定%1$s</string>
+    <string name="home_quick_system_default">系统默认</string>
+    <string name="home_quick_app_unavailable">应用不可用</string>
+    <string name="home_quick_copy_volume">附加输出音量</string>
+    <string name="home_quick_setting_volume">正在调整音量…</string>
+    <string name="home_quick_volume_named">%1$s · %2$s</string>
+    <string name="home_quick_mute_named">静音%1$s · %2$s</string>
+    <string name="home_quick_unmute_named">取消静音%1$s · %2$s</string>
+</resources>

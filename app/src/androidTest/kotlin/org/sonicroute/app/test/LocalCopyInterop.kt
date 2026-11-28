@@ -2,6 +2,7 @@ package org.sonicroute.app.test
 
 import android.app.Instrumentation
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.net.Uri
 import android.os.Bundle
@@ -13,16 +14,19 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
+import org.sonicroute.app.MainActivity
 import org.sonicroute.app.R
 import org.sonicroute.core.Backend
 import org.sonicroute.core.NativeAppRoutingPipe
+import org.sonicroute.platform.HomeQuickAppStore
+import org.sonicroute.platform.NativeAppOutput
 import org.sonicroute.platform.NativeAppRoutingState
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Optional device test. The test APK owns the source track. The product UID owns the competing tone. */
-internal class LocalCopyInterop(private val instrument: Instrumentation, private val runtime: SonicRouteRuntime) {
+internal class LocalCopyInterop(private val instrument: Instrumentation, private val runtime: SonicRouteRuntime, private val page: MainActivity) {
     private fun view(id: Int): View? = WindowInspector.getGlobalWindowViews().asSequence()
         .mapNotNull { it.findViewById<View>(id) }.firstOrNull { it.isShown }
 
@@ -43,7 +47,7 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
     }
 
     fun run(scenario: String, pkg: String, targetId: Int, result: Bundle) {
-        require(scenario in setOf("allow", "silent", "protected", "system_only", "cancel", "idle_cancel", "revoke", "disconnect", "same_output", "backend_denied"))
+        require(scenario in setOf("allow", "silent", "protected", "system_only", "cancel", "idle_cancel", "revoke", "disconnect", "same_output", "backend_denied", "home_output"))
         val sameOutput = scenario == "same_output"
         val backendDenied = scenario == "backend_denied"
         val idleCancel = scenario == "idle_cancel"
@@ -63,7 +67,7 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
             fun sample(method: String, arg: String? = null) = checkNotNull(client.call(method, arg, null))
             val signal = when (scenario) {
                 "protected", "system_only" -> scenario
-                "allow", "disconnect", "same_output", "backend_denied", "idle_cancel" -> "tone"
+                "allow", "disconnect", "same_output", "backend_denied", "idle_cancel", "home_output" -> "tone"
                 else -> "silent"
             }
             val source = sample("start", signal)
@@ -80,7 +84,7 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
             await("source_inactive") { sample("read").let { it.getInt("head") > 0 && it.getInt("output") > 0 } }
             val before = sample("read")
             val sourcePort = before.getInt("output")
-            val requestedPort = if (sameOutput || backendDenied || idleCancel) {
+            val requestedPort = if (sameOutput || backendDenied || idleCancel || scenario == "home_output") {
                 check(targetId == 0 || targetId == sourcePort) { "target_must_be_current_source_output" }
                 sourcePort
             } else {
@@ -96,6 +100,14 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
                 val after = sample("read")
                 check(after.getInt("session") == session && after.getInt("output") == sourcePort)
                 await("original_track_stalled", 2000) { sample("read").getInt("head") != after.getInt("head") }
+            }
+            if (scenario == "home_output") {
+                val target = instrument.onMain { runtime.nativeAppOutputs().single { it.id == requestedPort } }
+                selectHomeOutput(pkg, uid, target)
+                requireSourceContinues()
+                result.putString("routeReason", "already_on_output")
+                result.putString("homeOutput", "added source from picker, confirmed original physical output before and after chip tap, removed test pin")
+                return
             }
             if (idleCancel) check(!sample("stop").containsKey("session"))
             if (negativeControl) {
@@ -176,11 +188,33 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
                     sample("read").getInt("head") != during.getInt("head") && route().phase == "copy_verified"
                 }
                 check(instrument.onMain { rows(R.id.route_output).filterIsInstance<RadioButton>().none { it.isChecked } })
-                if (scenario == "allow") stopThroughUi() else {
+                if (scenario == "allow") {
+                    val audio = instrument.targetContext.getSystemService(AudioManager::class.java)
+                    val systemVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    await("initial_copy_gain_missing") { route().let { it.copyGainPercent == 100 && !it.copyGainPending } }
+                    instrument.onMain {
+                        check(!runtime.setLocalCopyGain(instrument.targetContext.packageName, 15))
+                        check(!runtime.setLocalCopyGain(pkg, 101))
+                    }
+                    for (gain in listOf(37, 0, 37)) {
+                        instrument.onMain { check(runtime.setLocalCopyGain(pkg, gain)) }
+                        await("copy_gain_unconfirmed_$gain") { route().let {
+                            it.phase == "copy_verified" && it.actualDeviceIds == listOf(target.id) &&
+                                it.copyGainPercent == gain && !it.copyGainPending
+                        } }
+                        requireSourceContinues()
+                        check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) == systemVolume)
+                    }
+                    stopThroughUi()
+                } else {
                     instrument.sendStatus(1, Bundle().apply { putInt("disconnectTestOutput", target.id) })
                 }
                 await("copy_did_not_stop", if (scenario == "allow") 9000 else 50000) { !route().active }
                 check(route().phase == "released" && route().reason == if (scenario == "allow") "local_copy_stopped" else "target_disconnected")
+                if (scenario == "allow") {
+                    check(route().copyGainPercent == null && instrument.onMain { !runtime.setLocalCopyGain(pkg, 50) })
+                    result.putString("copyGain", "target playback head confirmed 100/37/0/37; source track continued; system media index held")
+                }
             } else if (userCancel || scenario == "revoke") {
                 await("copy_not_waiting") { route().let { it.phase == "waiting_playback" && it.reason == "waiting_copy_audio" } }
                 if (idleCancel) check(!sample("read").containsKey("session"))
@@ -242,5 +276,40 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
                 instrument.onMain { runtime.detachUi(observe) }
             }
         }
+    }
+
+    private fun selectHomeOutput(pkg: String, uid: Int, target: NativeAppOutput) {
+        val screen = HomeQuickAppsScreen(instrument) { page }
+        val before = HomeQuickAppStore(page).pins().map { it.packageName }
+        check(pkg !in before) { "test source already pinned" }
+        val audio = page.getSystemService(AudioManager::class.java)
+        val originalVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        try {
+            screen.openPicker()
+            screen.query(pkg)
+            screen.awaitUi("test source missing from Add application") { screen.choices().any { it.packageName == pkg && it.uid == uid } }
+            screen.choose(instrument.onMain { screen.choices().single { it.packageName == pkg && it.uid == uid } })
+            screen.expand(pkg)
+            fun chip() = screen.row(pkg)?.findViewWithTag<View>(target)
+            screen.awaitUi("current device was not read back on the home row", 15000) {
+                val read = runtime.currentSnapshot().nativeAppRoute
+                read.phase == "observed" && read.packageName == pkg && read.actualDeviceIds == listOf(target.id) && chip()?.isSelected == true
+            }
+            screen.click { chip() }
+            screen.awaitUi("same-output selection was not confirmed", 15000) {
+                val state = runtime.currentSnapshot().nativeAppRoute
+                state.phase == "released" && state.reason == "already_on_output" && state.packageName == pkg && state.targetId == target.id &&
+                    state.originalDeviceIds == listOf(target.id) && state.actualDeviceIds == listOf(target.id) && chip()?.isSelected == true
+            }
+            check(instrument.onMain {
+                val row = checkNotNull(screen.row(pkg))
+                row.findViewById<View>(R.id.home_quick_volume)?.isShown != true &&
+                    row.findViewById<View>(R.id.home_quick_mute)?.isShown != true && !runtime.setLocalCopyGain(pkg, 39)
+            }) { "native physical output exposed copy gain" }
+            check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) == originalVolume) { "system media volume changed" }
+        } finally {
+            if (pkg in screen.added && instrument.onMain { screen.row(pkg) != null }) screen.remove(pkg)
+        }
+        check(instrument.onMain { screen.pins() == before }) { "unrelated pins changed" }
     }
 }

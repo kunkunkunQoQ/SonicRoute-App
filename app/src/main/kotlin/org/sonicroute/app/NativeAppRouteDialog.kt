@@ -3,11 +3,7 @@ package org.sonicroute.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.media.AudioDeviceInfo
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -29,8 +25,6 @@ import android.widget.Toast
 import org.sonicroute.core.AppCatalogEntry
 import org.sonicroute.core.AppCatalogSnapshot
 import org.sonicroute.core.AudioOutputSink
-import org.sonicroute.core.Backend
-import org.sonicroute.core.BackendStatus
 import org.sonicroute.core.NativeSavedRoute
 import org.sonicroute.platform.LauncherCatalogState
 import org.sonicroute.platform.LocalMediaState
@@ -40,7 +34,7 @@ import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 
 internal class NativeAppRouteDialog(private val activity: Activity, private val runtime: SonicRouteRuntime,
-    private val openPermissions: () -> Unit) {
+    private val visibilityChanged: (Boolean) -> Unit, private val openPermissions: () -> Unit) {
     private var session: RouteDialogSession? = null
     private var permissionDraft: Bundle? = null
 
@@ -51,8 +45,9 @@ internal class NativeAppRouteDialog(private val activity: Activity, private val 
         val opened = RouteDialogSession(activity, runtime, { selection ->
             permissionDraft = selection
             openPermissions()
-        }, { session = null })
+        }, { session = null; visibilityChanged(false) })
         session = opened
+        visibilityChanged(true)
         opened.show(draft)
     }
 
@@ -96,9 +91,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
     private var moreExpanded = false
     private var chooseCopyOutput = false
     private var savedRules = emptyList<NativeSavedRoute>()
-    private val hasVendorSettings = listOf(Build.MANUFACTURER, Build.BRAND).any {
-        it.lowercase() in setOf("xiaomi", "redmi", "poco")
-    }
+    private val hasVendorSettings = hasVendorAppVolumeSettings()
 
     fun show(saved: Bundle?) {
         val snapshot = runtime.currentSnapshot()
@@ -203,7 +196,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
             setOnClickListener {
                 val app = selectedApp ?: return@setOnClickListener
                 val target = outputForSubmission() ?: return@setOnClickListener
-                if (runtime.saveNativeRouteRule(app.packageName, app.uid, target, deviceName(target))) {
+                if (runtime.saveNativeRouteRule(app.packageName, app.uid, target, activity.nativeOutputName(target))) {
                     rules.setSelection(savedRules.indexOfFirst { it.packageName == app.packageName }.coerceAtLeast(0))
                 } else Toast.makeText(activity, R.string.native_rule_unavailable, Toast.LENGTH_LONG).show()
             }
@@ -226,11 +219,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
         if (hasVendorSettings) {
             view.findViewById<Button>(R.id.route_vendor_volume).apply {
                 visibility = View.VISIBLE
-                setOnClickListener {
-                    try { activity.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) }
-                    catch (_: ActivityNotFoundException) { Toast.makeText(activity, R.string.settings_unavailable, Toast.LENGTH_SHORT).show() }
-                    catch (_: SecurityException) { Toast.makeText(activity, R.string.settings_unavailable, Toast.LENGTH_SHORT).show() }
-                }
+                setOnClickListener { activity.openVendorAppVolumeSettings() }
             }
         }
     }
@@ -250,8 +239,8 @@ private class RouteDialogSession(private val activity: Activity, private val run
         runtime.cancelNativeAppOutputRead()
         search.dismiss()
         icons.close()
-        closed()
         runtime.setAppPickerOpen(false)
+        closed()
     }
 
     fun saveState(): Bundle? {
@@ -339,12 +328,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
             chosenApp.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, if (route.active) 0 else R.drawable.ic_next, 0)
             selectedApp?.let { icons.bind(chosenApp, it) }
         }
-        val permissions = snapshot.permissions
-        val systemDenied = route.reason == "platform_routing_permission_denied"
-        val ready = !systemDenied && when (permissions.active) {
-            Backend.STANDARD -> false
-            Backend.SHIZUKU_SHELL, Backend.SHIZUKU_ROOT, Backend.DIRECT_ROOT -> permissions.backends[permissions.active]?.status == BackendStatus.READY
-        }
+        val ready = snapshot.nativeRouteReady()
         val choices = selectedApp != null && selectedOutput != null
         val relevant = route.packageName == appPackage && route !== ignoredOutcome
         val knownOutput = route.actualDeviceIds.distinct().singleOrNull().takeIf {
@@ -359,7 +343,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
         if (copyAction.visibility == View.VISIBLE) copyAction.text = when {
             chooseCopyOutput -> activity.getString(R.string.native_copy_back)
             selectedOutput == null -> activity.getString(R.string.native_copy_choose_action)
-            else -> activity.getString(R.string.native_copy_action, deviceName(checkNotNull(selectedOutput)))
+            else -> activity.getString(R.string.native_copy_action, activity.nativeOutputName(checkNotNull(selectedOutput)))
         }
         for (i in 0 until outputs.childCount) {
             (outputs.getChildAt(i) as RadioButton).apply {
@@ -418,57 +402,12 @@ private class RouteDialogSession(private val activity: Activity, private val run
     }
 
     private fun message(snapshot: SonicRouteRuntimeSnapshot, ready: Boolean): String {
+        if (chooseCopyOutput) return activity.getString(R.string.native_copy_hint)
         val route = snapshot.nativeAppRoute
         val relevant = route.active || route.packageName == appPackage && route !== ignoredOutcome
-        val reason = route.reason.takeIf { relevant }
-        val phase = route.phase.takeIf { relevant }
-        if (chooseCopyOutput) return activity.getString(R.string.native_copy_hint)
-        if (phase == "copy_verified") {
-            val output = devices.singleOrNull { it.id == route.targetId }?.let(::deviceName)
-            if (output == null) return activity.getString(R.string.native_route_no_target)
-            val playing = activity.getString(R.string.native_copy_playing, output)
-            return if (snapshot.permissions.active == Backend.DIRECT_ROOT)
-                playing + "\n" + activity.getString(R.string.native_copy_root_lease) else playing
-        }
-        if (reason == "target_readback_failed") {
-            val actual = route.actualDeviceIds.distinct().singleOrNull()
-            val previous = route.originalDeviceIds.distinct().singleOrNull()
-            val device = devices.singleOrNull { it.id == actual }
-            if (device != null && actual == previous && actual != route.targetId)
-                return activity.getString(R.string.native_route_output_unchanged, deviceName(device))
-        }
-        val text = when {
-            phase == "copying" -> R.string.native_copy_starting
-            phase == "waiting_playback" && route.isLocalCopy -> R.string.native_copy_waiting
-            phase == "restoring" && route.isLocalCopy -> R.string.native_copy_stopping
-            reason == "local_copy_stopped" -> R.string.native_copy_stopped
-            reason == "copy_same_output" -> R.string.native_copy_same_output
-            reason == "copy_source_changed" -> R.string.native_copy_source_changed
-            reason == "copy_audio_interrupted" -> R.string.native_copy_interrupted
-            reason == "source_capture_blocked" -> R.string.native_copy_source_blocked
-            reason == "capture_access_denied" || reason == "capture_policy_unavailable" -> R.string.native_copy_access
-            reason == "capture_silent" -> R.string.native_copy_silent
-            reason == "copy_output_unverified" || reason == "copy_stream_failed" -> R.string.native_copy_failed
-            phase == "waiting_playback" -> R.string.native_route_wait_playback
-            phase == "applying" -> R.string.native_route_checking
-            phase == "restoring" -> R.string.native_route_restoring
-            selectedOutputRemoved -> R.string.route_choose_replacement
-            phase == "verified" -> R.string.native_route_verified
-            phase == "restored" -> R.string.native_route_restored
-            reason == "already_on_output" -> R.string.native_route_already
-            reason == "no_active_media" -> R.string.native_route_playback_missing
-            reason in setOf("ambiguous_app_identity", "app_removed") -> R.string.native_route_ident
-            reason in setOf("unverified_caller", "direct_peer_identity_unverified", "backend_connection_timed_out") -> R.string.native_route_root_identity
-            reason == "target_disconnected" -> R.string.native_route_no_target
-            reason == "policy_release_failed" -> R.string.native_route_release_failed
-            reason == "direct_lease_expired" -> R.string.native_route_root_expired
-            reason == "platform_routing_permission_denied" -> if (snapshot.permissions.active == Backend.SHIZUKU_SHELL)
-                R.string.native_route_shell_permission else R.string.native_route_system_permission
-            reason in setOf("device_readback_unavailable", "target_readback_failed") -> R.string.native_route_no_readback
-            reason in setOf("policy_released_readback_changed", "release_readback_unavailable") -> R.string.native_route_changed
-            reason == "routing_permission_required" -> R.string.native_route_needs_backend
-            phase == "error" -> R.string.native_route_platform
-            phase == "released" -> R.string.native_route_released
+        val outcome = activity.nativeRouteStatus(route.takeIf { relevant }, snapshot.permissions.active, devices, selectedOutputRemoved)
+        if (outcome != null) return outcome
+        val hint = when {
             snapshot.nativeRouteRules.armed != null -> R.string.native_rule_waiting
             snapshot.audio.catalogState == LauncherCatalogState.FAILED -> R.string.app_catalog_failed
             snapshot.audio.catalogState != LauncherCatalogState.READY -> R.string.app_catalog_loading
@@ -476,18 +415,12 @@ private class RouteDialogSession(private val activity: Activity, private val run
             !ready && selectedApp != null -> R.string.native_route_needs_backend
             else -> return ""
         }
-        return buildString {
-            append(activity.getString(text))
-            if (phase == "verified" && snapshot.permissions.active == Backend.DIRECT_ROOT) {
-                append('\n')
-                append(activity.getString(R.string.native_route_root_lease))
-            }
-        }
+        return activity.getString(hint)
     }
 
     private fun rebuildOutputs() {
         outputs.removeAllViews()
-        val names = devices.map(::deviceName)
+        val names = devices.map(activity::nativeOutputName)
         val counts = names.groupingBy { it }.eachCount()
         devices.forEachIndexed { index, device ->
             outputs.addView(RadioButton(activity).apply {
@@ -554,12 +487,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
         return selectedOutput?.takeIf { it.id == chosen.id && it.type == chosen.type && it.address == chosen.address }
     }
 
-    private fun deviceName(device: NativeAppOutput): String = when (device.type) {
-        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> activity.getString(R.string.native_route_earpiece)
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> activity.getString(R.string.native_route_speaker)
-        AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> activity.getString(R.string.native_route_wired)
-        else -> device.name.ifBlank { activity.getString(R.string.native_route_external) }
-    }
+
 }
 
 /** Direct matches use the existing catalog. The full list recycles rows when the user opens it. */

@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.RadioGroup
 import org.sonicroute.app.R
 import org.sonicroute.core.OutputEvent
 import org.sonicroute.platform.SonicRouteRuntime
@@ -130,12 +129,11 @@ internal class BusinessUiInterop(private val instrument: Instrumentation, privat
                     "app_output_controls_enabled_without_routing_access"
                 }
                 tap(accessEntry)
-                await("permission_section_did_not_open") {
-                    instrument.onMain { page.findViewById<RadioGroup>(R.id.navigation).checkedRadioButtonId == R.id.nav_settings &&
-                        page.findViewById<View>(R.id.backend_list).isShown }
-                }
+                await("sound_permission_selector_did_not_open") { find(appId("route_app_search")) == null &&
+                    instrument.onMain { soundAccessVisible(page, originalRoute.permissions.active) &&
+                        runtime.currentSnapshot().permissions.generation == originalRoute.permissions.generation } }
                 gallery?.save("route-permission-entry")
-                receipt.putString("route_permissions", "opened expanded Settings access methods")
+                receipt.putString("route_permissions", "returned to the four Sound permission modes without switching backend")
             } else {
                 tap(textLabel(page.getString(R.string.audio_close)))
                 await("route_dialog_did_not_close") { find(appId("native_app_route")) != null }

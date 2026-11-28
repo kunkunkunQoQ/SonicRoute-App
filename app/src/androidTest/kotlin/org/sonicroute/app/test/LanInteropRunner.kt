@@ -74,6 +74,10 @@ class LanInteropRunner : Instrumentation() {
             NavigationUiInterop(this, args.getString("evidence")).run()
             return
         }
+        if (args.getString("mode") == "quick-apps") {
+            HomeQuickAppsInterop(this, args).run()
+            return
+        }
         if (args.getString("mode") == "business-ui") {
             BusinessUiInterop(this, args.getString("evidence")).run()
             return
@@ -201,9 +205,6 @@ class LanInteropRunner : Instrumentation() {
                     if (args.getString("temporaryMediaConsent") == "yes" && !runtime.currentSnapshot().publishedMediaEnabled) {
                         press(R.id.nav_settings)
                         restoreMediaOff = true
-                        if (page.findViewById<View>(R.id.media_share)?.isShown != true) {
-                            press(R.id.settings_sharing_toggle)
-                        }
                         press(R.id.media_share)
                         press(R.id.nav_pc)
                     }

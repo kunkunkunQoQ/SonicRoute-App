@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
+import org.sonicroute.core.LocalCopyGain
 import org.sonicroute.core.NativeAppRoutingPipe
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -15,7 +16,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
-/** Fixed app_process entry. It accepts one local MEDIA routing selection and an optional restore. */
+/** Fixed app_process entry for one local MEDIA selection, its copy gain and release. */
 object NativeAppRoutingHelper {
     @JvmStatic fun main(args: Array<String>) {
         if (args.isNotEmpty() || Process.myUid() != 0) exitProcess(1)
@@ -64,12 +65,20 @@ object NativeAppRoutingHelper {
             val stop = CountDownLatch(1)
             val observer = object : INativeAppRouteObserver.Stub() {
                 override fun routeState(phase: String, reason: String, originalDeviceIds: IntArray, actualDeviceIds: IntArray) {
-                    runCatching {
+                    runCatching { synchronized(out) {
                         require(wire.acceptsResult(operation, phase))
                         out.writeByte(wire.STATE); wire.text(out, phase); wire.text(out, reason)
                         wire.ids(out, originalDeviceIds); wire.ids(out, actualDeviceIds); out.flush()
-                    }
+                    } }
                     if (!wire.ongoing(phase)) runCatching { socket.shutdownInput() }
+                }
+                override fun copyGainApplied(targetDeviceId: Int, requestId: Long, percent: Int) {
+                    if (operation != wire.COPY || targetDeviceId != output?.id) return
+                    runCatching { synchronized(out) {
+                        out.writeByte(wire.COPY_GAIN_APPLIED)
+                        wire.copyGain(out, targetDeviceId, LocalCopyGain(requestId, percent))
+                        out.flush()
+                    } }
                 }
             }
             val deadline = Handler(service.callbackLooper)
@@ -79,9 +88,22 @@ object NativeAppRoutingHelper {
                 if (output == null) service.readOwned(owner, pkg, uid, signer, observer)
                 else if (operation == wire.COPY) service.applyCopyOwned(owner, pkg, uid, signer, output.id, output.type, output.address, observer)
                 else service.applyOwned(owner, pkg, uid, signer, output.id, output.type, output.address, observer)
-                if (input.read() == wire.RESTORE && output != null) {
-                    service.restoreOwned(owner, observer)
-                    require(input.read() == -1)
+                while (true) {
+                    when (input.read()) {
+                        -1 -> break
+                        wire.RESTORE -> {
+                            require(output != null)
+                            service.restoreOwned(owner, observer)
+                            require(input.read() == -1)
+                            break
+                        }
+                        wire.SET_COPY_GAIN -> {
+                            val (target, gain) = wire.copyGain(input)
+                            require(operation == wire.COPY && target == output?.id && gain.requestId > 0)
+                            service.setCopyGainOwned(owner, pkg, target, gain, observer)
+                        }
+                        else -> error("Unknown route instruction")
+                    }
                 }
             } finally {
                 deadline.removeCallbacks(expire)

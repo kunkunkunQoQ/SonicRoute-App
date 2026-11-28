@@ -46,7 +46,8 @@ data class LocalAudioState(
     val bluetooth: BluetoothSnapshot = BluetoothSnapshot(),
     val appCatalog: AppCatalogSnapshot = AppCatalogSnapshot(),
     val catalogState: LauncherCatalogState = LauncherCatalogState.IDLE,
-    val focusEnabled: Boolean = false
+    val focusEnabled: Boolean = false,
+    val installedAppsRevision: Long = 0
 )
 
 /**
@@ -706,6 +707,8 @@ class LocalAudioController(
 
     private fun invalidateCatalog(names: Set<String>) {
         catalogRevision++
+        state = state.copy(installedAppsRevision = state.installedAppsRevision + 1)
+        publish()
         catalogNeedsScan = true
         changedPackages.addAll(names)
         if (catalogNeeded) refreshAppCatalogAsync()

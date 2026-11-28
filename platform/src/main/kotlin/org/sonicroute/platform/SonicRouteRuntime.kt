@@ -541,6 +541,27 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     fun cancelNativeAppOutputRead() = nativeAppRouting.cancelRead()
 
+    // The home panel resolves individual signed pins. Opening it does not require enumerating the launcher.
+    fun readPinnedAppOutput(pin: HomeQuickAppPin, app: AppCatalogEntry): Boolean {
+        if (!canUsePin(pin, app) || nativeAppRouting.state.active) return false
+        nativeAppRouting.readOutput(app, lastPermissionSnapshot, pin.signer)
+        return true
+    }
+
+    fun routePinnedApp(pin: HomeQuickAppPin, app: AppCatalogEntry, output: NativeAppOutput, copy: Boolean): Boolean {
+        if (!canUsePin(pin, app) || nativeAppRouting.state.active) return false
+        nativeRouteRules.disarm(false)
+        if (copy) nativeAppRouting.playCopy(app, output, lastPermissionSnapshot, pin.signer)
+        else nativeAppRouting.apply(app, output, lastPermissionSnapshot, pin.signer)
+        return true
+    }
+
+    private fun canUsePin(pin: HomeQuickAppPin, app: AppCatalogEntry) =
+        audioPageVisible && lifecycleMachine.snapshot().uiAttached && !app.isSelf && pin.packageName == app.packageName
+
+    fun setLocalCopyGain(packageName: String, percent: Int): Boolean =
+        audioPageVisible && lifecycleMachine.snapshot().uiAttached && nativeAppRouting.setCopyGain(packageName, percent)
+
     fun routeLocalApp(packageName: String, selectedUid: Int, output: NativeAppOutput) =
         startLocalAppOutput(packageName, selectedUid, output, localCopy = false)
 

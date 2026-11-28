@@ -7,4 +7,5 @@ interface INativeAppRouting {
     oneway void restoreRoute(INativeAppRouteObserver observer) = 2;
     oneway void readOutput(String packageName, int expectedAppUid, String expectedSigner, INativeAppRouteObserver observer) = 3;
     oneway void applyCopyRoute(String packageName, int expectedAppUid, String expectedSigner, int targetDeviceId, int expectedType, String expectedAddress, INativeAppRouteObserver observer) = 4;
+    oneway void setCopyGain(String packageName, int targetDeviceId, long requestId, int percent, INativeAppRouteObserver observer) = 5;
 }

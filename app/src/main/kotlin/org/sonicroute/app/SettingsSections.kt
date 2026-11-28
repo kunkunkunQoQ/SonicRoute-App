@@ -2,7 +2,6 @@ package org.sonicroute.app
 
 import android.app.Activity
 import android.os.Build
-import android.os.Bundle
 import android.view.View
 import android.widget.Button
 
@@ -41,22 +40,5 @@ internal class PageDisclosure(
     fun show(value: Boolean) {
         expanded = value
         activity.setSectionExpanded(toggleId, contentId, value)
-    }
-}
-
-internal class SettingsSections(activity: Activity, saved: Bundle?) {
-    private val playback = PageDisclosure(activity, R.id.settings_playback_toggle, R.id.settings_playback_panel,
-        saved?.getBoolean("playbackSettingsExpanded") == true)
-    private val sharing = PageDisclosure(activity, R.id.settings_sharing_toggle, R.id.settings_sharing_panel,
-        saved?.getBoolean("sharingSettingsExpanded") == true)
-    private val permissions = PageDisclosure(activity, R.id.backend_options, R.id.backend_list,
-        saved?.getBoolean("backendExpanded") == true)
-
-    fun openPermissions() = permissions.show(true)
-
-    fun save(out: Bundle) {
-        out.putBoolean("playbackSettingsExpanded", playback.expanded)
-        out.putBoolean("sharingSettingsExpanded", sharing.expanded)
-        out.putBoolean("backendExpanded", permissions.expanded)
     }
 }

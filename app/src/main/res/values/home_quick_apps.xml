@@ -1,0 +1,17 @@
+<resources>
+    <item type="id" name="home_quick_default" />
+    <item type="id" name="home_quick_output" />
+    <item type="id" name="home_quick_action" />
+    <string name="home_quick_title">Quick apps</string>
+    <string name="home_quick_add_app">Add app</string>
+    <string name="home_quick_empty_hint">Add an app to choose its audio output here.</string>
+    <string name="home_quick_remove_app">Unpin app</string>
+    <string name="home_quick_remove_named">Unpin %1$s</string>
+    <string name="home_quick_system_default">System default</string>
+    <string name="home_quick_app_unavailable">App unavailable</string>
+    <string name="home_quick_copy_volume">Additional output volume</string>
+    <string name="home_quick_setting_volume">Updating volume…</string>
+    <string name="home_quick_volume_named">%1$s · %2$s</string>
+    <string name="home_quick_mute_named">Mute %1$s · %2$s</string>
+    <string name="home_quick_unmute_named">Unmute %1$s · %2$s</string>
+</resources>

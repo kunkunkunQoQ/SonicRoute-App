@@ -1,0 +1,22 @@
+<resources>
+    <style name="SonicRoute.AccessSegment">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:button">@null</item>
+        <item name="android:background">@drawable/home_access_segment</item>
+        <item name="android:minWidth">@dimen/touch_min_height</item>
+        <item name="android:minHeight">@dimen/touch_min_height</item>
+        <item name="android:paddingHorizontal">6dp</item>
+        <item name="android:paddingVertical">4dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:saveEnabled">false</item>
+    </style>
+    <string name="home_access_stopped">Start Shizuku to use %1$s.</string>
+    <string name="home_access_other">%1$s is available with the current Shizuku service.</string>
+    <string name="home_access_incompatible">This Shizuku service must support API 11 or later and run as Shell or Root.</string>
+    <string name="home_access_unknown">Waiting for Shizuku to report its availability.</string>
+    <string name="home_access_detail">%1$s · %2$s</string>
+</resources>

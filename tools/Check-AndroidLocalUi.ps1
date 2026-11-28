@@ -1,14 +1,20 @@
 #requires -Version 7.4
 param([Parameter(Mandatory)][int]$Transport, [Parameter(Mandatory)][string]$DeviceCode,
-    [Parameter(Mandatory)][ValidateSet('appearance','saf-restore','media-session','owned-focus','business-ui','navigation-ui')][string]$Mode,
-    [ValidateSet('record','cold','updated')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('appearance','saf-restore','media-session','owned-focus','business-ui','navigation-ui','quick-apps','home-output')][string]$Mode,
+    [ValidateSet('record','cold','updated','seed','verify')][string]$Phase,
     [string]$ScreenshotDirectory,
     [Parameter(Mandatory)][string]$Report,
-    [string]$Adb = (Join-Path $env:LOCALAPPDATA 'Android/Sdk/platform-tools/adb.exe'))
+    [string]$Adb = (Join-Path $env:LOCALAPPDATA 'Android/Sdk/platform-tools/adb.exe'),
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$QuickRun,
+    [ValidateSet('shizuku_root','shizuku_shell','direct_root')][string]$RouteBackend)
 $ErrorActionPreference = 'Stop'
 if (Test-Path -LiteralPath $Report) { throw 'A fresh results path is required.' }
-if (($Mode -eq 'saf-restore') -ne [bool]$Phase) { throw 'Only SAF runs require a phase.' }
-if ($ScreenshotDirectory -and ($Mode -notin 'appearance','business-ui','media-session','navigation-ui' -or (Test-Path -LiteralPath $ScreenshotDirectory))) {
+if ($Mode -eq 'saf-restore' -and $Phase -notin 'record','cold','updated') { throw 'Choose the SAF phase.' }
+if ($Phase -and $Mode -ne 'saf-restore' -and !($Mode -eq 'quick-apps' -and $Phase -in 'seed','verify')) { throw 'Unexpected phase for this mode.' }
+if (($Mode -eq 'quick-apps' -and [bool]$Phase) -ne [bool]$QuickRun) { throw 'Use the same QuickRun token for the seed and verify phases.' }
+if (($Mode -eq 'home-output') -ne [bool]$RouteBackend) { throw 'Choose the route backend for the home-output device test.' }
+if ($ScreenshotDirectory -and ($Mode -notin 'appearance','business-ui','media-session','navigation-ui','quick-apps' -or
+        $Phase -eq 'verify' -or (Test-Path -LiteralPath $ScreenshotDirectory))) {
     throw 'Phone screenshots require a supported mode and a new directory.'
 }
 if ((& $Adb -t $Transport shell getprop ro.product.device).Trim() -ne $DeviceCode) { throw 'Unexpected device.' }
@@ -19,8 +25,11 @@ $info = [Diagnostics.ProcessStartInfo]::new($Adb)
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true
 $info.RedirectStandardOutput = $true
-$arguments = @('-t',[string]$Transport,'shell','am','instrument','-w','-r','-e','mode',$Mode)
-if ($Phase) { $arguments += @('-e','phase',$Phase) }
+$arguments = @('-t',[string]$Transport,'shell','am','instrument','-w','-r')
+if ($Mode -eq 'home-output') { $arguments += @('-e','mode','route','-e','operation','local-copy','-e','scenario','home_output','-e','backend',$RouteBackend) }
+else { $arguments += @('-e','mode',$Mode) }
+if ($QuickRun) { $arguments += @('-e','quickPhase',$Phase,'-e','run',$QuickRun) }
+elseif ($Phase) { $arguments += @('-e','phase',$Phase) }
 if ($ScreenshotDirectory) {
     $evidence = [guid]::NewGuid().ToString('N')
     $null = New-Item -ItemType Directory -Path $ScreenshotDirectory
@@ -38,7 +47,7 @@ try {
             $null = & $Adb -t $Transport shell am start -W --windowingMode 1 -n org.sonicroute.app/.MainActivity
             if ($LASTEXITCODE -ne 0) { throw 'The product activity did not launch.' }
         }
-        if ($ScreenshotDirectory -and $line -match '^INSTRUMENTATION_STATUS: image=((?:(?:(?:dark|light-en|landscape-en)-)?nav_(?:audio|devices|pc|rules|settings)|route-(?:dialog|app-list|app-filtered|search-mt|search-package|search-empty|output-options|permission-entry)|rule-(?:editor|saved|menu)|owned-wav-(?:playing|paused))\.png)$') {
+        if ($ScreenshotDirectory -and $line -match '^INSTRUMENTATION_STATUS: image=((?:(?:(?:dark|light-en|landscape-en)-)?nav_(?:audio|devices|pc|rules|settings)|home-quick-(?:search|pinned|expanded)|route-(?:dialog|app-list|app-filtered|search-mt|search-package|search-empty|output-options|permission-entry)|rule-(?:editor|saved|menu)|owned-wav-(?:playing|paused))\.png)$') {
             $name = $Matches[1]
             if (!$images.Add($name)) { throw 'Duplicate screenshot.' }
             $image = Join-Path $ScreenshotDirectory $name
@@ -53,7 +62,7 @@ try {
         throw "Phone UI check failed ($Mode $Phase)."
     }
     if ($ScreenshotDirectory) {
-        $expected=if ($Mode -eq 'navigation-ui') {5} elseif ($Mode -eq 'media-session') {2} elseif ($Mode -eq 'appearance') {
+        $expected=if ($Mode -eq 'navigation-ui') {5} elseif ($Mode -eq 'quick-apps') {3} elseif ($Mode -eq 'media-session') {2} elseif ($Mode -eq 'appearance') {
             if ($images.Contains('dark-nav_devices.png')) {15} else {9}
         } elseif ($images.Contains('route-permission-entry.png')) {10} else {9}
         if ($images.Count -ne $expected) { throw "Expected $expected phone screenshots, received $($images.Count)." }

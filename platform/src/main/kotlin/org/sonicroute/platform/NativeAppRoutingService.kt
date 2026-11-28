@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import org.sonicroute.core.LegacyPolicyPlayback
+import org.sonicroute.core.LocalCopyGain
 import org.sonicroute.core.NativeAppRouteEvidence
 import org.sonicroute.core.NativeAppRoutingPipe
 import org.sonicroute.core.NativeFlingerTrack
@@ -42,6 +43,7 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
         var unregisterPatches: (() -> Unit)? = null
         var ownerDeath: IBinder.DeathRecipient? = null
         var forwarder: LocalAppAudioForwarder? = null
+        var gain = LocalCopyGain()
         var copyPlayed = false
         var copySessionOutputs = emptyMap<Int, Set<Int>>()
         var verified = false
@@ -185,6 +187,27 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
         restoreOwned(Binder.getCallingUid(), observer)
     }
 
+    override fun setCopyGain(packageName: String, targetDeviceId: Int, requestId: Long, percent: Int, observer: INativeAppRouteObserver) {
+        if (requestId <= 0 || percent !in 0..100) return
+        setCopyGainOwned(Binder.getCallingUid(), packageName, targetDeviceId, LocalCopyGain(requestId, percent), observer)
+    }
+
+    internal fun setCopyGainOwned(caller: Int, pkg: String, targetId: Int, gain: LocalCopyGain, observer: INativeAppRouteObserver) {
+        if (!owner(caller)) return
+        handler.post {
+            val r = route ?: return@post
+            val forward = r.forwarder ?: return@post
+            if (!r.copy || !r.verified || r.restoring || r.pkg != pkg || r.caller != caller || r.target.id != targetId ||
+                r.observer.asBinder() != observer.asBinder() || gain.requestId <= r.gain.requestId) return@post
+            try {
+                routingAccess(caller, r.pkg, r.uid, r.signer)
+                if (forward.refreshOutput() == null) return@post
+                r.gain = gain
+                forward.requestedGain = gain
+            } catch (e: Exception) { finish("error", (e as? AppRouteDenied)?.reason ?: "copy_output_unverified") }
+        }
+    }
+
     internal fun restoreOwned(caller: Int, observer: INativeAppRouteObserver) {
         if (!owner(caller)) return
         handler.post {
@@ -323,7 +346,10 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
         if (forward == null) {
             if (deadline) { finish("error", "copy_output_unverified"); return }
             val (ctx, _) = routingAccess(r.caller, r.pkg, r.uid, r.signer)
-            forward = LocalAppAudioForwarder(handler, r.audio, r.target, { source ->
+            forward = LocalAppAudioForwarder(handler, r.audio, r.target, r.gain, { source, gain ->
+                if (route === r && r.forwarder === source && r.verified && r.gain == gain && source.refreshOutput() != null)
+                    notifyGain(r, gain)
+            }, { source ->
                 if (route === r && r.forwarder === source) checkRoute(sampleNative = true)
             }, { source, reason ->
                 if (route === r && r.forwarder === source) finish("error", reason)
@@ -343,6 +369,7 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
             r.copyPlayed = true
             // These are copy-output IDs. The source's physical route has separate evidence.
             notify(r.observer, "copy_verified", "local_copy_verified", r.original, copyOutput = copyOutput)
+            forward.appliedGain?.takeIf { it == r.gain }?.let { notifyGain(r, it) }
         } else if (deadline) {
             finish("error", when {
                 !forward.receivedFrames -> "copy_stream_failed"
@@ -363,6 +390,10 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
             handler.postDelayed(resumeCheck, 8000)
             handler.postDelayed(timeout, NativeAppRoutingPipe.PLAYBACK_WAIT_MS)
         }
+    }
+
+    private fun notifyGain(route: Route, gain: LocalCopyGain) {
+        runCatching { route.observer.copyGainApplied(route.target.id, gain.requestId, gain.percent) }
     }
 
     private fun finish(phase: String, reason: String, now: Map<Int, Set<Int>> = emptyMap()) {

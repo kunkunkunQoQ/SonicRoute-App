@@ -104,7 +104,8 @@ internal class InstalledAppPicker(private val activity: Activity, title: Int, in
     }
     private val search = view.findViewById<EditText>(R.id.app_picker_query)
     private val clear = view.findViewById<View>(R.id.app_picker_clear)
-    private val empty = view.findViewById<View>(R.id.app_picker_empty)
+    private val empty = view.findViewById<TextView>(R.id.app_picker_empty)
+    private var emptyCatalogMessage = R.string.route_search_empty
     private val list = view.findViewById<ListView>(R.id.app_picker_list)
     private val searchEndPadding = search.paddingEnd
     private val icons = sharedIcons ?: InstalledAppIcons(activity)
@@ -171,6 +172,7 @@ internal class InstalledAppPicker(private val activity: Activity, title: Int, in
 
     private fun refresh() {
         matches = all.matchingApps(query)
+        empty.setText(if (all.isEmpty()) emptyCatalogMessage else R.string.route_search_empty)
         val hasQuery = query.isNotEmpty()
         clear.visibility = if (hasQuery) View.VISIBLE else View.GONE
         val endPadding = searchEndPadding + if (hasQuery) clear.layoutParams.width else 0
@@ -185,6 +187,12 @@ internal class InstalledAppPicker(private val activity: Activity, title: Int, in
         all = entries
         icons.invalidate()
         refresh()
+    }
+
+    fun setEmptyCatalogMessage(message: Int) {
+        if (emptyCatalogMessage == message) return
+        emptyCatalogMessage = message
+        if (all.isEmpty()) empty.setText(message)
     }
 
     fun show(position: Int = 0) {

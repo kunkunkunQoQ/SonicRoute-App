@@ -11,6 +11,8 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
+import org.sonicroute.core.LocalCopyGain
+import org.sonicroute.core.LocalCopyGainReadback
 import org.sonicroute.core.LocalCopyPcmEvidence
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.Executor
@@ -18,6 +20,7 @@ import java.util.concurrent.Executor
 /** All policy, lifecycle and routing changes run on the service handler. Only the bounded PCM pump blocks. */
 internal class LocalAppAudioForwarder(
     private val handler: Handler, private val audio: AudioManager, private val target: AudioDeviceInfo,
+    initialGain: LocalCopyGain, private val gainApplied: (LocalAppAudioForwarder, LocalCopyGain) -> Unit,
     private val requestReadback: (LocalAppAudioForwarder) -> Unit, private val failure: (LocalAppAudioForwarder, String) -> Unit
 ) : AutoCloseable {
     private var policy: LocalAppAudioPolicy? = null
@@ -34,6 +37,10 @@ internal class LocalAppAudioForwarder(
     }
     @Volatile private var closed = false
     @Volatile private var onTarget = false
+    @Volatile var requestedGain = initialGain
+        internal set
+    var appliedGain: LocalCopyGain? = null
+        private set
     @Volatile var consumedSignal = false
         private set
     @Volatile var sawSignal = false
@@ -145,7 +152,9 @@ internal class LocalAppAudioForwarder(
         // 20 ms of stereo PCM16, reused until stop. Partial writes account for exactly the samples accepted.
         val pcm = ShortArray(CHUNK_SAMPLES)
         val silence = ShortArray(CHUNK_SAMPLES)
+        val scaled = ShortArray(CHUNK_SAMPLES)
         val proof = LocalCopyPcmEvidence()
+        val gainProof = LocalCopyGainReadback()
         var firstWrite = true
         try {
             while (!closed) {
@@ -156,21 +165,36 @@ internal class LocalAppAudioForwarder(
                 if (!sawSignal && !onTarget) {
                     for (i in 0 until count) if (pcm[i] != 0.toShort()) { sawSignal = true; break }
                 }
+                val gain = requestedGain
+                val rendered = gain.render(pcm, count, scaled, silence)
                 var offset = 0
                 while (!closed && offset < count) {
                     val audible = onTarget
                     // Clock a silent buffer until Android reports the hardware port. Muted
                     // source PCM must not remain queued on a default output during warmup.
-                    val samples = if (audible) pcm else silence
+                    val samples = if (audible) rendered else silence
                     val n = out.write(samples, offset, count - offset, AudioTrack.WRITE_BLOCKING)
                     if (closed) return
                     if (n <= 0 || n % 2 != 0 || n > count - offset) throw AppRouteDenied("copy_stream_failed")
+                    val reachedTarget = audible && onTarget
+                    gainProof.written(if (reachedTarget) gain else null, n)
                     if (!consumedSignal) {
-                        proof.written(samples, offset, n, audible && onTarget)
+                        // An explicitly muted copy still needs real, capturable source PCM on resume.
+                        proof.written(if (reachedTarget) pcm else silence, offset, n, reachedTarget)
                         if (!sawSignal && proof.sawSignal) sawSignal = true
                         if (onTarget && proof.consumed(out.playbackHeadPosition)) {
                             consumedSignal = true
                             handler.post { if (!closed) requestReadback(this) }
+                        }
+                    }
+                    if (reachedTarget && gainProof.pending) {
+                        gainProof.consumed(out.playbackHeadPosition)?.let { confirmed ->
+                            handler.post {
+                                if (!closed && onTarget && confirmed == requestedGain) {
+                                    appliedGain = confirmed
+                                    gainApplied(this, confirmed)
+                                }
+                            }
                         }
                     }
                     offset += n

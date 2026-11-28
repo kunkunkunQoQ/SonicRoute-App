@@ -6,7 +6,6 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -22,14 +21,11 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import org.sonicroute.core.AudioOutputKind
-import org.sonicroute.core.Backend
-import org.sonicroute.core.BackendStatus
 import org.sonicroute.core.ConnectionAction
 import org.sonicroute.core.ConnectionShortcut
 import org.sonicroute.core.OperationResult
 import org.sonicroute.core.OwnedFocusPhase
 import org.sonicroute.core.OwnedPlaybackState
-import org.sonicroute.core.PermissionSnapshot
 import org.sonicroute.platform.LocalAudioState
 import org.sonicroute.platform.AppAppearance
 import org.sonicroute.platform.SonicRouteRuntime
@@ -66,12 +62,13 @@ class MainActivity : Activity() {
     private var activePage = R.id.nav_audio
     private var offsets = Bundle()
     private lateinit var computerPage: ComputerPage
-    private lateinit var settingsSections: SettingsSections
+    private lateinit var accessMode: HomeAccessMode
+    private lateinit var quickApps: HomeQuickApps
+    private var stoppedQuickApps: Bundle? = null
     private var syncingTab = false
     private var previewExpanded = false
     private var bluetoothExpanded = false
     private var backHandler: android.window.OnBackInvokedCallback? = null
-    private var revealPermissions = false
     private var pendingOffsetPage: Int? = null
     private var lastConsent: Any? = null
     private var started = false
@@ -81,8 +78,6 @@ class MainActivity : Activity() {
 
     private val uiObserver: (SonicRouteRuntimeSnapshot) -> Unit = ::render
 
-    private lateinit var backendButtons: Map<Backend, Button>
-    private lateinit var activeBackend: TextView
     private lateinit var outputsContainer: LinearLayout
     private lateinit var bluetoothStatus: TextView
     private lateinit var btnBtPermission: Button
@@ -108,7 +103,6 @@ class MainActivity : Activity() {
             }
         }
 
-        activeBackend = findViewById(R.id.active_backend)
         outputsContainer = findViewById(R.id.outputs_container)
         bluetoothStatus = findViewById(R.id.bluetooth_status)
         btnBtPermission = findViewById(R.id.btn_bt_permission)
@@ -123,7 +117,7 @@ class MainActivity : Activity() {
         trackGainSlider = findViewById(R.id.track_gain_slider)
         clearPreviousInvite = previousInvitationCleanup(applicationContext)
         computerPage = ComputerPage(this, runtime, savedInstanceState, ::maybeRequestNotificationPermission)
-        settingsSections = SettingsSections(this, savedInstanceState)
+        accessMode = HomeAccessMode(this, runtime::selectBackend)
         rulesPage = VolumeRulesPage(this, runtime)
         mediaPage = MediaPlayersPage(this, runtime)
         capturePage = PlaybackSharingPage(this, runtime, savedInstanceState)
@@ -131,11 +125,8 @@ class MainActivity : Activity() {
         screenPage = ScreenSharingPage(this, runtime, savedInstanceState)
         appearancePage = AppearancePage(this, runtime::refreshAppearance)
         runtime.refreshAppearance()
-        nativeRouteDialog = NativeAppRouteDialog(this, runtime) {
-            revealPermissions = true
-            settingsSections.openPermissions()
-            openPage(R.id.nav_settings)
-        }
+        quickApps = HomeQuickApps(this, runtime, savedInstanceState?.getBundle("quickApps"), ::showAccessMode) { nativeRouteDialog.show() }
+        nativeRouteDialog = NativeAppRouteDialog(this, runtime, quickApps::routeDialogChanged, ::showAccessMode)
         restoreRouteDialog = savedInstanceState?.getBundle("routePicker")
         findViewById<Button>(R.id.native_app_route).setOnClickListener { nativeRouteDialog.show() }
         navigation = findViewById(R.id.navigation)
@@ -177,16 +168,6 @@ class MainActivity : Activity() {
             runtime.setPublishedMediaEnabled((it as Switch).isChecked)
         }
         findViewById<Button>(R.id.settings_media_access).setOnClickListener { mediaPage.openSettings() }
-
-        backendButtons = mapOf(
-            Backend.STANDARD to findViewById(R.id.backend_standard),
-            Backend.SHIZUKU_SHELL to findViewById(R.id.backend_shizuku_shell),
-            Backend.SHIZUKU_ROOT to findViewById(R.id.backend_shizuku_root),
-            Backend.DIRECT_ROOT to findViewById(R.id.backend_direct_root)
-        )
-        backendButtons.forEach { (backend, button) ->
-            button.setOnClickListener { runtime.selectBackend(backend) }
-        }
 
         btnBtPermission.setOnClickListener {
             if (Build.VERSION.SDK_INT >= 31) {
@@ -233,6 +214,8 @@ class MainActivity : Activity() {
         started = true
         lastOutputSignature = ""
         runtime.attachUi(uiObserver)
+        quickApps.setVisible(activePage == R.id.nav_audio)
+        stoppedQuickApps = null
         restoreRouteDialog?.let { if (activePage == R.id.nav_audio) nativeRouteDialog.show(it) }
         restoreRouteDialog = null
         stoppedRouteDialog = null
@@ -257,7 +240,11 @@ class MainActivity : Activity() {
     override fun onStop() {
         started = false
         notificationPicker?.dismiss()
-        if (isChangingConfigurations) stoppedRouteDialog = nativeRouteDialog.saveState()
+        if (isChangingConfigurations) {
+            stoppedRouteDialog = nativeRouteDialog.saveState()
+            stoppedQuickApps = quickApps.save()
+        }
+        quickApps.setVisible(false)
         nativeRouteDialog.dismiss()
         capturePage.dismissPicker()
         pcListeningPage.dismiss()
@@ -283,7 +270,7 @@ class MainActivity : Activity() {
             offsets.putInt(activePage.toString(), findViewById<ScrollView>(R.id.content_scroll).scrollY)
         outState.putBundle("pageOffsets", offsets)
         computerPage.save(outState)
-        settingsSections.save(outState)
+        outState.putBundle("quickApps", stoppedQuickApps ?: quickApps.save())
         outState.putBoolean("previewExpanded", previewExpanded)
         outState.putBoolean("bluetoothExpanded", bluetoothExpanded)
         outState.putBoolean("notificationsRequested", notificationPermissionPrompted)
@@ -327,20 +314,19 @@ class MainActivity : Activity() {
             override fun onPreDraw(): Boolean {
                 scroll.viewTreeObserver.removeOnPreDrawListener(this)
                 if (activePage == id && pendingOffsetPage == id) {
-                    if (id == R.id.nav_settings && revealPermissions) {
-                        val section = findViewById<View>(R.id.backend_options)
-                        val bounds = Rect()
-                        section.getDrawingRect(bounds)
-                        scroll.offsetDescendantRectToMyCoords(section, bounds)
-                        scroll.scrollTo(0, bounds.top)
-                        revealPermissions = false
-                    } else scroll.scrollTo(0, offsets.getInt(id.toString(), 0))
+                    scroll.scrollTo(0, offsets.getInt(id.toString(), 0))
                     pendingOffsetPage = null
                 }
                 return true
             }
         })
         scroll.invalidate()
+    }
+
+    private fun showAccessMode() {
+        if (activePage != R.id.nav_audio) openPage(R.id.nav_audio)
+        offsets.putInt(R.id.nav_audio.toString(), 0)
+        accessMode.reveal()
     }
 
     private fun parentTab(id: Int) = when (id) {
@@ -368,6 +354,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        quickApps.close()
         bindPageBack(false)
         super.onDestroy()
     }
@@ -398,7 +385,10 @@ class MainActivity : Activity() {
             setCompoundDrawablesRelativeWithIntrinsicBounds(if (id == R.id.nav_audio) R.drawable.brand_header_icon else 0, 0, 0, 0)
         }
         bindPageBack(detail)
-        if (previous == R.id.nav_audio && previous != id) nativeRouteDialog.dismiss()
+        if (previous == R.id.nav_audio && previous != id) {
+            quickApps.setVisible(false)
+            nativeRouteDialog.dismiss()
+        }
         if (previous == R.id.nav_pc && previous != id) {
             capturePage.dismissPicker()
             pcListeningPage.dismiss()
@@ -418,7 +408,10 @@ class MainActivity : Activity() {
             }
         }
         runtime.setVisibleAudioPage(id == R.id.nav_audio, diagnostics = false, devices = id == R.id.open_devices)
-        if (started) render(runtime.currentSnapshot())
+        if (started) {
+            quickApps.setVisible(id == R.id.nav_audio)
+            render(runtime.currentSnapshot())
+        }
         restorePageOffset(id)
     }
 
@@ -470,7 +463,12 @@ class MainActivity : Activity() {
                 pcListeningPage.render(snap)
                 screenPage.render(snap)
             }
-            R.id.nav_audio -> { renderAudio(snap.audio); mediaPage.render(snap.media) }
+            R.id.nav_audio -> {
+                accessMode.render(snap.permissions)
+                renderAudio(snap.audio)
+                quickApps.render(snap)
+                mediaPage.render(snap.media)
+            }
             R.id.open_devices -> renderAudio(snap.audio)
             R.id.open_rules -> rulesPage.render(snap.volumeRules)
             R.id.nav_settings -> {
@@ -483,7 +481,6 @@ class MainActivity : Activity() {
                     visibility = if (snap.publishedMediaEnabled) View.VISIBLE else View.GONE
                     setText(if (snap.media.accessGranted && !snap.media.unavailable) R.string.manage_media_access else R.string.media_grant)
                 }
-                renderPermissions(snap.permissions)
             }
         }
     }
@@ -561,29 +558,6 @@ class MainActivity : Activity() {
         }
         notificationPicker = chooseProjectionPeer(this, runtime, snapshot, title, guide, ::choose, shortcut.targets, shortcut.choosePeer)
         notificationPicker?.setOnDismissListener { if (notificationPicker === it) notificationPicker = null }
-    }
-
-    private fun renderPermissions(snapshot: PermissionSnapshot) {
-        activeBackend.text = getString(
-            R.string.backend_current,
-            backendName(snapshot.active)
-        )
-        backendButtons.forEach { (backend, button) ->
-            val reading = snapshot.backends.getValue(backend)
-            val status = getString(statusLabel(reading.status))
-            val detail = reading.uid?.let { getString(R.string.status_with_uid, status, it) } ?: status
-            val inUse = snapshot.active == backend
-            button.text = getString(if (inUse) R.string.backend_active else R.string.backend_row, backendName(backend), detail)
-            button.isActivated = inUse
-            button.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, if (inUse) R.drawable.ic_check else 0, 0)
-            button.isEnabled = when (reading.status) {
-                BackendStatus.VERIFYING, BackendStatus.INCOMPATIBLE -> false
-                BackendStatus.UNAVAILABLE, BackendStatus.LOST, BackendStatus.UNCHECKED ->
-                    backend == Backend.DIRECT_ROOT
-                else -> true
-            }
-        }
-
     }
 
     private fun focusLabel(phase: OwnedFocusPhase) = getString(when (phase) {
@@ -717,28 +691,6 @@ class MainActivity : Activity() {
         trackGainSlider.progress = pb.trackGainPercent
         updatingTrackSlider = false
 
-    }
-
-    private fun backendName(backend: Backend) = getString(
-        when (backend) {
-            Backend.STANDARD -> R.string.backend_standard
-            Backend.SHIZUKU_SHELL -> R.string.backend_shizuku_shell
-            Backend.SHIZUKU_ROOT -> R.string.backend_shizuku_root
-            Backend.DIRECT_ROOT -> R.string.backend_direct_root
-        }
-    )
-
-    private fun statusLabel(status: BackendStatus): Int = when (status) {
-        BackendStatus.UNCHECKED -> R.string.state_unchecked
-        BackendStatus.UNAVAILABLE -> R.string.state_unavailable
-        BackendStatus.INCOMPATIBLE -> R.string.state_incompatible
-        BackendStatus.NEEDS_AUTHORIZATION -> R.string.state_needs_auth
-        BackendStatus.VERIFYING -> R.string.state_verifying
-        BackendStatus.READY -> R.string.state_ready
-        BackendStatus.DENIED -> R.string.state_denied
-        BackendStatus.LOST -> R.string.state_lost
-        BackendStatus.FAILED -> R.string.state_failed
-        BackendStatus.TIMED_OUT -> R.string.state_timed_out
     }
 
     private companion object {
