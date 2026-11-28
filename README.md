@@ -2,7 +2,12 @@
 
 [![适用系统为 Android 10 及以上](https://img.shields.io/badge/Android-10%2B-337A4B?logo=android&logoColor=white)](#install) [![开源许可证为 GPL 第 3 版](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-GPL--3.0-326DA8)](LICENSE)
 
-**在声音首页点一下，就能让一个应用用蓝牙耳机，其他应用继续从原设备播放。** 单应用切换需要手机的音频路由权限。你也可以把手机音乐送到电脑、用手机听电脑声音，或把手机画面投到电脑。
+SonicRoute 安卓版既可以连接 Windows 版 SonicRoute，也可以在手机上独立使用。
+
+- **连接电脑共享声音。** 在手机的「电脑」页与同一局域网内的 SonicRoute Windows Full 版配对，就能用电脑耳机听手机音乐，也能用手机听电脑声音。经手机授权，还可以把手机画面投到电脑。
+- **手机独立使用，按应用转发声音。** 例如，音乐正从手机扬声器播放时，在「声音 → 应用输出」选中音乐应用，点「同时播放」并选择已连接的蓝牙耳机。扬声器和耳机会同时播放这首歌，其他应用仍走各自原来的输出。你也可以把音乐应用直接切到耳机，让它只在耳机上播放。
+
+可选输出以手机实际识别的设备为准，包括蓝牙耳机、蓝牙音箱、有线耳机和 USB 音频设备。调整第三方应用的输出需要通过 Shizuku 或直接 Root 取得音频路由权限。「同时播放」还需要所选应用允许捕获声音。[手机本机输出与兼容性](docs/native-app-routing.md)
 
 [安装安卓版](#install) · [第一次连接电脑](#pair) · [常见问题](#faq) · [支持 SonicRoute](#support) · [SonicRoute 电脑版](https://github.com/kunkunkunQoQ/SonicRoute)
 
