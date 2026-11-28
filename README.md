@@ -4,7 +4,7 @@
 
 **在声音首页点一下，就能让一个应用用蓝牙耳机，其他应用继续从原设备播放。** 单应用切换需要手机的音频路由权限。你也可以把手机音乐送到电脑、用手机听电脑声音，或把手机画面投到电脑。
 
-[安装安卓版](#install) · [第一次连接电脑](#pair) · [常见问题](#faq) · [SonicRoute 电脑版](https://github.com/kunkunkunQoQ/SonicRoute)
+[安装安卓版](#install) · [第一次连接电脑](#pair) · [常见问题](#faq) · [支持 SonicRoute](#support) · [SonicRoute 电脑版](https://github.com/kunkunkunQoQ/SonicRoute)
 
 <p>
   <a href="docs/images/source-app.png"><img src="docs/images/source-app.png" width="350" align="top" alt="来源应用窗口按包名搜索，结果显示 MT 管理器的名称和安装图标"></a>
@@ -128,5 +128,13 @@ Android 10 上使用海蓝主题色的播放器和设置选项。左图为测试
 - **连接与共享**　[配对协议](docs/protocol.md) · [屏幕共享](docs/screen-transport.md) · [音频与媒体控制](docs/media-transport.md)
 - **兼容与开发**　[真机实测与已知限制](docs/verified-handoff-20261128.md) · [工程架构](docs/architecture.md) · [构建依赖](docs/dependencies.md) · [开发路线图](docs/roadmap.md)
 - **反馈问题**　请注明手机型号、Android 版本，以及问题发生在「声音」还是「电脑」页。[安卓端问题反馈](https://github.com/kunkunkunQoQ/SonicRoute-App/issues)
+
+<a name="support"></a>
+
+## 💖 支持 SonicRoute
+
+SonicRoute 安卓版免费开源。如果你喜欢让音乐应用单独走蓝牙耳机，或是习惯戴着电脑耳机听手机里的歌，欢迎通过[爱发电](https://afdian.com/a/koukou021)请作者喝杯咖啡，支持安卓版的开发和机型适配。
+
+你也可以给安卓仓库点个 Star，或把 SonicRoute 推荐给同样需要按应用切换声音输出的朋友。
 
 SonicRoute 采用 GNU 通用公共许可证第 3 版。[许可证全文](LICENSE)
