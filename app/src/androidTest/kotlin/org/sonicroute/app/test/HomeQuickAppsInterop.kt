@@ -203,14 +203,21 @@ internal class HomeQuickAppsScreen(private val instrument: Instrumentation, priv
         awaitUi("output choices missing") { expanded(pkg) }
     }
     fun remove(pkg: String) {
-        expand(pkg)
-        if (instrument.onMain { row(pkg)?.findViewById<View>(R.id.home_quick_remove)?.isShown != true }) {
-            click { row(pkg)?.findViewById(R.id.home_quick_more) }
+        instrument.onMain {
+            val header = checkNotNull(row(pkg)?.findViewById<View>(R.id.home_quick_toggle))
+            check(header.isShown && header.performLongClick()) { "could not long-click quick row" }
         }
-        click { row(pkg)?.findViewById(R.id.home_quick_remove) }
+        awaitUi("remove confirmation dialog missing") { confirmRemoveButton() != null }
+        click { confirmRemoveButton() }
         awaitUi("pin not removed") { row(pkg) == null }
         added.remove(pkg)
     }
+
+    private fun confirmRemoveButton(): View? = WindowInspector.getGlobalWindowViews().lastOrNull { root ->
+        val message = root.findViewById<TextView>(android.R.id.message)?.text?.toString()
+        val positive = root.findViewById<View>(android.R.id.button1)
+        positive?.isShown == true && !message.isNullOrBlank()
+    }?.findViewById(android.R.id.button1)
 
     fun checkStandardControls(pkg: String, runtime: SonicRouteRuntime, result: Bundle) {
         instrument.onMain {
@@ -220,6 +227,12 @@ internal class HomeQuickAppsScreen(private val instrument: Instrumentation, priv
             val outputs = app.findViewById<ViewGroup>(R.id.home_quick_outputs)
             val chips = (0 until outputs.childCount).map { outputs.getChildAt(it) }.filter { it.id == R.id.home_quick_output }
             check(chips.isNotEmpty() && chips.none { it.isEnabled || it.isSelected }) { "unverified output state" }
+            val copyOutputs = app.findViewById<ViewGroup>(R.id.home_quick_copy_outputs)
+            val copyChips = (0 until copyOutputs.childCount).map { copyOutputs.getChildAt(it) }.filter { it.id == R.id.home_quick_copy_output }
+            check(copyChips.size == chips.size && copyChips.none { it.isEnabled || it.isSelected }) { "unverified copy output state" }
+            val controls = app.findViewById<View>(R.id.home_quick_controls)
+            val launch = app.findViewById<View>(R.id.home_quick_launch)
+            check(launch.isShown && controls.top >= copyOutputs.bottom) { "launch button must sit below copy outputs" }
         }
         val initial = instrument.onMain { runtime.currentSnapshot() }
         val permission = initial.permissions

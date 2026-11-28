@@ -34,30 +34,34 @@
     </LinearLayout>
 
     <LinearLayout android:id="@+id/home_quick_details" style="@style/SonicRoute.Column"
-        android:paddingHorizontal="8dp" android:paddingBottom="4dp" android:visibility="gone">
+        android:paddingHorizontal="8dp" android:paddingBottom="6dp" android:visibility="gone">
         <TextView android:id="@+id/home_quick_output_heading" style="@style/SonicRoute.Body"
-            android:layout_marginBottom="2dp" android:text="@string/native_route_app_output"
+            android:layout_marginBottom="4dp" android:text="@string/native_route_app_output"
             android:accessibilityHeading="true" />
         <org.sonicroute.app.ActionStrip android:id="@+id/home_quick_outputs"
             android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+        <TextView android:id="@+id/home_quick_copy_heading" style="@style/SonicRoute.Body"
+            android:layout_marginTop="10dp" android:layout_marginBottom="4dp"
+            android:text="@string/home_quick_copy_heading" android:accessibilityHeading="true" />
+        <org.sonicroute.app.ActionStrip android:id="@+id/home_quick_copy_outputs"
+            android:layout_width="match_parent" android:layout_height="wrap_content" />
+
         <org.sonicroute.app.ActionStrip android:id="@+id/home_quick_controls"
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="2dp">
-            <Button android:id="@+id/home_quick_copy" style="@style/SonicRoute.ActionButton"
-                android:drawableStart="@drawable/ic_plus" android:text="@string/native_copy_choose_action" android:visibility="gone" />
+            android:layout_marginTop="6dp">
+            <Button android:id="@+id/home_quick_launch" style="@style/SonicRoute.ActionButton"
+                android:text="@string/quick_launch_app" android:visibility="gone" />
             <Button android:id="@+id/home_quick_default" style="@style/SonicRoute.ActionButton"
                 android:text="@string/native_route_restore" android:visibility="gone" />
             <Button android:id="@+id/home_quick_context_action" style="@style/SonicRoute.ActionButton"
                 android:visibility="gone" />
-            <Button android:id="@+id/home_quick_more" style="@style/SonicRoute.ActionButton"
-                android:drawableEnd="@drawable/ic_next" android:text="@string/audio_route_more" />
+            <Button android:id="@+id/home_quick_vendor_volume" style="@style/SonicRoute.ActionButton"
+                android:text="@string/native_route_vendor_volume" android:visibility="gone" />
         </org.sonicroute.app.ActionStrip>
-        <org.sonicroute.app.ActionStrip android:id="@+id/home_quick_actions"
-            android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone">
-            <Button android:id="@+id/home_quick_remove" style="@style/SonicRoute.ActionButton"
-                android:text="@string/home_quick_remove_app" />
-        </org.sonicroute.app.ActionStrip>
+
         <TextView android:id="@+id/home_quick_status" style="@style/SonicRoute.Body"
-            android:accessibilityLiveRegion="polite" android:visibility="gone" />
+            android:layout_marginTop="2dp" android:accessibilityLiveRegion="polite"
+            android:visibility="gone" />
     </LinearLayout>
 </LinearLayout>

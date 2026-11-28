@@ -17,11 +17,12 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
-internal class NativeDirectAppRouting(private val context: Context, private val app: AppCatalogEntry, private val signer: String, private val output: NativeAppOutput?,
+internal class NativeDirectAppRouting(private val context: Context, private val app: AppCatalogEntry, private val signer: String, private val outputs: List<NativeAppOutput>,
                                       private val operation: Int,
                                       private val observer: INativeAppRouteObserver, private val connected: () -> Unit,
                                       private val authorizationLost: (BackendReading) -> Unit,
                                       private val disconnected: () -> Unit) : AutoCloseable {
+    private val primaryOutput: NativeAppOutput? get() = outputs.firstOrNull()
     private val lock = Any()
     private val closed = AtomicBoolean()
     private var server: LocalServerSocket? = null
@@ -84,7 +85,10 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
                 if (closed.get() || restoreRequested) return
                 out.writeByte(operation)
                 wire.text(out, app.packageName); out.writeInt(app.uid); wire.text(out, signer)
-                if (output != null) { out.writeInt(output.id); out.writeInt(output.type); wire.text(out, output.address) }
+                if (operation == wire.COPY_MULTI) {
+                    out.writeByte(outputs.size)
+                    for (item in outputs) { out.writeInt(item.id); out.writeInt(item.type); wire.text(out, item.address) }
+                } else primaryOutput?.let { out.writeInt(it.id); out.writeInt(it.type); wire.text(out, it.address) }
                 out.flush()
                 writer = out
             }
@@ -103,12 +107,12 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
                     }
                     wire.COPY_GAIN_APPLIED -> {
                         val (target, gain) = wire.copyGain(input)
-                        require(operation == wire.COPY && target == output?.id)
+                        require(wire.isCopyOperation(operation) && target == primaryOutput?.id)
                         observer.copyGainApplied(target, gain.requestId, gain.percent)
                     }
                     wire.REQUEST_ROOT_CHECK -> {
                         val ticket = input.readLong()
-                        require(output != null && ticket > 0 && ticket == lastCheck + 1)
+                        require(primaryOutput != null && ticket > 0 && ticket == lastCheck + 1)
                         lastCheck = ticket
                         checkAccess(ticket)
                     }
@@ -147,8 +151,8 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
 
     fun setCopyGain(gain: LocalCopyGain): Boolean = synchronized(lock) {
         val out = writer ?: return false
-        val target = output ?: return false
-        if (operation != NativeAppRoutingPipe.COPY || closed.get() || restoreRequested || gain.requestId <= 0) return false
+        val target = primaryOutput ?: return false
+        if (!NativeAppRoutingPipe.isCopyOperation(operation) || closed.get() || restoreRequested || gain.requestId <= 0) return false
         out.writeByte(NativeAppRoutingPipe.SET_COPY_GAIN)
         NativeAppRoutingPipe.copyGain(out, target.id, gain)
         out.flush()

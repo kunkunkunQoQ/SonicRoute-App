@@ -278,7 +278,10 @@ class SonicRouteConnectionService : Service() {
                 if (lc.localRouteActive) {
                     val route = snap.nativeAppRoute
                     val app = runtime.localRouteAppLabel?.takeIf { it.isNotBlank() } ?: route.packageName
-                    val output = snap.audio.outputs.firstOrNull { it.androidDeviceId == route.targetId }?.name.orEmpty()
+                    val targetIds = route.targetIds.ifEmpty { listOfNotNull(route.targetId.takeIf { it > 0 }) }
+                    val output = targetIds.mapNotNull { id ->
+                        snap.audio.outputs.firstOrNull { it.androidDeviceId == id }?.name
+                    }.distinct().joinToString(" · ")
                     val description = when {
                         route.phase == "applying" || route.phase == "copying" -> R.string.notification_local_preparing
                         route.phase == "waiting_playback" -> R.string.notification_local_waiting

@@ -24,6 +24,9 @@ fun main() {
     check(runCatching { NativeAppRouteEvidence(mapOf(21 to setOf(0)), 1) }.isFailure)
     check(runCatching { NativeAppRouteEvidence(mapOf(0 to setOf(1)), 1) }.isFailure)
     val wire = NativeAppRoutingPipe
+    check(wire.isCopyOperation(wire.COPY) && wire.isCopyOperation(wire.COPY_MULTI) && !wire.isCopyOperation(wire.APPLY))
+    check(wire.acceptsResult(wire.COPY_MULTI, "copy_verified") && wire.acceptsResult(wire.COPY_MULTI, "waiting_playback") &&
+        !wire.acceptsResult(wire.COPY_MULTI, "verified"))
     val apk = "/data/app/~~_x1=-/org.sonicroute.app-Q123==/base.apk"
     check(wire.validApk(apk, apk))
     for (bad in listOf("/sdcard/base.apk", "/data/app/a b/base.apk", "/data/app/../x/base.apk",

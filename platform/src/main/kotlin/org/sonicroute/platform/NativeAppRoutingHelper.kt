@@ -52,20 +52,34 @@ object NativeAppRoutingHelper {
             out.writeInt(wire.MAGIC); out.write(nonce); out.write(signers); out.flush()
             nonce.fill(0)
             val operation = input.readUnsignedByte()
-            require(operation == wire.APPLY || operation == wire.OBSERVE || operation == wire.COPY)
+            require(operation == wire.APPLY || operation == wire.OBSERVE || operation == wire.COPY || operation == wire.COPY_MULTI)
             val pkg = wire.text(input)
             val uid = input.readInt()
             val signer = wire.text(input)
             require(wire.validPackage(pkg) && signer.matches(Regex("[0-9a-f]{64}")))
-            val output = if (operation != wire.OBSERVE) {
-                val id = input.readInt()
-                val type = input.readInt()
-                require(id > 0 && type > 0)
-                NativeAppOutput(id, type, wire.text(input), "")
-            } else null
+            val outputs = when (operation) {
+                wire.OBSERVE -> emptyList()
+                wire.COPY_MULTI -> {
+                    val count = input.readUnsignedByte()
+                    require(count in 1..wire.MAX_COPY_TARGETS)
+                    List(count) {
+                        val id = input.readInt()
+                        val type = input.readInt()
+                        require(id > 0 && type > 0)
+                        NativeAppOutput(id, type, wire.text(input), "")
+                    }
+                }
+                else -> {
+                    val id = input.readInt()
+                    val type = input.readInt()
+                    require(id > 0 && type > 0)
+                    listOf(NativeAppOutput(id, type, wire.text(input), ""))
+                }
+            }
+            val primaryOutput = outputs.firstOrNull()
             socket.soTimeout = 0
             val lease = DirectPlaybackLease(SystemClock.elapsedRealtime())
-            val service = NativeAppRoutingService(context, if (output != null) lease else null)
+            val service = NativeAppRoutingService(context, if (primaryOutput != null) lease else null)
             val stop = CountDownLatch(1)
             val deadline = Handler(service.callbackLooper)
             val closing = AtomicBoolean(false)
@@ -108,7 +122,7 @@ object NativeAppRoutingHelper {
                     if (!wire.ongoing(phase)) runCatching { socket.shutdownInput() }
                 }
                 override fun copyGainApplied(targetDeviceId: Int, requestId: Long, percent: Int) {
-                    if (operation != wire.COPY || targetDeviceId != output?.id) return
+                    if (!wire.isCopyOperation(operation) || targetDeviceId != primaryOutput?.id) return
                     runCatching { synchronized(out) {
                         out.writeByte(wire.COPY_GAIN_APPLIED)
                         wire.copyGain(out, targetDeviceId, LocalCopyGain(requestId, percent))
@@ -116,27 +130,28 @@ object NativeAppRoutingHelper {
                     } }
                 }
             }
-            if (output != null) deadline.postDelayed(checkAccess, DirectPlaybackLease.WINDOW_MS)
+            if (primaryOutput != null) deadline.postDelayed(checkAccess, DirectPlaybackLease.WINDOW_MS)
             try {
-                if (output == null) service.readOwned(owner, pkg, uid, signer, observer)
-                else if (operation == wire.COPY) service.applyCopyOwned(owner, pkg, uid, signer, output.id, output.type, output.address, observer)
-                else service.applyOwned(owner, pkg, uid, signer, output.id, output.type, output.address, observer)
+                if (primaryOutput == null) service.readOwned(owner, pkg, uid, signer, observer)
+                else if (operation == wire.COPY_MULTI) service.applyCopyMultiOwned(owner, pkg, uid, signer, outputs, observer)
+                else if (operation == wire.COPY) service.applyCopyOwned(owner, pkg, uid, signer, primaryOutput.id, primaryOutput.type, primaryOutput.address, observer)
+                else service.applyOwned(owner, pkg, uid, signer, primaryOutput.id, primaryOutput.type, primaryOutput.address, observer)
                 while (true) {
                     when (input.read()) {
                         -1 -> break
                         wire.RESTORE -> {
-                            require(output != null)
+                            require(primaryOutput != null)
                             service.restoreOwned(owner, observer)
                             require(input.read() == -1)
                             break
                         }
                         wire.SET_COPY_GAIN -> {
                             val (target, gain) = wire.copyGain(input)
-                            require(operation == wire.COPY && target == output?.id && gain.requestId > 0)
+                            require(wire.isCopyOperation(operation) && target == primaryOutput?.id && gain.requestId > 0)
                             service.setCopyGainOwned(owner, pkg, target, gain, observer)
                         }
                         wire.ROOT_CHECK_PASSED -> {
-                            require(output != null)
+                            require(primaryOutput != null)
                             val ticket = input.readLong()
                             require(ticket > 0)
                             deadline.post {

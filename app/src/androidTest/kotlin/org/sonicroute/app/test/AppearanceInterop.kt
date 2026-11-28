@@ -75,11 +75,21 @@ internal class AppearanceInterop(private val instrument: Instrumentation, privat
                 choose(R.id.appearance_theme, label) { AppAppearance.theme(it) == theme && it.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == mode }
                 if (theme == AppTheme.DARK && gallery != null) photographPages(gallery, "dark")
             }
-            for ((lang, label) in listOf(AppLanguage.CHINESE to "简体中文", AppLanguage.ENGLISH to "English")) {
+            val languageCases = listOf(
+                Triple(AppLanguage.CHINESE, "简体中文", "设置" to "停止连接"),
+                Triple(AppLanguage.TRADITIONAL_CHINESE, "繁體中文", "設定" to "停止連線"),
+                Triple(AppLanguage.JAPANESE, "日本語", "設定" to "接続を停止"),
+                Triple(AppLanguage.KOREAN, "한국어", "설정" to "연결 중지"),
+                Triple(AppLanguage.GERMAN, "Deutsch", "Einstellungen" to "Verbindung stoppen"),
+                Triple(AppLanguage.FRENCH, "Français", "Paramètres" to "Arrêter la connexion"),
+                Triple(AppLanguage.SPANISH, "Español", "Ajustes" to "Detener conexión"),
+                Triple(AppLanguage.RUSSIAN, "Русский", "Настройки" to "Остановить подключение"),
+                Triple(AppLanguage.ENGLISH, "English", "Settings" to "Stop connection")
+            )
+            for ((lang, label, expected) in languageCases) {
                 choose(R.id.appearance_language, label) {
-                    AppAppearance.language(it) == lang && it.getString(R.string.nav_settings) == (if (lang == AppLanguage.CHINESE) "设置" else "Settings") &&
-                        AppAppearance.forStrings(context).getString(org.sonicroute.platform.R.string.connection_stop) ==
-                            (if (lang == AppLanguage.CHINESE) "停止连接" else "Stop connection")
+                    AppAppearance.language(it) == lang && it.getString(R.string.nav_settings) == expected.first &&
+                        AppAppearance.forStrings(context).getString(org.sonicroute.platform.R.string.connection_stop) == expected.second
                 }
                 if (lang == AppLanguage.ENGLISH && gallery != null) photographPages(gallery, "light-en")
             }
@@ -100,7 +110,7 @@ internal class AppearanceInterop(private val instrument: Instrumentation, privat
             val after = if (Build.VERSION.SDK_INT >= 33) context.getSystemService(LocaleManager::class.java).systemLocales
                 else android.content.res.Resources.getSystem().configuration.locales
             check(systemLocales == after)
-            receipt.putString("appearance", "dark/light and zh-CN/en resource and tab readback passed")
+            receipt.putString("appearance", "dark/light and all 9 languages (zh-CN/zh-TW/en/ja/ko/de/fr/es/ru) resource and tab readback passed")
             code = Activity.RESULT_OK
         } catch (e: Exception) { receipt.putString("failure", "$stage-${e.cause?.message ?: e.message ?: e.javaClass.simpleName}") }
         finally {

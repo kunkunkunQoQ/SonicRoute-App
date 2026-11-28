@@ -2,8 +2,11 @@
     <string name="home_quick_title">快捷应用</string>
     <string name="home_quick_add_app">添加应用</string>
     <string name="home_quick_empty_hint">添加应用后，可在这里选择它的播放设备。</string>
-    <string name="home_quick_remove_app">取消固定</string>
-    <string name="home_quick_remove_named">取消固定%1$s</string>
+    <string name="home_quick_copy_heading">同时播放</string>
+    <string name="home_quick_remove_title">移除快捷应用</string>
+    <string name="home_quick_remove_confirm_message">确定从快捷应用中移除“%1$s”吗？</string>
+    <string name="home_quick_remove_confirm_action">移除</string>
+    <string name="home_quick_long_press_remove">从快捷应用中移除</string>
     <string name="home_quick_app_unavailable">应用不可用</string>
     <string name="home_quick_copy_volume">捕获音量</string>
     <string name="home_quick_default_bt_hint">如需让其他应用用扬声器，请先在系统媒体输出中选手机扬声器（如果可选）。</string>

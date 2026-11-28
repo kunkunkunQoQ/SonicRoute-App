@@ -49,8 +49,18 @@ internal class AppearancePage(private val activity: Activity, private val langua
     private val accent = activity.findViewById<Button>(R.id.appearance_accent)
     private var renderedAccent: AppAccent? = null
     private val language = activity.findViewById<Button>(R.id.appearance_language)
-    private val languages get() = arrayOf(activity.getString(R.string.appearance_system), activity.getString(R.string.appearance_chinese),
-        activity.getString(R.string.appearance_english))
+    private val languages get() = arrayOf(
+        activity.getString(R.string.appearance_system),
+        activity.getString(R.string.appearance_chinese),
+        activity.getString(R.string.appearance_traditional_chinese),
+        activity.getString(R.string.appearance_english),
+        activity.getString(R.string.appearance_japanese),
+        activity.getString(R.string.appearance_korean),
+        activity.getString(R.string.appearance_german),
+        activity.getString(R.string.appearance_french),
+        activity.getString(R.string.appearance_spanish),
+        activity.getString(R.string.appearance_russian)
+    )
     private val themes get() = arrayOf(activity.getString(R.string.appearance_system), activity.getString(R.string.appearance_light),
         activity.getString(R.string.appearance_dark))
     init {

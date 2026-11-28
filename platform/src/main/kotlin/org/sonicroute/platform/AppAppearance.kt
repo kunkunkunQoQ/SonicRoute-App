@@ -9,7 +9,18 @@ import java.util.Locale
 
 enum class AppTheme { SYSTEM, LIGHT, DARK }
 enum class AppAccent { VIOLET, BLUE, TEAL, CLAY }
-enum class AppLanguage(val tag: String) { SYSTEM(""), CHINESE("zh-CN"), ENGLISH("en") }
+enum class AppLanguage(val tag: String) {
+    SYSTEM(""),
+    CHINESE("zh-CN"),
+    TRADITIONAL_CHINESE("zh-TW"),
+    ENGLISH("en"),
+    JAPANESE("ja"),
+    KOREAN("ko"),
+    GERMAN("de"),
+    FRENCH("fr"),
+    SPANISH("es"),
+    RUSSIAN("ru")
+}
 
 object AppAppearance {
     private fun prefs(context: Context) = context.getSharedPreferences("app_appearance", Context.MODE_PRIVATE)
@@ -30,8 +41,23 @@ object AppAppearance {
     fun language(context: Context): AppLanguage {
         val tag = if (Build.VERSION.SDK_INT >= 33) context.getSystemService(LocaleManager::class.java).applicationLocales.toLanguageTags()
             else prefs(context).getString("locale", "").orEmpty()
-        val primary = Locale.forLanguageTag(tag.substringBefore(',')).language
-        return when (primary) { "en" -> AppLanguage.ENGLISH; "zh" -> AppLanguage.CHINESE; else -> AppLanguage.SYSTEM }
+        val locale = Locale.forLanguageTag(tag.substringBefore(','))
+        return when (locale.language) {
+            "zh" -> if (locale.script.equals("Hant", ignoreCase = true) ||
+                locale.country.uppercase(Locale.ROOT) in setOf("TW", "HK", "MO")) {
+                AppLanguage.TRADITIONAL_CHINESE
+            } else {
+                AppLanguage.CHINESE
+            }
+            "en" -> AppLanguage.ENGLISH
+            "ja" -> AppLanguage.JAPANESE
+            "ko" -> AppLanguage.KOREAN
+            "de" -> AppLanguage.GERMAN
+            "fr" -> AppLanguage.FRENCH
+            "es" -> AppLanguage.SPANISH
+            "ru" -> AppLanguage.RUSSIAN
+            else -> AppLanguage.SYSTEM
+        }
     }
     fun setLanguage(context: Context, value: AppLanguage) {
         if (Build.VERSION.SDK_INT >= 33) context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags(value.tag)

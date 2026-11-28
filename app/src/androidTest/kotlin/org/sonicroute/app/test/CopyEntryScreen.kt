@@ -23,7 +23,7 @@ internal class CopyEntryScreen(private val instrument: Instrumentation, private 
     private val pinsBefore = HomeQuickAppStore(page).pins().map { it.packageName }
     val sliderId = if (home) R.id.home_quick_volume else R.id.route_copy_volume
     val valueId = if (home) R.id.home_quick_volume_value else R.id.route_copy_volume_value
-    private val actionId = if (home) R.id.home_quick_copy else R.id.route_copy
+    private val actionId = if (home) R.id.home_quick_copy_outputs else R.id.route_copy
 
     fun view(id: Int): View? = if (home) panel.row(pkg)?.findViewById<View>(id)?.takeIf { it.isShown }
         else WindowInspector.getGlobalWindowViews().asReversed().firstNotNullOfOrNull { it.findViewById<View>(id)?.takeIf(View::isShown) }
@@ -86,9 +86,20 @@ internal class CopyEntryScreen(private val instrument: Instrumentation, private 
         }
         reveal { view(actionId) }
         check(instrument.onMain {
-            view(if (home) R.id.home_quick_remove else R.id.route_more_panel) == null &&
+            (home || view(R.id.route_more_panel) == null) &&
                 view(sliderId) == null && !runtime.currentSnapshot().nativeAppRoute.active
         }) { "copy requires More or gain is visible before verification" }
+        if (home) {
+            val chip: () -> View? = {
+                (view(R.id.home_quick_copy_outputs) as? ViewGroup)?.findViewWithTag(target)
+            }
+            if (gallery != null) gallery.saveActivity("home-quick-copy-start", page) { chip() }
+            tap(chip)
+            panel.awaitUi("inline copy chip did not start simultaneous playback") {
+                runtime.currentSnapshot().nativeAppRoute.let { it.isLocalCopy && target.id in it.targetIds }
+            }
+            return "inline copy chip"
+        }
         val ports = instrument.onMain { runtime.nativeAppOutputs() }
         val candidates = ports.filter { it.id != sourcePort }
         val targetLabel = instrument.onMain {
@@ -128,9 +139,10 @@ internal class CopyEntryScreen(private val instrument: Instrumentation, private 
     fun revealSlider() = reveal { view(sliderId) }
     fun tapMute() = tap { view(R.id.home_quick_mute) }
     fun requireNativeChoicesHidden() {
-        panel.awaitUi("verified copy still shows disabled native device choices") {
+        panel.awaitUi("verified copy state mismatch") {
             view(sliderId) != null && if (home) {
-                view(R.id.home_quick_output_heading) == null && view(R.id.home_quick_outputs) == null
+                val outputs = view(R.id.home_quick_outputs) as? ViewGroup
+                outputs != null && (0 until outputs.childCount).none { outputs.getChildAt(it).isEnabled }
             } else {
                 view(R.id.route_output_choices) == null && view(R.id.route_output) == null
             }
@@ -169,6 +181,11 @@ internal class CopyEntryScreen(private val instrument: Instrumentation, private 
         }
         panel.awaitUi("idle source did not receive a fresh readback", 15000) {
             runtime.currentSnapshot().nativeAppRoute.let { !it.active && it.packageName == pkg && it.targetId == 0 && it.reason == "no_active_media" }
+        }
+        if (home) {
+            val count = instrument.onMain { (view(R.id.home_quick_copy_outputs) as? ViewGroup)?.childCount ?: 0 }
+            check(count == instrument.onMain { runtime.nativeAppOutputs().size } && count >= 2)
+            return count
         }
         tap { view(actionId) }
         panel.awaitUi("unconfirmed source did not offer the available devices") { picker() != null }

@@ -70,8 +70,7 @@ internal fun NativeAppRoutingState.canRecheckAfterRelease(): Boolean = !isLocalC
 }
 
 internal fun NativeAppRoutingState.confirmedCopyTarget(): LocalCopyTarget? =
-    if (isLocalCopy && phase == "copy_verified" && actualDeviceIds.singleOrNull() == targetId)
-        LocalCopyTarget(packageName, targetId) else null
+    if (copyTargetsVerified && targetId > 0) LocalCopyTarget(packageName, targetId) else null
 
 internal fun Context.nativeRouteStatus(
     outcome: NativeAppRoutingState?, backend: Backend, devices: List<NativeAppOutput>, selectedOutputRemoved: Boolean = false,
@@ -80,12 +79,15 @@ internal fun Context.nativeRouteStatus(
     val route = outcome ?: return if (selectedOutputRemoved) getString(R.string.route_choose_replacement) else null
     val reason = route.reason
     val phase = route.phase
-    val target = devices.singleOrNull { it.id == route.targetId }?.let(::nativeOutputName)
+    val labels = nativeOutputLabels(devices)
+    val activeTargetIds = route.targetIds.ifEmpty { listOfNotNull(route.targetId.takeIf { it > 0 }) }
+    val targetNames = devices.mapIndexedNotNull { index, device -> labels[index].takeIf { device.id in activeTargetIds } }
+    val target = targetNames.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+        ?: devices.singleOrNull { it.id == route.targetId }?.let(::nativeOutputName)
     if (phase == "copy_verified") {
         if (target == null) return getString(R.string.native_route_no_target)
         return if (copyVolumeVisible) {
             val sourceIds = route.originalDeviceIds.distinct()
-            val labels = nativeOutputLabels(devices)
             val sources = devices.mapIndexedNotNull { index, device -> labels[index].takeIf { device.id in sourceIds } }
             if (sources.isNotEmpty() && sources.size == sourceIds.size)
                 getString(R.string.native_copy_source_playing, sources.joinToString(" · "))

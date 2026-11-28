@@ -124,7 +124,14 @@
     <string name="appearance_theme">Theme</string>
     <string name="appearance_language">Language</string>
     <string name="appearance_chinese" translatable="false">简体中文</string>
+    <string name="appearance_traditional_chinese" translatable="false">繁體中文</string>
     <string name="appearance_english" translatable="false">English</string>
+    <string name="appearance_japanese" translatable="false">日本語</string>
+    <string name="appearance_korean" translatable="false">한국어</string>
+    <string name="appearance_german" translatable="false">Deutsch</string>
+    <string name="appearance_french" translatable="false">Français</string>
+    <string name="appearance_spanish" translatable="false">Español</string>
+    <string name="appearance_russian" translatable="false">Русский</string>
     <string name="appearance_system">System default</string>
     <string name="appearance_light">Light</string>
     <string name="appearance_dark">Dark</string>

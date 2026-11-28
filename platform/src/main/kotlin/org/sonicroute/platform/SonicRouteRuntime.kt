@@ -650,6 +650,14 @@ class SonicRouteRuntime private constructor(context: Context) {
         return true
     }
 
+    fun routePinnedAppCopy(pin: HomeQuickAppPin, app: AppCatalogEntry, outputs: List<NativeAppOutput>): Boolean {
+        val unique = outputs.distinctBy { it.id }
+        if (unique.isEmpty() || !canUsePin(pin, app) || nativeAppRouting.state.active) return false
+        nativeRouteRules.disarm(false)
+        nativeAppRouting.playCopy(app, unique, lastPermissionSnapshot, pin.signer)
+        return true
+    }
+
     private fun canUsePin(pin: HomeQuickAppPin, app: AppCatalogEntry) =
         audioPageVisible && lifecycleMachine.snapshot().uiAttached && !app.isSelf && pin.packageName == app.packageName
 
@@ -716,8 +724,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         val previousMute = localMuteAction
         localMuteAction = if (active) nativeAppRouting.copyMuteChange() else null
         val route = nativeAppRouting.state
-        val copyConfirmed = active && phase == "copy_verified" && route.isLocalCopy && route.copyGainPercent != null &&
-            route.actualDeviceIds.singleOrNull() == route.targetId
+        val copyConfirmed = active && route.copyTargetsVerified && route.copyGainPercent != null
         val previousPercent = localCopyPercent
         localCopyPercent = route.copyGainPercent.takeIf { copyConfirmed }
         if (copyConfirmed && localCopyControlTicket == null) localCopyControlTicket = java.util.UUID.randomUUID().toString()

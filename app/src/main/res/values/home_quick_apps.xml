@@ -1,11 +1,14 @@
 <resources>
     <item type="id" name="home_quick_output" />
-    <item type="id" name="home_quick_action" />
+    <item type="id" name="home_quick_copy_output" />
     <string name="home_quick_title">Quick apps</string>
     <string name="home_quick_add_app">Add app</string>
     <string name="home_quick_empty_hint">Add an app to choose its audio output here.</string>
-    <string name="home_quick_remove_app">Unpin app</string>
-    <string name="home_quick_remove_named">Unpin %1$s</string>
+    <string name="home_quick_copy_heading">Also play on</string>
+    <string name="home_quick_remove_title">Remove quick app</string>
+    <string name="home_quick_remove_confirm_message">Remove “%1$s” from Quick apps?</string>
+    <string name="home_quick_remove_confirm_action">Remove</string>
+    <string name="home_quick_long_press_remove">Remove from Quick apps</string>
     <string name="home_quick_app_unavailable">App unavailable</string>
     <string name="home_quick_copy_volume">Captured audio volume</string>
     <string name="home_quick_default_bt_hint">For other apps to use the phone speaker, select it in the system media output picker if available.</string>

@@ -74,16 +74,14 @@ internal class HomeExclusiveOutputInterop(private val instrument: Instrumentatio
             val app = instrument.onMain { screen.choices().single { it.packageName == pkg && it.uid == sourceUid } }
             screen.choose(app)
             screen.expand(pkg)
-            fun chip(device: NativeAppOutput) = screen.row(pkg)?.findViewWithTag<View>(device)
+            fun chip(device: NativeAppOutput) =
+                (screen.row(pkg)?.findViewById<android.view.ViewGroup>(R.id.home_quick_outputs))?.findViewWithTag<View>(device)
             fun observed() = runtime.currentSnapshot().nativeAppRoute.let { it.phase == "observed" &&
                 it.packageName == pkg && it.actualDeviceIds == listOf(originalPort) && chip(original)?.isSelected == true }
             screen.awaitUi("current output missing from home row", 15000, ::observed)
             screen.openPicker()
             screen.cancelPicker()
             screen.awaitUi("canceling Add lost the actual output", 15000) { screen.expanded(pkg) && observed() }
-            check(instrument.onMain {
-                screen.row(pkg)?.findViewById<View>(R.id.home_quick_remove)?.isShown != true
-            }) { "remove visible before More" }
             screen.click { chip(target) }
             screen.awaitUi("exclusive switch did not finish", 25000) {
                 runtime.currentSnapshot().nativeAppRoute.let { it.packageName == pkg && it.targetId == target.id &&

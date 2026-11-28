@@ -19,13 +19,16 @@ object NativeAppRoutingPipe {
     const val COPY_GAIN_APPLIED = 7
     const val REQUEST_ROOT_CHECK = 8
     const val ROOT_CHECK_PASSED = 9
+    const val COPY_MULTI = 10
+    const val MAX_COPY_TARGETS = 8
     const val PLAYBACK_WAIT_MS = 30000L
     val phases = setOf("waiting_playback", "verified", "copy_verified", "released", "restored", "observed", "error")
+    fun isCopyOperation(operation: Int) = operation == COPY || operation == COPY_MULTI
     fun ongoing(phase: String) = phase == "verified" || phase == "copy_verified" || phase == "waiting_playback"
     fun acceptsResult(operation: Int, phase: String): Boolean = when (operation) {
         OBSERVE -> phase == "observed" || phase == "error" || phase == "released"
         APPLY -> phase == "waiting_playback" || phase == "verified" || phase == "restored" || phase == "released" || phase == "error"
-        COPY -> phase == "waiting_playback" || phase == "copy_verified" || phase == "released" || phase == "error"
+        COPY, COPY_MULTI -> phase == "waiting_playback" || phase == "copy_verified" || phase == "released" || phase == "error"
         else -> false
     }
     private val path = Regex("/data/app/[A-Za-z0-9+~._=/\u002d]+/base[.]apk")

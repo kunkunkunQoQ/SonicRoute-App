@@ -51,8 +51,10 @@ class NativeAppRoutingService internal constructor(private val context: Context?
         return true
     }
     private var route: Route? = null
-    private class Route(val pkg: String, val uid: Int, val target: AudioDeviceInfo, val address: String, val audio: AudioManager,
+    private class Route(val pkg: String, val uid: Int, val targets: List<AudioDeviceInfo>, val addresses: List<String>, val audio: AudioManager,
         val observer: INativeAppRouteObserver, val copy: Boolean, val caller: Int, val signer: String) {
+        val target: AudioDeviceInfo get() = targets.first()
+        val address: String get() = addresses.first()
         var evidence: NativeAppRouteEvidence? = null
         var isolation: NativeRouteIsolation? = null
         var continuity: NativePlaybackContinuity? = null
@@ -103,6 +105,17 @@ class NativeAppRoutingService internal constructor(private val context: Context?
         applyCopyOwned(Binder.getCallingUid(), packageName, expectedAppUid, expectedSigner, targetDeviceId, expectedType, expectedAddress, observer)
     }
 
+    override fun applyCopyRoutes(packageName: String, expectedAppUid: Int, expectedSigner: String, targetDeviceIds: IntArray, expectedTypes: IntArray,
+                                 expectedAddresses: Array<out String>, observer: INativeAppRouteObserver) {
+        val count = targetDeviceIds.size
+        if (count == 0 || count > NativeAppRoutingPipe.MAX_COPY_TARGETS || expectedTypes.size != count || expectedAddresses.size != count) {
+            notify(observer, "error", "target_disconnected")
+            return
+        }
+        val specs = List(count) { i -> NativeAppOutput(targetDeviceIds[i], expectedTypes[i], expectedAddresses[i], "") }
+        applyCopyMultiOwned(Binder.getCallingUid(), packageName, expectedAppUid, expectedSigner, specs, observer)
+    }
+
     override fun readOutput(packageName: String, expectedAppUid: Int, expectedSigner: String, observer: INativeAppRouteObserver) {
         readOwned(Binder.getCallingUid(), packageName, expectedAppUid, expectedSigner, observer)
     }
@@ -143,25 +156,39 @@ class NativeAppRoutingService internal constructor(private val context: Context?
 
     internal fun applyOwned(caller: Int, packageName: String, expectedAppUid: Int, expectedSigner: String, targetDeviceId: Int, expectedType: Int,
                             expectedAddress: String, observer: INativeAppRouteObserver) {
-        startRoute(caller, packageName, expectedAppUid, expectedSigner, targetDeviceId, expectedType, expectedAddress, observer, copy = false)
+        startRoute(caller, packageName, expectedAppUid, expectedSigner,
+            listOf(NativeAppOutput(targetDeviceId, expectedType, expectedAddress, "")), observer, copy = false)
     }
 
     internal fun applyCopyOwned(caller: Int, packageName: String, expectedAppUid: Int, expectedSigner: String, targetDeviceId: Int, expectedType: Int,
                                 expectedAddress: String, observer: INativeAppRouteObserver) {
-        startRoute(caller, packageName, expectedAppUid, expectedSigner, targetDeviceId, expectedType, expectedAddress, observer, copy = true)
+        startRoute(caller, packageName, expectedAppUid, expectedSigner,
+            listOf(NativeAppOutput(targetDeviceId, expectedType, expectedAddress, "")), observer, copy = true)
     }
 
-    private fun startRoute(caller: Int, packageName: String, expectedAppUid: Int, expectedSigner: String, targetDeviceId: Int, expectedType: Int,
-                           expectedAddress: String, observer: INativeAppRouteObserver, copy: Boolean) {
+    internal fun applyCopyMultiOwned(caller: Int, packageName: String, expectedAppUid: Int, expectedSigner: String,
+                                     requestedTargets: List<NativeAppOutput>, observer: INativeAppRouteObserver) {
+        startRoute(caller, packageName, expectedAppUid, expectedSigner, requestedTargets, observer, copy = true)
+    }
+
+    private fun startRoute(caller: Int, packageName: String, expectedAppUid: Int, expectedSigner: String,
+                           requestedTargets: List<NativeAppOutput>, observer: INativeAppRouteObserver, copy: Boolean) {
         if (!owner(caller)) { notify(observer, "error", "unverified_caller"); return }
         handler.post {
             if (route != null) { notify(observer, "error", "route_busy"); return@post }
             try {
+                if (requestedTargets.isEmpty() || requestedTargets.size > NativeAppRoutingPipe.MAX_COPY_TARGETS ||
+                    requestedTargets.map { it.id }.distinct().size != requestedTargets.size) {
+                    throw AppRouteDenied("target_disconnected")
+                }
                 val uid = expectedAppUid
                 val (_, audio) = routingAccess(caller, packageName, uid, expectedSigner)
                 val ports = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter(::physical)
-                val target = target(ports, expectedType, expectedAddress, targetDeviceId) ?: throw AppRouteDenied("target_disconnected")
-                val current = Route(packageName, uid, target, expectedAddress, audio, observer, copy, caller, expectedSigner)
+                val resolvedTargets = requestedTargets.map { spec ->
+                    target(ports, spec.type, spec.address, spec.id) ?: throw AppRouteDenied("target_disconnected")
+                }
+                val resolvedAddresses = requestedTargets.map { it.address }
+                val current = Route(packageName, uid, resolvedTargets, resolvedAddresses, audio, observer, copy, caller, expectedSigner)
                 route = current
                 val death = IBinder.DeathRecipient { handler.post { if (route === current) finish("released", "owner_closed") } }
                 current.ownerDeath = death
@@ -268,9 +295,13 @@ class NativeAppRoutingService internal constructor(private val context: Context?
         try {
             if (context?.packageManager?.getPackagesForUid(r.uid)?.singleOrNull() != r.pkg) { finish("released", "app_removed"); return }
             val ports = r.audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter(::physical)
-            val endpoint = target(ports, r.target.type, r.address, r.target.id)
-            if (endpoint == null || bluetooth(r.target.type) && !NativeBluetoothPort.matches(r.target.address, endpoint.address)) {
-                finish("released", "target_disconnected"); return
+            for (index in r.targets.indices) {
+                val expectedTarget = r.targets[index]
+                val expectedAddress = r.addresses[index]
+                val endpoint = target(ports, expectedTarget.type, expectedAddress, expectedTarget.id)
+                if (endpoint == null || bluetooth(expectedTarget.type) && !NativeBluetoothPort.matches(expectedTarget.address, endpoint.address)) {
+                    finish("released", "target_disconnected"); return
+                }
             }
             if (r.copy && r.audio.mode != AudioManager.MODE_NORMAL) { finish("released", "copy_audio_interrupted"); return }
             val candidates = candidates(r.audio, if (r.copy) r.uid else null)
@@ -393,7 +424,8 @@ class NativeAppRoutingService internal constructor(private val context: Context?
         if (r.copySessionOutputs.isEmpty()) {
             r.evidence = NativeAppRouteEvidence(now, r.target.id)
         }
-        if (now.values.any { r.target.id in it }) { finish("released", "copy_same_output"); return }
+        val targetIdSet = r.targets.mapTo(HashSet()) { it.id }
+        if (now.values.any { ids -> ids.any { it in targetIdSet } }) { finish("released", "copy_same_output"); return }
         val bySession = allowed.groupBy { it.session }.mapValues { (_, players) -> players.flatMap { it.outputs }.toSet() }
         if (r.copySessionOutputs.isNotEmpty()) {
             val originalPorts = r.original.values.flatten().toSet()
@@ -411,7 +443,7 @@ class NativeAppRoutingService internal constructor(private val context: Context?
         if (forward == null) {
             if (deadline) { finish("error", "copy_output_unverified"); return }
             val (ctx, _) = routingAccess(r.caller, r.pkg, r.uid, r.signer)
-            forward = LocalAppAudioForwarder(handler, r.audio, r.target, r.gain, { source, gain ->
+            forward = LocalAppAudioForwarder(handler, r.audio, r.targets, r.gain, { source, gain ->
                 if (route === r && r.forwarder === source && r.verified && r.gain == gain && source.refreshOutput() != null)
                     notifyGain(r, gain)
             }, { source ->
@@ -423,9 +455,9 @@ class NativeAppRoutingService internal constructor(private val context: Context?
             forward.start(ctx, r.uid, allowed.map { it.usage }.toSet(), allowed.map { it.session }.toSet())
             return
         }
-        val copyOutput = forward.refreshOutput(sourceReadBack = true)
+        val copyOutputs = forward.refreshOutput(sourceReadBack = true)
         if (route !== r) return
-        if (!r.verified && forward.consumedSignal && copyOutput != null) {
+        if (!r.verified && forward.consumedSignal && copyOutputs != null) {
             routingAccess(r.caller, r.pkg, r.uid, r.signer)
             handler.removeCallbacks(timeout)
             handler.removeCallbacks(waitForPlayback)
@@ -433,12 +465,12 @@ class NativeAppRoutingService internal constructor(private val context: Context?
             r.verified = true
             r.copyPlayed = true
             // These are copy-output IDs. The source's physical route has separate evidence.
-            notify(r.observer, "copy_verified", "local_copy_verified", r.original, copyOutput = copyOutput)
+            notify(r.observer, "copy_verified", "local_copy_verified", r.original, copyOutputs = copyOutputs)
             forward.appliedGain?.takeIf { it == r.gain }?.let { notifyGain(r, it) }
         } else if (deadline) {
             finish("error", when {
                 !forward.receivedFrames -> "copy_stream_failed"
-                copyOutput == null || forward.sawSignal -> "copy_output_unverified"
+                copyOutputs == null || forward.sawSignal -> "copy_output_unverified"
                 else -> "capture_silent"
             })
         }
@@ -652,9 +684,9 @@ class NativeAppRoutingService internal constructor(private val context: Context?
 
     companion object {
         private fun notify(observer: INativeAppRouteObserver, phase: String, reason: String,
-                           original: Map<Int, Set<Int>> = emptyMap(), actual: Map<Int, Set<Int>> = emptyMap(), copyOutput: AudioDeviceInfo? = null) {
+                           original: Map<Int, Set<Int>> = emptyMap(), actual: Map<Int, Set<Int>> = emptyMap(), copyOutputs: List<AudioDeviceInfo>? = null) {
             runCatching { observer.routeState(phase, reason, original.values.flatten().distinct().sorted().toIntArray(),
-                copyOutput?.let { intArrayOf(it.id) } ?: actual.values.flatten().distinct().sorted().toIntArray()) }
+                copyOutputs?.map { it.id }?.distinct()?.sorted()?.toIntArray() ?: actual.values.flatten().distinct().sorted().toIntArray()) }
         }
         fun physical(device: AudioDeviceInfo): Boolean = device.isSink && when (device.type) {
             AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
