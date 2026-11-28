@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import org.sonicroute.core.Backend
+import org.sonicroute.core.BackendPreference
 import org.sonicroute.core.Capability
 import org.sonicroute.core.CapabilityEntry
 import org.sonicroute.core.CapabilityStatus
@@ -54,7 +55,8 @@ data class SonicRouteRuntimeSnapshot(
     val screenSharing: SharedScreenState?,
     val nativeAppRoute: NativeAppRoutingState,
     val nativeRouteRules: NativeRouteRuleState,
-    val sharingRequest: LocalSharingRequest? = null
+    val sharingRequest: LocalSharingRequest? = null,
+    val preferredBackend: Backend = Backend.STANDARD
 )
 
 /**
@@ -80,6 +82,11 @@ class SonicRouteRuntime private constructor(context: Context) {
         persistedWasActiveBeforeKill = consumePersistedActiveFlag()
     )
 
+    private val backendPreference = appContext.getSharedPreferences("sound_access", Context.MODE_PRIVATE).let { prefs ->
+        BackendPreference(prefs.getString("mode", null), prefs.getBoolean("recheck_direct", false)) { mode, recheck ->
+            prefs.edit().putString("mode", mode.wireId).putBoolean("recheck_direct", recheck).apply()
+        }
+    }
     private var permissionSession: PermissionSession? = null
     @Volatile private var lastPermissionSnapshot: PermissionSnapshot = PermissionSession.initialStandardSnapshot()
     private var lastLocalCapabilities: Map<Capability, CapabilityEntry> = emptyMap()
@@ -94,7 +101,9 @@ class SonicRouteRuntime private constructor(context: Context) {
     private var lastFgsMediaFlag: Boolean = false
     private var lastFgsLanFlag = false
     private var localRouteTicket: String? = null
+    private var localCopyControlTicket: String? = null
     private var localRoutePhase: String? = null
+    private var localCopyPercent: Int? = null
     private var localMuteAction: LocalCopyVolumeChange? = null
     private var reconciling: Boolean = false
     private var sharingRequest: LocalSharingRequest? = null
@@ -183,8 +192,10 @@ class SonicRouteRuntime private constructor(context: Context) {
         val localActions = buildList {
             val ticket = localRouteTicket ?: return@buildList
             if (!snap.lifecycle.localRouteActive || snap.nativeAppRoute.phase == "restoring") return@buildList
-            nativeAppRouting.copyMuteChange()?.let {
-                add(ConnectionShortcut(ConnectionAction.LOCAL_COPY_GAIN, request = ticket, localGain = it))
+            localCopyControlTicket?.let { copyTicket ->
+                nativeAppRouting.copyMuteChange()?.let { add(ConnectionShortcut(ConnectionAction.LOCAL_COPY_GAIN, request = copyTicket, localGain = it)) }
+                add(ConnectionShortcut(ConnectionAction.LOCAL_COPY_DECREASE, request = copyTicket))
+                add(ConnectionShortcut(ConnectionAction.LOCAL_COPY_INCREASE, request = copyTicket))
             }
             add(ConnectionShortcut(ConnectionAction.STOP_LOCAL_ROUTE, request = ticket))
         }
@@ -211,7 +222,8 @@ class SonicRouteRuntime private constructor(context: Context) {
         val pending = snap.sharingRequest != null || snap.lan.pendingPairing != null || snap.lan.approvedNearbyPairing != null || snap.lan.aliasBinding != null
         val pc = if (pending) listOf(notificationPcShortcut(snap)) + lanActions.filter { it.action != ConnectionAction.OPEN_PC }
             else lanActions.sortedByDescending { it.runsInService }
-        return (localActions + pc).take(3)
+        // The two big-content volume buttons occupy their own row, outside Android's three standard actions.
+        return localActions + pc.take(3 - localActions.count { !it.isCopyVolumeStep })
     }
 
     internal fun stopLocalRouteFromNotification(ticket: String?) {
@@ -221,8 +233,13 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     internal fun setCopyGainFromNotification(shortcut: ConnectionShortcut) {
+        if (shortcut.request == null || shortcut.request != localCopyControlTicket) return
+        if (shortcut.isCopyVolumeStep) {
+            nativeAppRouting.stepCopyGain(shortcut.action == ConnectionAction.LOCAL_COPY_INCREASE)
+            return
+        }
         val change = shortcut.localGain ?: return
-        if (shortcut.request != localRouteTicket || localRouteTicket == null || change != nativeAppRouting.copyMuteChange()) return
+        if (shortcut.action != ConnectionAction.LOCAL_COPY_GAIN || change != nativeAppRouting.copyMuteChange()) return
         nativeAppRouting.setCopyGain(nativeAppRouting.state.packageName, change.toPercent)
     }
 
@@ -303,7 +320,8 @@ class SonicRouteRuntime private constructor(context: Context) {
         screenSharing = sharedScreen.state,
         nativeAppRoute = nativeAppRouting.state,
         nativeRouteRules = nativeRouteRules.state,
-        sharingRequest = sharingRequest
+        sharingRequest = sharingRequest,
+        preferredBackend = backendPreference.mode
     )
 
     // --- 1. UI Lifecycle ---
@@ -327,6 +345,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     private fun finishUiDetach() {
+        permissionSession?.leaveForeground()
 
         // Leaving Activity: cancel UI-only feasibility probes, close any unconfirmed pairing window,
         // and stop local-UI-only test playback, while keeping an enabled PC LAN connection alive!
@@ -347,6 +366,7 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     fun setSharingWindowFocused(value: Boolean, view: android.view.View? = null) {
         sharingWindow = if (value && view != null) java.lang.ref.WeakReference(view) else null
+        if (value && listeners.isNotEmpty() && hasFocusedAppWindow()) permissionSession?.enterForeground()
     }
 
     private fun hasFocusedAppWindow(): Boolean = sharingWindow?.get()?.let {
@@ -563,12 +583,8 @@ class SonicRouteRuntime private constructor(context: Context) {
     // --- 3. Privileged Backend Lifecycle ---
 
     fun selectBackend(backend: Backend) {
-        ensurePermissionSessionStarted()
+        if (listeners.isEmpty() || !hasFocusedAppWindow()) return
         permissionSession?.select(backend)
-    }
-
-    fun keepBackend(backend: Backend) {
-        if (lifecycleMachine.snapshot().uiAttached) permissionSession?.keep(backend)
     }
 
     fun runFeasibilityProbe() {
@@ -690,12 +706,20 @@ class SonicRouteRuntime private constructor(context: Context) {
         localRoutePhase = phase.takeIf { active }
         val previousMute = localMuteAction
         localMuteAction = if (active) nativeAppRouting.copyMuteChange() else null
+        val route = nativeAppRouting.state
+        val copyConfirmed = active && phase == "copy_verified" && route.isLocalCopy && route.copyGainPercent != null &&
+            route.actualDeviceIds.singleOrNull() == route.targetId
+        val previousPercent = localCopyPercent
+        localCopyPercent = route.copyGainPercent.takeIf { copyConfirmed }
+        if (copyConfirmed && localCopyControlTicket == null) localCopyControlTicket = java.util.UUID.randomUUID().toString()
+        if (!copyConfirmed) localCopyControlTicket = null
         if (active && localRouteTicket == null) localRouteTicket = java.util.UUID.randomUUID().toString()
         if (!active) localRouteTicket = null
         if (lifecycleMachine.snapshot().localRouteActive != active) lifecycleMachine.onLocalRouteChanged(active)
         nativeRouteRules.routeChanged()
         reconcileResources()
-        if (previous != localRoutePhase || previousMute != localMuteAction) refreshNotificationIfRunning()
+        if (previous != localRoutePhase) refreshNotificationIfRunning()
+        else if (previousMute != localMuteAction || previousPercent != localCopyPercent) SonicRouteConnectionService.refreshCopyGainIfRunning()
         publish()
     }
 
@@ -779,7 +803,7 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     private fun ensurePermissionSessionStarted() {
         if (permissionSession != null) return
-        val session = PermissionSession(::onPermissionsChanged)
+        val session = PermissionSession(backendPreference, ::onPermissionsChanged)
         permissionSession = session
         lastKnownGeneration = -1L
         session.start()

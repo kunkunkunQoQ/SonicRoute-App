@@ -10,7 +10,10 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.widget.RemoteViews
 import org.sonicroute.core.LanServicePhase
 import org.sonicroute.core.ConnectionAction
 import org.sonicroute.core.ConnectionActionTickets
@@ -22,6 +25,8 @@ class SonicRouteConnectionService : Service() {
     private var projectionOwner: Any? = null
     private var foregroundType = 0
     private val shortcutTickets = ConnectionActionTickets()
+    private val main = Handler(Looper.getMainLooper())
+    private val postCopyGain = Runnable { if (activeInstance === this) updateIfRunning(this) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -39,7 +44,8 @@ class SonicRouteConnectionService : Service() {
                 when (action?.action) {
                     ConnectionAction.STOP_LAN -> runtime.stopLanByUser()
                     ConnectionAction.STOP_LOCAL_ROUTE -> runtime.stopLocalRouteFromNotification(action.request)
-                    ConnectionAction.LOCAL_COPY_GAIN -> runtime.setCopyGainFromNotification(action)
+                    ConnectionAction.LOCAL_COPY_GAIN, ConnectionAction.LOCAL_COPY_DECREASE,
+                    ConnectionAction.LOCAL_COPY_INCREASE -> runtime.setCopyGainFromNotification(action)
                     ConnectionAction.STOP_LISTEN -> runtime.stopPcAudio(action.targets.single().session, action.request!!)
                     ConnectionAction.STOP_SCREEN -> runtime.stopSharingScreen()
                     ConnectionAction.STOP_PHONE_AUDIO -> runtime.stopSharingPlayback()
@@ -72,6 +78,7 @@ class SonicRouteConnectionService : Service() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(postCopyGain)
         if (activeInstance === this) {
             activeInstance = null
             val runtime = SonicRouteRuntime.getInstance(this)
@@ -171,7 +178,7 @@ class SonicRouteConnectionService : Service() {
             val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
             val unlocked = (context as? android.app.Activity)?.hasWindowFocus() == true && !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked
             val action = owner.shortcutTickets.take(token, actions, service, unlocked) ?: return null
-            updateIfRunning(context)
+            if (!action.isCopyVolumeStep && action.localGain == null) updateIfRunning(context)
             return action
         }
 
@@ -222,11 +229,18 @@ class SonicRouteConnectionService : Service() {
         fun updateIfRunning(context: Context) {
             val runtime = SonicRouteRuntime.getInstance(context)
             if (!runtime.isForegroundServiceRunning()) return
+            activeInstance?.let { it.main.removeCallbacks(it.postCopyGain) }
             val mgr = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
             runCatching {
                 mgr.notify(NOTIFICATION_ID, buildStatusNotification(context.applicationContext, runtime.currentSnapshot()))
             }
+        }
+
+        internal fun refreshCopyGainIfRunning() {
+            val service = activeInstance ?: return
+            // Bursts of taps and hardware acknowledgments share one SystemUI update, including the final value.
+            if (!service.main.hasCallbacks(service.postCopyGain)) service.main.postDelayed(service.postCopyGain, 250)
         }
 
         fun refreshLanguageIfRunning(context: Context) {
@@ -273,8 +287,7 @@ class SonicRouteConnectionService : Service() {
                         else -> R.string.notification_local_playing
                     }
                     val detail = words.getString(description, app, output.ifBlank { words.getString(R.string.notification_local_selected_output) })
-                    val gain = route.copyGainPercent?.takeIf { route.phase == "copy_verified" }
-                    add(if (gain == null) detail else words.getString(R.string.notification_local_gain_value, detail, gain))
+                    add(detail)
                 }
                 lan.pcListening.selection?.takeIf { it.request != null }?.let {
                     add(words.getString(if (it.phase == PcListenPhase.PLAYING) R.string.notification_pc_playing
@@ -289,6 +302,7 @@ class SonicRouteConnectionService : Service() {
             val text = (if (attention) listOf(connectionText) + activity else activity)
                 .takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: connectionText
             val actions = runtime.notificationShortcuts(snap)
+            val copyGain = snap.nativeAppRoute.copyGainPercent?.takeIf { actions.any { it.isCopyVolumeStep } }
             val open = runtime.notificationContentShortcut(snap)
             val tickets = activeInstance?.shortcutTickets?.publish(actions + open).orEmpty()
             fun pending(action: ConnectionShortcut): PendingIntent? {
@@ -305,17 +319,29 @@ class SonicRouteConnectionService : Service() {
             return Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.brand_mark)
                 .setContentTitle(title)
-                .setContentText(text)
-                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setContentText(if (copyGain == null) text else words.getString(R.string.notification_local_gain_value, text, copyGain))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .apply {
+                    if (copyGain == null) setStyle(Notification.BigTextStyle().bigText(text)) else {
+                        val volume = RemoteViews(context.packageName, R.layout.notification_copy_volume)
+                        volume.setTextViewText(R.id.notification_copy_status, text)
+                        volume.setTextViewText(R.id.notification_copy_level, words.getString(R.string.notification_copy_level, copyGain))
+                        for (step in actions.filter { it.isCopyVolumeStep }) {
+                            val increase = step.action == ConnectionAction.LOCAL_COPY_INCREASE
+                            val button = if (increase) R.id.notification_copy_increase else R.id.notification_copy_decrease
+                            volume.setContentDescription(button, words.getString(if (increase) R.string.notification_copy_increase else R.string.notification_copy_decrease))
+                            volume.setOnClickPendingIntent(button, pending(step))
+                        }
+                        setStyle(Notification.DecoratedCustomViewStyle())
+                        setCustomBigContentView(volume)
+                    }
                     if (lc.localRouteActive && Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                     pending(open)?.let(::setContentIntent)
                     for (action in actions) {
-                        val pi = pending(action) ?: continue
                         val labelId = when (action.action) {
+                            ConnectionAction.LOCAL_COPY_DECREASE, ConnectionAction.LOCAL_COPY_INCREASE -> continue
                             ConnectionAction.LISTEN -> R.string.notification_pc_start
                             ConnectionAction.STOP_LISTEN -> R.string.notification_pc_stop
                             ConnectionAction.SCREEN -> R.string.notification_screen_start
@@ -336,6 +362,7 @@ class SonicRouteConnectionService : Service() {
                         }
                         val label = if (labelId == R.string.notification_local_copy_unmute)
                             words.getString(labelId, action.localGain!!.toPercent) else words.getString(labelId)
+                        val pi = pending(action) ?: continue
                         val item = Notification.Action.Builder(null, label, pi)
                         if (Build.VERSION.SDK_INT >= 31 && !action.runsInService) item.setAuthenticationRequired(true)
                         addAction(item.build())

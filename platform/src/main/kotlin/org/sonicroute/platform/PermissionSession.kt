@@ -1,7 +1,9 @@
 package org.sonicroute.platform
 
 import android.os.Process
+import android.os.SystemClock
 import org.sonicroute.core.Backend
+import org.sonicroute.core.BackendPreference
 import org.sonicroute.core.BackendReading
 import org.sonicroute.core.BackendStatus
 import org.sonicroute.core.Capability
@@ -10,11 +12,15 @@ import org.sonicroute.core.CapabilityStatus
 import org.sonicroute.core.PermissionSnapshot
 import org.sonicroute.core.PermissionState
 
-/** One foreground owner. All calls and callbacks are serialized on the main looper. */
-class PermissionSession(private val onChange: (PermissionSnapshot) -> Unit) : AutoCloseable {
+/** A UI or connection can own the observers. Only the unlocked phone UI can restore a choice. */
+class PermissionSession(
+    private val preference: BackendPreference,
+    private val onChange: (PermissionSnapshot) -> Unit
+) : AutoCloseable {
     private val state = PermissionState(Process.myUid(), ::baselineCapabilities)
     private val shizuku = ShizukuAccess(::onShizukuChanged)
     private var rootProbe: DirectRootProbe? = null
+    private var foreground = false
     private var closed = false
 
     fun start() {
@@ -26,12 +32,33 @@ class PermissionSession(private val onChange: (PermissionSnapshot) -> Unit) : Au
         if (!closed) shizuku.refresh()
     }
 
+    fun enterForeground() {
+        if (closed || foreground) return
+        foreground = true
+        when (preference.mode) {
+            Backend.SHIZUKU_SHELL, Backend.SHIZUKU_ROOT -> shizuku.refresh()
+            Backend.DIRECT_ROOT -> checkDirect(automatic = true)
+            Backend.STANDARD -> Unit
+        }
+    }
+
+    fun leaveForeground() {
+        foreground = false
+        shizuku.cancelSelection()
+        if (rootProbe != null) {
+            cancelRoot()
+            publish()
+        }
+    }
+
     fun currentSnapshot(): PermissionSnapshot = state.snapshot()
 
     fun directRootLost(generation: Long, reading: BackendReading) {
         val active = state.snapshot()
         if (closed || active.active != Backend.DIRECT_ROOT || active.generation != generation ||
             reading.status == BackendStatus.READY) return
+        preference.directResult(reading)
+        cancelRoot()
         state.observe(Backend.DIRECT_ROOT, reading)
         publish()
     }
@@ -53,40 +80,36 @@ class PermissionSession(private val onChange: (PermissionSnapshot) -> Unit) : Au
     }
 
     fun select(backend: Backend) {
-        if (closed) return
-        if (backend == Backend.DIRECT_ROOT) {
-            if (rootProbe != null) return
-            shizuku.cancelSelection()
-            if (state.snapshot().active == Backend.DIRECT_ROOT) state.activate(Backend.STANDARD)
-            state.observe(Backend.DIRECT_ROOT, BackendReading(BackendStatus.VERIFYING))
-            rootProbe = DirectRootProbe { reading ->
-                rootProbe = null
-                state.observe(Backend.DIRECT_ROOT, reading)
-                state.activate(Backend.DIRECT_ROOT)
-                publish()
-            }.also { it.start() }
-        } else {
-            cancelRoot()
-            when (backend) {
-                Backend.STANDARD -> {
-                    shizuku.cancelSelection()
-                    state.activate(Backend.STANDARD)
-                }
-                Backend.SHIZUKU_SHELL, Backend.SHIZUKU_ROOT -> shizuku.select(backend)
-                Backend.DIRECT_ROOT -> error("Direct root is handled by the explicit probe")
+        if (closed || !foreground) return
+        preference.choose(backend)
+        val active = state.snapshot().active
+        if (backend != Backend.DIRECT_ROOT) cancelRoot()
+        if (active != backend) state.activate(Backend.STANDARD)
+        when (backend) {
+            Backend.STANDARD -> shizuku.cancelSelection()
+            Backend.SHIZUKU_SHELL, Backend.SHIZUKU_ROOT -> shizuku.select(backend)
+            Backend.DIRECT_ROOT -> {
+                shizuku.cancelSelection()
+                if (active != backend) checkDirect(automatic = false)
             }
         }
         publish()
     }
 
-    /** A tap on the checked segment cancels any different choice still waiting for authorization. */
-    fun keep(backend: Backend) {
-        if (closed) return
-        if (backend != state.snapshot().active) { select(backend); return }
-        val probing = rootProbe != null
-        if (probing) cancelRoot()
-        shizuku.cancelSelection()
-        if (probing) publish()
+    private fun checkDirect(automatic: Boolean) {
+        if (rootProbe != null || !preference.startDirectCheck(automatic, SystemClock.elapsedRealtime())) return
+        if (state.snapshot().active != Backend.DIRECT_ROOT) {
+            state.observe(Backend.DIRECT_ROOT, BackendReading(BackendStatus.VERIFYING))
+        }
+        rootProbe = DirectRootProbe { reading ->
+            rootProbe = null
+            if (closed || !foreground || preference.mode != Backend.DIRECT_ROOT) return@DirectRootProbe
+            preference.directResult(reading)
+            state.observe(Backend.DIRECT_ROOT, reading)
+            state.activate(Backend.DIRECT_ROOT)
+            publish()
+        }.also { it.start() }
+        if (automatic) publish()
     }
 
     private fun cancelRoot() {
@@ -102,7 +125,9 @@ class PermissionSession(private val onChange: (PermissionSnapshot) -> Unit) : Au
         if (closed) return
         state.observe(Backend.SHIZUKU_SHELL, shell)
         state.observe(Backend.SHIZUKU_ROOT, root)
-        if (selected != null) state.activate(selected)
+        val preferred = preference.mode
+        if (foreground && (preferred == Backend.SHIZUKU_SHELL || preferred == Backend.SHIZUKU_ROOT) &&
+            (selected == null || selected == preferred)) state.activate(preferred)
         publish()
     }
 

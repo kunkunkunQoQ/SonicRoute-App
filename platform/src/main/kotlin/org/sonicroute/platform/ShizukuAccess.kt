@@ -22,6 +22,7 @@ internal class ShizukuAccess(
     private var binder: IBinder? = null
     private var observed = BackendReading(BackendStatus.UNCHECKED)
     private var revision = 0L
+    private var inspecting = false
     private var wanted: Backend? = null
     @Volatile private var request: Int? = null
     private var deniedFor: IBinder? = null
@@ -58,14 +59,16 @@ internal class ShizukuAccess(
     fun refresh() {
         if (closed) return
         findBinder()
-        if (request == null && wanted == null && (binder != null || observed.status == BackendStatus.UNCHECKED)) {
+        if (!inspecting && request == null && wanted == null && (binder != null || observed.status == BackendStatus.UNCHECKED)) {
             inspect()
         }
     }
 
     fun select(backend: Backend) {
-        if (closed || request != null) return
+        if (closed) return
         findBinder()
+        if (wanted == backend && (request != null || inspecting)) return
+        clearRequest()
         wanted = backend
         inspect(backend, mayRequest = true)
     }
@@ -86,6 +89,7 @@ internal class ShizukuAccess(
 
     private fun retireBinder() {
         revision++
+        inspecting = false
         binder = null
         deniedFor = null
         wanted = null
@@ -96,6 +100,7 @@ internal class ShizukuAccess(
     private fun inspect(selected: Backend? = null, mayRequest: Boolean = false) {
         val version = ++revision
         val candidate = binder
+        inspecting = candidate != null
         if (candidate == null) {
             wanted = null
             val status = if (observed.status == BackendStatus.LOST) BackendStatus.LOST else BackendStatus.UNAVAILABLE
@@ -106,6 +111,7 @@ internal class ShizukuAccess(
             val result = readBinder(candidate)
             main.post {
                 if (!closed && version == revision && candidate === binder) {
+                    inspecting = false
                     acceptReading(candidate, result, selected, mayRequest)
                 }
             }

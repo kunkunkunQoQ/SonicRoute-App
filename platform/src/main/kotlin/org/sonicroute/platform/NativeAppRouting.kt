@@ -150,6 +150,11 @@ internal class NativeAppRouting(private val context: Context, private val change
             state.actualDeviceIds.singleOrNull() == state.targetId
     }
 
+    internal fun stepCopyGain(increase: Boolean): Boolean {
+        val percent = binding?.gains?.stepTarget(increase) ?: return false
+        return setCopyGain(state.packageName, percent)
+    }
+
     /** Returns whether the command was accepted. Only the target track's playback-head reply changes the displayed gain. */
     fun setCopyGain(packageName: String, percent: Int): Boolean {
         val b = binding ?: return false

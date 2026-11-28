@@ -7,6 +7,9 @@
     <string name="notification_local_restoring">正在恢复 %1$s 的输出</string>
     <string name="notification_local_selected_output">所选设备</string>
     <string name="notification_local_gain_value">%1$s · 第二路音量 %2$d%%</string>
+    <string name="notification_copy_level">第二路音量 %1$d%%</string>
+    <string name="notification_copy_decrease">将第二路音量降低 10 个百分点</string>
+    <string name="notification_copy_increase">将第二路音量提高 10 个百分点</string>
     <string name="notification_local_copy_mute">静音第二路</string>
     <string name="notification_local_copy_unmute">恢复至 %1$d%%</string>
     <string name="notification_local_copy_stop">停止第二路</string>

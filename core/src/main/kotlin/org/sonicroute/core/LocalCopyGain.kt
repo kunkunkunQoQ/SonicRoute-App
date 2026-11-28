@@ -30,6 +30,14 @@ class LocalCopyGainRequests {
         return LocalCopyVolumeChange(from, if (from.percent == 0) lastAudiblePercent else 0)
     }
 
+    /** Relative keys accumulate on the last accepted intent even while the track is playing out an earlier change. */
+    fun stepTarget(increase: Boolean): Int? {
+        val played = confirmed ?: return null
+        val base = queuedPercent ?: pending?.percent ?: played.percent
+        val target = (base + if (increase) 10 else -10).coerceIn(0, 100)
+        return target.takeIf { it != base }
+    }
+
     fun request(percent: Int): LocalCopyGain? {
         require(percent in 0..100)
         val previous = pending

@@ -13,7 +13,7 @@ import org.sonicroute.core.Backend
 import org.sonicroute.core.BackendStatus
 import org.sonicroute.core.PermissionSnapshot
 
-/** The permission session owns the checked state, including while an authorization dialog is open. */
+/** Render the saved choice explicitly, including while an authorization dialog is open. */
 internal class AccessSegment(context: Context, attrs: AttributeSet) : RadioButton(context, attrs) {
     override fun toggle() = Unit
 }
@@ -77,8 +77,7 @@ internal class AccessSegments(context: Context, attrs: AttributeSet) : ViewGroup
 
 internal class HomeAccessMode(
     private val activity: Activity,
-    private val select: (Backend) -> Unit,
-    private val keep: (Backend) -> Unit
+    private val select: (Backend) -> Unit
 ) {
     private val modes = mapOf(
         Backend.STANDARD to activity.findViewById<AccessSegment>(R.id.backend_standard),
@@ -88,39 +87,34 @@ internal class HomeAccessMode(
     )
     private val status = activity.findViewById<TextView>(R.id.active_backend)
     private var state: PermissionSnapshot? = null
-    private var inspected: Backend? = null
+    private var preferred = Backend.STANDARD
     private var showGuide = false
 
     init {
         for ((mode, segment) in modes) segment.setOnClickListener {
-            val snapshot = state ?: return@setOnClickListener
-            inspected = mode.takeUnless { it == snapshot.active }
             showGuide = false
-            if (mode == snapshot.active) keep(mode)
-            else if (canSelect(mode, snapshot)) select(mode)
+            select(mode)
             showStatus()
         }
     }
 
-    fun render(snapshot: PermissionSnapshot) {
+    fun render(snapshot: PermissionSnapshot, savedMode: Backend) {
         val previous = state
         state = snapshot
-        if (previous != null && previous.active == snapshot.active && previous.backends == snapshot.backends) return
-        if (inspected == null && previous != null && previous.active != Backend.STANDARD && previous.active != snapshot.active &&
-            snapshot.backends.getValue(previous.active).status != BackendStatus.READY) inspected = previous.active
-        if (snapshot.active == inspected) { inspected = null; showGuide = false }
+        if (preferred == savedMode && previous?.active == snapshot.active && previous.backends == snapshot.backends) return
+        preferred = savedMode
         for ((mode, segment) in modes) {
-            val active = mode == snapshot.active
-            segment.isChecked = active
-            segment.isActivated = active
-            segment.isSelected = active
+            val chosen = mode == savedMode
+            segment.isChecked = chosen
+            segment.isActivated = chosen
+            segment.isSelected = chosen
             segment.setTextColor(when {
-                active -> activity.themeColor(android.R.attr.colorAccent)
+                chosen -> activity.themeColor(android.R.attr.colorAccent)
                 canSelect(mode, snapshot) -> activity.getColor(R.color.sonic_ink)
                 else -> activity.getColor(R.color.sonic_secondary)
             })
             val name = segment.text.toString()
-            val description = if (active) name else detail(mode, snapshot)
+            val description = if (mode == snapshot.active) name else detail(mode, snapshot)
             segment.contentDescription = if (name in description) description
                 else activity.getString(R.string.home_access_detail, name, description)
         }
@@ -129,22 +123,25 @@ internal class HomeAccessMode(
 
     fun reveal() {
         showGuide = true
-        inspected = null
         showStatus()
         val scroll = activity.findViewById<ScrollView>(R.id.content_scroll)
         scroll.post {
             if (!status.isShown && !modes.getValue(Backend.STANDARD).isShown) return@post
             scroll.smoothScrollTo(0, 0)
-            val selected = modes[state?.active] ?: return@post
+            val selected = modes.getValue(preferred)
             if (!selected.isInTouchMode) selected.requestFocus()
         }
     }
 
     private fun showStatus() {
         val snapshot = state ?: return
-        val requested = inspected ?: snapshot.backends.entries.firstOrNull { it.value.status == BackendStatus.VERIFYING }?.key
         val message = when {
-            requested != null -> detail(requested, snapshot)
+            preferred != snapshot.active -> {
+                val reading = snapshot.backends.getValue(preferred)
+                val template = if (reading.status == BackendStatus.VERIFYING) R.string.home_access_checking
+                    else R.string.home_access_retry
+                activity.getString(template, modes.getValue(snapshot.active).text, detail(preferred, snapshot))
+            }
             showGuide && snapshot.active == Backend.STANDARD -> activity.getString(R.string.native_route_needs_backend)
             else -> ""
         }

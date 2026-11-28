@@ -119,7 +119,7 @@ class MainActivity : Activity() {
         trackGainSlider = findViewById(R.id.track_gain_slider)
         clearPreviousInvite = previousInvitationCleanup(applicationContext)
         computerPage = ComputerPage(this, runtime, savedInstanceState, peerNames, ::maybeRequestNotificationPermission)
-        accessMode = HomeAccessMode(this, runtime::selectBackend, runtime::keepBackend)
+        accessMode = HomeAccessMode(this, runtime::selectBackend)
         rulesPage = VolumeRulesPage(this, runtime)
         mediaPage = MediaPlayersPage(this, runtime)
         capturePage = PlaybackSharingPage(this, runtime, savedInstanceState, peerNames)
@@ -472,7 +472,7 @@ class MainActivity : Activity() {
                 screenPage.render(snap)
             }
             R.id.nav_audio -> {
-                accessMode.render(snap.permissions)
+                accessMode.render(snap.permissions, snap.preferredBackend)
                 renderAudio(snap.audio)
                 quickApps.render(snap)
                 mediaPage.render(snap.media)

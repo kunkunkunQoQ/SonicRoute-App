@@ -7,6 +7,11 @@
     <string name="notification_local_restoring">Restoring the output for %1$s</string>
     <string name="notification_local_selected_output">the selected device</string>
     <string name="notification_local_gain_value">%1$s · Second output %2$d%%</string>
+    <string name="notification_copy_level">Second output volume %1$d%%</string>
+    <string name="notification_copy_decrease">Lower second output volume by 10 percentage points</string>
+    <string name="notification_copy_increase">Raise second output volume by 10 percentage points</string>
+    <string name="notification_copy_minus" translatable="false">−</string>
+    <string name="notification_copy_plus" translatable="false">+</string>
     <string name="notification_local_copy_mute">Mute second output</string>
     <string name="notification_local_copy_unmute">Restore to %1$d%%</string>
     <string name="notification_local_copy_stop">Stop second output</string>

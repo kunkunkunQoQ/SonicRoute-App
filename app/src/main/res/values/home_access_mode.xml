@@ -19,4 +19,6 @@
     <string name="home_access_incompatible">This Shizuku service must support API 11 or later and run as Shell or Root.</string>
     <string name="home_access_unknown">Waiting for Shizuku to report its availability.</string>
     <string name="home_access_detail">%1$s · %2$s</string>
+    <string name="home_access_checking">Currently using %1$s. %2$s</string>
+    <string name="home_access_retry">Currently using %1$s. %2$s Tap the selected mode to retry.</string>
 </resources>

@@ -62,6 +62,7 @@ fun main() {
     expect("pending local approval has a foreground entry and cannot silently start another projection",
         plan(consent = true).map { it.action } == listOf(ConnectionAction.LISTEN, ConnectionAction.OPEN_PC))
     checkLocalCopyNotificationActions()
+    checkRepeatedVolumeKeys()
 }
 
 private fun checkLocalCopyNotificationActions() {
@@ -89,4 +90,55 @@ private fun checkLocalCopyNotificationActions() {
     val mutedAgain = checkNotNull(gain.request(0))
     check(gain.confirm(mutedAgain) && tickets.take(unmuteId, listOf(checkNotNull(shortcut())), true, false) == null)
     check(LocalCopyGainRequests().muteChange() == null)
+}
+
+private fun checkRepeatedVolumeKeys() {
+    val gain = LocalCopyGainRequests()
+    check(gain.stepTarget(true) == null)
+    check(gain.confirm(LocalCopyGain()))
+    check(gain.confirm(checkNotNull(gain.request(37))))
+    val down = ConnectionShortcut(ConnectionAction.LOCAL_COPY_DECREASE, request = "copy-1")
+    val up = ConnectionShortcut(ConnectionAction.LOCAL_COPY_INCREASE, request = "copy-1")
+    val keys = listOf(down, up)
+    val tickets = ConnectionActionTickets()
+    val ids = tickets.publish(keys)
+    val written = mutableListOf<LocalCopyGain>()
+    fun press(key: ConnectionShortcut) {
+        val action = tickets.take(ids.getValue(key), keys, service = true, foregroundUnlocked = false)
+        check(action == key)
+        gain.stepTarget(action == up)?.let { target -> gain.request(target)?.let(written::add) }
+    }
+    fun play(percent: Int) {
+        val next = written.single()
+        written.clear()
+        check(next.percent == percent && gain.confirm(next))
+        gain.takeQueued()?.let { target -> written.add(checkNotNull(gain.request(target))) }
+    }
+    repeat(3) { press(up) }
+    check(gain.muteChange() == null && tickets.publish(keys) == ids)
+    play(47)
+    play(67)
+    check(gain.muteChange()?.from?.percent == 67 && written.isEmpty())
+    press(down); press(down); press(up)
+    play(57)
+    check(written.isEmpty())
+    press(up); press(down)
+    play(67); play(57)
+    repeat(12) { press(up) }
+    play(67); play(100)
+    press(up)
+    check(written.isEmpty())
+    repeat(13) { press(down) }
+    play(90); play(0)
+    press(down)
+    check(written.isEmpty() && gain.muteChange()?.toPercent == 90)
+    press(up); press(down)
+    play(10); play(0)
+    check(written.isEmpty() && gain.muteChange()?.toPercent == 10)
+    check(tickets.take(ids.getValue(up), keys, service = false, foregroundUnlocked = true) == null)
+    val replacement = keys.map { it.copy(request = "copy-2") }
+    check(tickets.take(ids.getValue(up), replacement, true, false) == null)
+    tickets.publish(emptyList())
+    check(tickets.publish(replacement).values.none { it in ids.values } && tickets.take(ids.getValue(down), replacement, true, false) == null)
+    println("PASS repeated and opposite notification keys accumulate, clamp, preserve confirmed mute restore and expire with the copy")
 }

@@ -2,16 +2,18 @@ package org.sonicroute.core
 
 import java.util.UUID
 
-enum class ConnectionAction { LISTEN, STOP_LISTEN, SCREEN, STOP_SCREEN, PHONE_AUDIO, STOP_PHONE_AUDIO, OPEN_PC, STOP_LAN, OPEN_AUDIO, STOP_LOCAL_ROUTE, LOCAL_COPY_GAIN }
+enum class ConnectionAction { LISTEN, STOP_LISTEN, SCREEN, STOP_SCREEN, PHONE_AUDIO, STOP_PHONE_AUDIO, OPEN_PC, STOP_LAN, OPEN_AUDIO, STOP_LOCAL_ROUTE, LOCAL_COPY_GAIN, LOCAL_COPY_DECREASE, LOCAL_COPY_INCREASE }
 
 data class NotificationPeer(val fingerprint: String, val session: String)
 data class NotificationShare(val target: NotificationPeer, val grant: String)
 data class ConnectionShortcut(val action: ConnectionAction, val targets: List<NotificationPeer> = emptyList(),
     val request: String? = null, val choosePeer: Boolean = false, val replaces: NotificationShare? = null,
     val localGain: LocalCopyVolumeChange? = null) {
+    val isCopyVolumeStep get() = action == ConnectionAction.LOCAL_COPY_DECREASE || action == ConnectionAction.LOCAL_COPY_INCREASE
     val runsInService get() = when (action) {
         ConnectionAction.STOP_LISTEN, ConnectionAction.STOP_SCREEN, ConnectionAction.STOP_PHONE_AUDIO,
-        ConnectionAction.STOP_LAN, ConnectionAction.STOP_LOCAL_ROUTE, ConnectionAction.LOCAL_COPY_GAIN -> true
+        ConnectionAction.STOP_LAN, ConnectionAction.STOP_LOCAL_ROUTE, ConnectionAction.LOCAL_COPY_GAIN,
+        ConnectionAction.LOCAL_COPY_DECREASE, ConnectionAction.LOCAL_COPY_INCREASE -> true
         else -> false
     }
 }
@@ -39,7 +41,7 @@ fun connectionShortcuts(connected: List<NotificationPeer>, multiplePeers: Boolea
     return actions
 }
 
-/** Opaque one-use IDs are the only data placed into each immutable PendingIntent. */
+/** Opaque IDs are the only data placed into each immutable PendingIntent. A volume key may repeat on its verified copy. */
 class ConnectionActionTickets {
     private val tickets = mutableMapOf<ConnectionShortcut, String>()
 
@@ -52,7 +54,7 @@ class ConnectionActionTickets {
     @Synchronized fun take(id: String, current: List<ConnectionShortcut>, service: Boolean, foregroundUnlocked: Boolean): ConnectionShortcut? {
         val action = tickets.entries.firstOrNull { it.value == id }?.key ?: return null
         if (action.runsInService != service || !service && !foregroundUnlocked || action !in current) return null
-        tickets.remove(action)
+        if (!action.isCopyVolumeStep) tickets.remove(action)
         return action
     }
 }
