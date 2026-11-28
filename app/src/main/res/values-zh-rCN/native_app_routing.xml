@@ -15,7 +15,6 @@
     <string name="native_copy_source_changed">应用的播放设备已变化，同时播放已停止。</string>
     <string name="native_copy_interrupted">通话或语音通信已开始，同时播放已停止。</string>
     <string name="native_copy_source_blocked">这个应用限制了声音捕获，无法同时播放。</string>
-    <string name="native_copy_root_lease">直接 Root 会话最多持续五分钟。</string>
     <string name="native_copy_access">当前系统或权限方式不允许捕获这个应用的声音。</string>
     <string name="native_copy_silent">未收到可转发的声音。请确认应用正在播放且允许捕获。</string>
     <string name="native_copy_failed">未能在所选设备上确认播放。同时播放已停止。</string>
@@ -40,8 +39,7 @@
     <string name="native_route_needs_backend">切换输出需要 Shizuku 或直接 Root 授权。</string>
     <string name="native_route_shell_permission">系统未授予 Shizuku Shell 音频路由权限。已 Root 的手机可切换到 Root 方式。</string>
     <string name="native_route_system_permission">系统未授予当前后端音频路由权限。</string>
-    <string name="native_route_root_lease">直接 Root 在五分钟后释放本次路由。点下方按钮可提前恢复。</string>
-    <string name="native_route_root_expired">五分钟直接 Root 已结束。再次应用可开始新会话。</string>
+    <string name="native_route_root_expired">未能确认 Root 授权，本次输出已停止。检查授权后可重新开始。</string>
     <string name="native_route_root_identity">本机路由服务未能确认连接身份。请检查选中的后端及其授权。</string>
     <string name="native_route_checking">正在切换输出…</string>
     <string name="native_route_switch_to">正在切换到%1$s…</string>

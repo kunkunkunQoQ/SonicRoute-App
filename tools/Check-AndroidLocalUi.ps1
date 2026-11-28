@@ -1,6 +1,6 @@
 #requires -Version 7.4
 param([Parameter(Mandatory)][int]$Transport, [Parameter(Mandatory)][string]$DeviceCode,
-    [Parameter(Mandatory)][ValidateSet('appearance','saf-restore','media-session','owned-focus','business-ui','navigation-ui','quick-apps','home-output','home-split','home-rejected','home-unplug','copy-output','home-copy')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('appearance','saf-restore','media-session','owned-focus','business-ui','navigation-ui','quick-apps','home-output','home-split','home-rejected','home-unplug','home-renew','copy-output','home-copy')][string]$Mode,
     [ValidateSet('record','cold','updated','seed','verify')][string]$Phase,
     [string]$ScreenshotDirectory,
     [Parameter(Mandatory)][string]$Report,
@@ -13,9 +13,10 @@ if (Test-Path -LiteralPath $Report) { throw 'A fresh results path is required.' 
 if ($Mode -eq 'saf-restore' -and $Phase -notin 'record','cold','updated') { throw 'Choose the SAF phase.' }
 if ($Phase -and $Mode -ne 'saf-restore' -and !($Mode -eq 'quick-apps' -and $Phase -in 'seed','verify')) { throw 'Unexpected phase for this mode.' }
 if (($Mode -eq 'quick-apps' -and [bool]$Phase) -ne [bool]$QuickRun) { throw 'Use the same QuickRun token for the seed and verify phases.' }
-$routeTest = $Mode -in 'home-output','home-split','home-rejected','home-unplug','copy-output','home-copy'
+$routeTest = $Mode -in 'home-output','home-split','home-rejected','home-unplug','home-renew','copy-output','home-copy'
+if ($Mode -eq 'home-renew' -and $RouteBackend -ne 'direct_root') { throw 'The renewal check requires the direct root backend.' }
 if ($routeTest -ne [bool]$RouteBackend) { throw 'Choose the route backend for the output device test.' }
-if (($Mode -in 'home-split','home-rejected','home-unplug','copy-output','home-copy') -ne [bool]$Target) { throw 'Dual-output checks require the second device port ID.' }
+if (($Mode -in 'home-split','home-rejected','home-unplug','home-renew','copy-output','home-copy') -ne [bool]$Target) { throw 'Dual-output checks require the second device port ID.' }
 if ($ScreenshotDirectory -and ($Mode -notin 'appearance','business-ui','media-session','navigation-ui','quick-apps','home-output','home-split','home-rejected','copy-output','home-copy' -or
         $Phase -eq 'verify' -or (Test-Path -LiteralPath $ScreenshotDirectory))) {
     throw 'Phone screenshots require a supported mode and a new directory.'
@@ -48,8 +49,12 @@ $child = [Diagnostics.Process]::Start($info)
 $log = [Collections.Generic.List[string]]::new()
 $images = [Collections.Generic.HashSet[string]]::new()
 try {
-    while ($null -ne ($line = $child.StandardOutput.ReadLineAsync().WaitAsync([TimeSpan]::FromSeconds(55)).GetAwaiter().GetResult())) {
+    $readTimeout = [TimeSpan]::FromSeconds(55)
+    while ($null -ne ($line = $child.StandardOutput.ReadLineAsync().WaitAsync($readTimeout).GetAwaiter().GetResult())) {
         $log.Add($line)
+        if ($Mode -eq 'home-renew' -and $line -like 'INSTRUMENTATION_STATUS: exclusive=*') {
+            $readTimeout = [TimeSpan]::FromSeconds(275)
+        }
         if ($line -match '^INSTRUMENTATION_STATUS: disconnectTestOutput=(\d+)$') {
             Write-Output "Disconnect test output $($Matches[1]) now."
         }

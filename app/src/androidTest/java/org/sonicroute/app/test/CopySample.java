@@ -89,12 +89,13 @@ public final class CopySample extends ContentProvider {
                 switch (arg) {
                     case "protected": policy = AudioAttributes.ALLOW_CAPTURE_BY_NONE; break;
                     case "system_only": policy = AudioAttributes.ALLOW_CAPTURE_BY_SYSTEM; break;
+                    case "renewal_tone":
                     case "tone":
                     case "silent": policy = AudioAttributes.ALLOW_CAPTURE_BY_ALL; break;
                     default: throw new IllegalArgumentException();
                 }
                 sample = play("silent".equals(arg), policy);
-                main.postDelayed(expiry, 90000);
+                main.postDelayed(expiry, "renewal_tone".equals(arg) ? 375_000L : 90_000L);
                 break;
             case "read": break;
             case "stop": stopSample(); break;

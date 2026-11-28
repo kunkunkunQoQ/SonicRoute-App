@@ -15,7 +15,6 @@
     <string name="native_copy_source_changed">The app’s playback device changed. Additional playback stopped.</string>
     <string name="native_copy_interrupted">A call or voice chat started. Additional playback stopped.</string>
     <string name="native_copy_source_blocked">This app restricts audio capture, so additional playback is unavailable.</string>
-    <string name="native_copy_root_lease">Direct root sessions last up to five minutes.</string>
     <string name="native_copy_access">This system or permission backend does not allow capture of this app’s audio.</string>
     <string name="native_copy_silent">No eligible audio was received. Check that the app is playing and allows capture.</string>
     <string name="native_copy_failed">Playback could not be confirmed on this device. Additional playback stopped.</string>
@@ -38,8 +37,7 @@
     <string name="native_route_cancel">Cancel switch</string>
     <string name="native_route_recheck">Check current output</string>
     <string name="native_route_needs_backend">Switching outputs requires Shizuku or direct root authorization.</string>
-    <string name="native_route_root_lease">Direct root releases this route after five minutes. Restore it earlier with the button below.</string>
-    <string name="native_route_root_expired">The five-minute direct root session ended. Apply again to start a new session.</string>
+    <string name="native_route_root_expired">Root access could not be confirmed. This output has stopped. Check access before starting again.</string>
     <string name="native_route_root_identity">The routing service could not authenticate its local connection. Check the selected backend and its authorization.</string>
     <string name="native_route_checking">Switching output…</string>
     <string name="native_route_switch_to">Switching to %1$s…</string>

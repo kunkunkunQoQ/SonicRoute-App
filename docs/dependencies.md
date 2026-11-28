@@ -16,8 +16,8 @@ Android 侧源码为当前项目的独立实现。没有 AndroidX 功能组件�
 - `android.permission.INTERNET`：用户显式开启局域网接收器后监听本地 TLS 1.3/1.2 端口。
 - `android.permission.ACCESS_NETWORK_STATE`：注册 `TRANSPORT_WIFI | TRANSPORT_ETHERNET` 专属 `ConnectivityManager.NetworkCallback`，在离开 Wi-Fi 时挂起服务、回到家庭 Wi-Fi 时自动恢复监听与 NSD。
 - `android.permission.CHANGE_NETWORK_STATE`：安装期普通权限，满足 Android 14–16 `connectedDevice` 前台服务的合法前置权限要求，确保用户未授予蓝牙权限时仍可正常使用局域网电脑连接。
-- `android.permission.FOREGROUND_SERVICE`、`android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE`、`android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK`：仅在用户显式启用电脑连接时启动 `SonicRouteConnectionService`（`START_NOT_STICKY`）；日常保持 `connectedDevice`，仅在活跃播音期间按需叠加 `mediaPlayback`，用户主动停止立即销毁服务。
-- `android.permission.POST_NOTIFICATIONS`：Android 13+（API 33+）按需运行时申请，用于显示连接状态及收听电脑、共享手机声音和投屏的快捷操作；即使用户拒绝，前台服务仍按系统规则正常运行。
+- 电脑接收和本机音频输出共用一个 `START_NOT_STICKY` 前台服务，按当前用途使用已声明的 `connectedDevice` 或 `mediaPlayback` 类型。最后一项活动结束时释放服务。[Android 前台服务类型](https://developer.android.com/develop/background-work/services/fgs/service-types)
+- Android 13 及以上按需申请 `android.permission.POST_NOTIFICATIONS`。允许后可以在通知栏控制本机应用输出、收听电脑、共享手机声音或投屏。拒绝后仍可在 SonicRoute 内操作。[Android 通知权限](https://developer.android.com/develop/ui/views/notifications/notification-permission)
 - `android.permission.BLUETOOTH`（`maxSdkVersion="30"`）：Android 10–11 蓝牙适配器状态读取。
 - `android.permission.BLUETOOTH_CONNECT`：Android 12+（API 31+）按需运行时申请，用于读取已配对及 A2DP / LE Audio 连接状态；拒绝时降级仅用系统 `AudioManager` 回调与系统蓝牙设置入口。
 - `moe.shizuku.manager.permission.API_V23`：来自官方 Shizuku SDK。

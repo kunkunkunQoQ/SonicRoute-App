@@ -83,7 +83,7 @@ internal fun Context.nativeRouteStatus(
     val target = devices.singleOrNull { it.id == route.targetId }?.let(::nativeOutputName)
     if (phase == "copy_verified") {
         if (target == null) return getString(R.string.native_route_no_target)
-        val playing = if (copyVolumeVisible) {
+        return if (copyVolumeVisible) {
             val sourceIds = route.originalDeviceIds.distinct()
             val labels = nativeOutputLabels(devices)
             val sources = devices.mapIndexedNotNull { index, device -> labels[index].takeIf { device.id in sourceIds } }
@@ -91,8 +91,6 @@ internal fun Context.nativeRouteStatus(
                 getString(R.string.native_copy_source_playing, sources.joinToString(" · "))
             else getString(R.string.native_copy_original_playing)
         } else getString(R.string.native_copy_playing, target)
-        return if (backend == Backend.DIRECT_ROOT)
-            playing + "\n" + getString(R.string.native_copy_root_lease) else playing
     }
     if (phase == "applying" && target != null) return getString(R.string.native_route_switch_to, target)
     if (phase == "waiting_playback" && !route.isLocalCopy && target != null)
@@ -139,9 +137,11 @@ internal fun Context.nativeRouteStatus(
         reason == "operation_canceled" -> R.string.native_route_canceled
         reason == "playback_ended" -> R.string.native_route_playback_ended
         reason == "backend_closed" -> R.string.native_route_backend_lost
+        reason == "local_playback_foreground_denied" -> org.sonicroute.platform.R.string.notification_local_unavailable
+        reason == "local_rule_foreground_denied" -> org.sonicroute.platform.R.string.notification_local_rule_unavailable
         reason == "policy_registration_refused" || reason == "platform_route_unavailable" -> R.string.native_route_split_unavailable
         reason == "policy_release_failed" -> R.string.native_route_release_failed
-        reason == "direct_lease_expired" -> R.string.native_route_root_expired
+        reason == "direct_lease_expired" || reason == "direct_authorization_unconfirmed" -> R.string.native_route_root_expired
         reason == "platform_routing_permission_denied" -> if (backend == Backend.SHIZUKU_SHELL)
             R.string.native_route_shell_permission else R.string.native_route_system_permission
         reason in setOf("device_readback_unavailable", "target_readback_failed") -> R.string.native_route_no_readback
@@ -151,11 +151,5 @@ internal fun Context.nativeRouteStatus(
         phase == "released" -> R.string.native_route_released
         else -> return null
     }
-    return buildString {
-        append(getString(text))
-        if (phase == "verified" && backend == Backend.DIRECT_ROOT) {
-            append('\n')
-            append(getString(R.string.native_route_root_lease))
-        }
-    }
+    return getString(text)
 }

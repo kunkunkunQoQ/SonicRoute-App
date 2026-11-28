@@ -13,13 +13,22 @@ data class LocalCopyGain(val requestId: Long = 0, val percent: Int = 100) {
     }
 }
 
+data class LocalCopyVolumeChange(val from: LocalCopyGain, val toPercent: Int)
+
 /** One copy lease can have one command awaiting playback and one newer slider position. */
 class LocalCopyGainRequests {
     private var issued = LocalCopyGain()
     private var confirmed: LocalCopyGain? = null
     private var pending: LocalCopyGain? = null
     private var queuedPercent: Int? = null
+    private var lastAudiblePercent = 100
     val awaitingReply get() = pending != null
+
+    fun muteChange(): LocalCopyVolumeChange? {
+        val from = confirmed ?: return null
+        if (pending != null || queuedPercent != null) return null
+        return LocalCopyVolumeChange(from, if (from.percent == 0) lastAudiblePercent else 0)
+    }
 
     fun request(percent: Int): LocalCopyGain? {
         require(percent in 0..100)
@@ -38,6 +47,7 @@ class LocalCopyGainRequests {
         if (gain.requestId < (confirmed?.requestId ?: 0) || gain.requestId < (pending?.requestId ?: 0)) return false
         require(gain == issued || gain == confirmed)
         confirmed = gain
+        if (gain.percent > 0) lastAudiblePercent = gain.percent
         pending = null
         return true
     }

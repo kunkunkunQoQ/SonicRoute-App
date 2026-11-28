@@ -1,0 +1,22 @@
+<resources>
+    <color name="sonic_blue_accent">#95CAFF</color>
+    <color name="sonic_blue_selection">#25394D</color>
+    <color name="sonic_blue_button">#245F95</color>
+    <color name="sonic_blue_level">#24394B</color>
+    <color name="sonic_blue_ripple">#3095CAFF</color>
+    <color name="sonic_blue_level_secondary">#D4E9FC</color>
+
+    <color name="sonic_teal_accent">#82D5C5</color>
+    <color name="sonic_teal_selection">#213C38</color>
+    <color name="sonic_teal_button">#226558</color>
+    <color name="sonic_teal_level">#1C3532</color>
+    <color name="sonic_teal_ripple">#3082D5C5</color>
+    <color name="sonic_teal_level_secondary">#CDE9E3</color>
+
+    <color name="sonic_clay_accent">#FFB298</color>
+    <color name="sonic_clay_selection">#49342D</color>
+    <color name="sonic_clay_button">#905038</color>
+    <color name="sonic_clay_level">#432E27</color>
+    <color name="sonic_clay_ripple">#30FFB298</color>
+    <color name="sonic_clay_level_secondary">#F5DCD2</color>
+</resources>

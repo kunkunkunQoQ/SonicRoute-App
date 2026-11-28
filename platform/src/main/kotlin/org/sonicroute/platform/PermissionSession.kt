@@ -28,6 +28,14 @@ class PermissionSession(private val onChange: (PermissionSnapshot) -> Unit) : Au
 
     fun currentSnapshot(): PermissionSnapshot = state.snapshot()
 
+    fun directRootLost(generation: Long, reading: BackendReading) {
+        val active = state.snapshot()
+        if (closed || active.active != Backend.DIRECT_ROOT || active.generation != generation ||
+            reading.status == BackendStatus.READY) return
+        state.observe(Backend.DIRECT_ROOT, reading)
+        publish()
+    }
+
     fun sessionLimitsChanged() {
         if (closed) return
         state.sessionLimitsChanged()

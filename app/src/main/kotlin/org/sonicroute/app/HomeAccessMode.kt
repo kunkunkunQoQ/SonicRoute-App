@@ -114,11 +114,11 @@ internal class HomeAccessMode(
             segment.isChecked = active
             segment.isActivated = active
             segment.isSelected = active
-            segment.setTextColor(activity.getColor(when {
-                active -> R.color.sonic_accent
-                canSelect(mode, snapshot) -> R.color.sonic_ink
-                else -> R.color.sonic_secondary
-            }))
+            segment.setTextColor(when {
+                active -> activity.themeColor(android.R.attr.colorAccent)
+                canSelect(mode, snapshot) -> activity.getColor(R.color.sonic_ink)
+                else -> activity.getColor(R.color.sonic_secondary)
+            })
             val name = segment.text.toString()
             val description = if (active) name else detail(mode, snapshot)
             segment.contentDescription = if (name in description) description

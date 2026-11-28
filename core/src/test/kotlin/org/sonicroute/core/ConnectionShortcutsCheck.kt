@@ -61,4 +61,32 @@ fun main() {
         ConnectionActionTickets().take(oldId, first, false, true) == null)
     expect("pending local approval has a foreground entry and cannot silently start another projection",
         plan(consent = true).map { it.action } == listOf(ConnectionAction.LISTEN, ConnectionAction.OPEN_PC))
+    checkLocalCopyNotificationActions()
+}
+
+private fun checkLocalCopyNotificationActions() {
+    val gain = LocalCopyGainRequests()
+    val tickets = ConnectionActionTickets()
+    fun shortcut(route: String = "first") = gain.muteChange()?.let {
+        ConnectionShortcut(ConnectionAction.LOCAL_COPY_GAIN, request = route, localGain = it)
+    }
+    check(shortcut() == null)
+    check(gain.confirm(LocalCopyGain()))
+    val slider = checkNotNull(gain.request(37))
+    check(shortcut() == null && gain.confirm(slider))
+    val mute = checkNotNull(shortcut())
+    check(mute.localGain == LocalCopyVolumeChange(slider, 0))
+    val muteId = tickets.publish(listOf(mute)).getValue(mute)
+    check(tickets.take(muteId, listOf(checkNotNull(shortcut("replacement"))), true, false) == null)
+    check(tickets.take(muteId, listOf(mute), true, false) == mute && tickets.take(muteId, listOf(mute), true, false) == null)
+    val silent = checkNotNull(gain.request(0))
+    check(shortcut() == null && gain.confirm(silent))
+    val unmute = checkNotNull(shortcut())
+    check(unmute.localGain == LocalCopyVolumeChange(silent, 37))
+    val unmuteId = tickets.publish(listOf(unmute)).getValue(unmute)
+    val restored = checkNotNull(gain.request(37))
+    check(gain.confirm(restored))
+    val mutedAgain = checkNotNull(gain.request(0))
+    check(gain.confirm(mutedAgain) && tickets.take(unmuteId, listOf(checkNotNull(shortcut())), true, false) == null)
+    check(LocalCopyGainRequests().muteChange() == null)
 }

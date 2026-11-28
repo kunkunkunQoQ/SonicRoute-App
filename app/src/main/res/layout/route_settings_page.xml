@@ -11,6 +11,13 @@
             android:saveEnabled="false" />
 
         <Button
+            android:id="@+id/appearance_accent"
+            style="@style/SonicRoute.BackendButton"
+            android:drawableEnd="@drawable/ic_next"
+            android:drawableTint="@null"
+            android:saveEnabled="false" />
+
+        <Button
             android:id="@+id/appearance_language"
             style="@style/SonicRoute.BackendButton"
             android:drawableEnd="@drawable/ic_next"

@@ -35,7 +35,8 @@ import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 
 internal class NativeAppRouteDialog(private val activity: Activity, private val runtime: SonicRouteRuntime,
-    private val visibilityChanged: (Boolean) -> Unit, private val openPermissions: () -> Unit) {
+    private val visibilityChanged: (Boolean) -> Unit, private val openPermissions: () -> Unit,
+    private val requestNotification: () -> Unit) {
     private var session: RouteDialogSession? = null
     private var permissionDraft: Bundle? = null
 
@@ -46,7 +47,7 @@ internal class NativeAppRouteDialog(private val activity: Activity, private val 
         val opened = RouteDialogSession(activity, runtime, { selection ->
             permissionDraft = selection
             openPermissions()
-        }, { session = null; visibilityChanged(false) })
+        }, requestNotification, { session = null; visibilityChanged(false) })
         session = opened
         visibilityChanged(true)
         opened.show(draft)
@@ -58,7 +59,7 @@ internal class NativeAppRouteDialog(private val activity: Activity, private val 
 }
 
 private class RouteDialogSession(private val activity: Activity, private val runtime: SonicRouteRuntime,
-    private val openPermissions: (Bundle?) -> Unit, private val closed: () -> Unit) {
+    private val openPermissions: (Bundle?) -> Unit, private val requestNotification: () -> Unit, private val closed: () -> Unit) {
     private var dialog: AlertDialog? = null
     private lateinit var search: RouteAppSearch
     private val icons = InstalledAppIcons(activity)
@@ -231,7 +232,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
             val selected = savedRules.getOrNull(rules.selectedItemPosition) ?: return@setOnClickListener
             if (!runtime.useNativeRouteRule(selected.packageName)) {
                 Toast.makeText(activity, R.string.native_route_platform, Toast.LENGTH_SHORT).show()
-            }
+            } else if (runtime.currentSnapshot().nativeRouteRules.armed == selected.packageName) requestNotification()
         }
         rules.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
@@ -511,7 +512,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
         } else if (!runtime.routeLocalApp(app.packageName, app.uid, target)) {
             status.setText(R.string.native_route_ident)
             status.visibility = View.VISIBLE
-        }
+        } else requestNotification()
     }
 
     private fun additionalChoices(snapshot: SonicRouteRuntimeSnapshot): AdditionalOutputs? {
@@ -541,7 +542,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
             if (!runtime.copyLocalAppAudio(app.packageName, app.uid, device)) {
                 render(runtime.currentSnapshot())
                 Toast.makeText(activity, R.string.native_copy_failed, Toast.LENGTH_SHORT).show()
-            }
+            } else requestNotification()
         }
     }
 

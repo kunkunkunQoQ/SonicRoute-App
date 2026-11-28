@@ -17,14 +17,10 @@ import org.sonicroute.core.ConnectionActionTickets
 import org.sonicroute.core.ConnectionShortcut
 import org.sonicroute.core.PcListenPhase
 
-/**
- * Foreground Service active ONLY while the user explicitly enabled PC LAN connection.
- * Uses START_NOT_STICKY (never resurrects after explicit stop or OS reclaim), holds zero
- * wake locks, exposes session-bound actions in the status notification, and binds
- * connectedDevice (plus mediaPlayback only when audio playback is active).
- */
+/** One user-visible service for enabled PC access and the user's local audio output. */
 class SonicRouteConnectionService : Service() {
     private var projectionOwner: Any? = null
+    private var foregroundType = 0
     private val shortcutTickets = ConnectionActionTickets()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -41,38 +37,35 @@ class SonicRouteConnectionService : Service() {
             ACTION_SHORTCUT -> {
                 val action = takeShortcut(this, intent, service = true)
                 when (action?.action) {
-                    ConnectionAction.STOP_LAN -> {
-                        runtime.stopLanByUser()
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
-                    }
+                    ConnectionAction.STOP_LAN -> runtime.stopLanByUser()
+                    ConnectionAction.STOP_LOCAL_ROUTE -> runtime.stopLocalRouteFromNotification(action.request)
+                    ConnectionAction.LOCAL_COPY_GAIN -> runtime.setCopyGainFromNotification(action)
                     ConnectionAction.STOP_LISTEN -> runtime.stopPcAudio(action.targets.single().session, action.request!!)
                     ConnectionAction.STOP_SCREEN -> runtime.stopSharingScreen()
                     ConnectionAction.STOP_PHONE_AUDIO -> runtime.stopSharingPlayback()
-                    else -> if (!runtime.isForegroundServiceRunning()) stopSelf(startId)
+                    else -> if (!runtime.isForegroundServiceRunning() && !runtime.isForegroundServiceStarting()) stopSelf(startId)
                 }
                 return START_NOT_STICKY
             }
             else -> {
                 val snap = runtime.currentSnapshot()
                 if (!snap.lifecycle.shouldRunForegroundService) {
+                    if (intent?.action == ACTION_START_OR_UPDATE) {
+                        val type = if (intent.getBooleanExtra(EXTRA_LOCAL_PLAYBACK, false)) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                            else ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                        val stopped = Notification.Builder(this, CHANNEL_ID).setSmallIcon(R.drawable.brand_mark)
+                            .setContentTitle(AppAppearance.forStrings(this).getText(R.string.connection_stopped)).setOnlyAlertOnce(true).build()
+                        // Android still requires promotion when the user cancels before this callback is delivered.
+                        runCatching { startForeground(NOTIFICATION_ID, stopped, type) }
+                        runtime.onCanceledForegroundStartDelivered()
+                    }
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    stopSelf(startId)
                     return START_NOT_STICKY
                 }
-                val notification = buildStatusNotification(this, snap)
-                val fgsType = computeFgsType(snap.lifecycle.shouldIncludeMediaPlaybackFgsType)
-                try {
-                    if (Build.VERSION.SDK_INT >= 29) {
-                        startForeground(NOTIFICATION_ID, notification, fgsType)
-                    } else {
-                        startForeground(NOTIFICATION_ID, notification)
-                    }
+                if (applyForegroundTypeUpdate(snap)) {
                     runtime.onForegroundServiceActive(true)
-                } catch (t: Throwable) {
-                    runtime.onForegroundServiceFailed("${t.javaClass.simpleName}:${t.message.orEmpty()}")
-                    stopSelf()
-                }
+                } else stopSelf(startId)
                 return START_NOT_STICKY
             }
         }
@@ -89,32 +82,39 @@ class SonicRouteConnectionService : Service() {
         super.onDestroy()
     }
 
-    internal fun applyForegroundTypeUpdate(snap: SonicRouteRuntimeSnapshot) {
-        if (!snap.lifecycle.shouldRunForegroundService) return
+    internal fun applyForegroundTypeUpdate(snap: SonicRouteRuntimeSnapshot): Boolean {
+        val lc = snap.lifecycle
+        if (!lc.shouldRunForegroundService) return false
+        val runtime = SonicRouteRuntime.getInstance(this)
         val notification = buildStatusNotification(this, snap)
-        val wantMedia = snap.lifecycle.shouldIncludeMediaPlaybackFgsType
-        if (Build.VERSION.SDK_INT >= 29) {
-            val primaryType = computeFgsType(wantMedia)
-            val promoted = runCatching {
-                startForeground(NOTIFICATION_ID, notification, primaryType)
+        val desired = computeFgsType(snap)
+        fun promote(type: Int): Boolean {
+            return try {
+                startForeground(NOTIFICATION_ID, notification, type)
+                foregroundType = type
                 true
-            }.getOrDefault(false)
-            if (!promoted) {
-                // Android 14-16 may disallow adding a new FGS type while in background; stay safely
-                // in connectedDevice FGS and keep the active LAN session uninterrupted.
-                if (projectionOwner == null) runCatching {
-                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-                }
-            }
-        } else {
-            runCatching { startForeground(NOTIFICATION_ID, notification) }
+            } catch (_: RuntimeException) { false }
         }
+        if (promote(desired)) return true
+        // Keep an existing, independently requested activity if Android rejects the additional type.
+        val media = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        if (lc.lanEnabled && lc.localRouteActive && foregroundType == media && promote(media)) {
+            runtime.stopLanAfterForegroundDenial("fgs_type_denied")
+            return true
+        }
+        if (lc.lanEnabled && desired and media != 0 && promote(desired and media.inv())) {
+            if (lc.localRouteActive) runtime.onLocalForegroundDenied()
+            return true
+        }
+        runtime.onForegroundServiceFailed("fgs_type_denied")
+        stopSelf()
+        return false
     }
 
-    private fun computeFgsType(includeMediaPlayback: Boolean): Int {
-        var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+    private fun computeFgsType(snap: SonicRouteRuntimeSnapshot): Int {
+        var type = if (snap.lifecycle.lanEnabled) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         if (projectionOwner != null) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        if (includeMediaPlayback) {
+        if (snap.lifecycle.shouldIncludeMediaPlaybackFgsType) {
             type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         }
         return type
@@ -146,6 +146,7 @@ class SonicRouteConnectionService : Service() {
         const val CHANNEL_ID = "sonicroute_lan_connection"
         const val NOTIFICATION_ID = 2001
         const val ACTION_START_OR_UPDATE = "org.sonicroute.platform.action.START_OR_UPDATE"
+        private const val EXTRA_LOCAL_PLAYBACK = "local_playback"
         private const val ACTION_SHORTCUT = "org.sonicroute.platform.action.CONNECTION_SHORTCUT"
         private const val TICKET_SCHEME = "sonicroute-notification"
         @Volatile private var activeInstance: SonicRouteConnectionService? = null
@@ -182,8 +183,9 @@ class SonicRouteConnectionService : Service() {
             if (!snap.lifecycle.shouldRunForegroundService || snap.lan.connectedPeers.isEmpty()) return false
             service.projectionOwner = owner
             return try {
-                service.startForeground(NOTIFICATION_ID, buildStatusNotification(service, snap),
-                    service.computeFgsType(snap.lifecycle.shouldIncludeMediaPlaybackFgsType))
+                val type = service.computeFgsType(snap)
+                service.startForeground(NOTIFICATION_ID, buildStatusNotification(service, snap), type)
+                service.foregroundType = type
                 true
             } catch (_: RuntimeException) { service.projectionOwner = null; false }
         }
@@ -196,9 +198,10 @@ class SonicRouteConnectionService : Service() {
             service.applyForegroundTypeUpdate(SonicRouteRuntime.getInstance(service).currentSnapshot())
         }
 
-        fun startOrUpdate(context: Context): Boolean {
+        fun startOrUpdate(context: Context, localPlayback: Boolean): Boolean {
             val intent = Intent(context.applicationContext, SonicRouteConnectionService::class.java)
                 .setAction(ACTION_START_OR_UPDATE)
+                .putExtra(EXTRA_LOCAL_PLAYBACK, localPlayback)
             return runCatching {
                 context.applicationContext.startForegroundService(intent)
                 true
@@ -241,7 +244,8 @@ class SonicRouteConnectionService : Service() {
             val lan = snap.lan
             val lc = snap.lifecycle
             val words = AppAppearance.forStrings(context)
-            val title = words.getString(R.string.connection_title)
+            val runtime = SonicRouteRuntime.getInstance(context)
+            val title = words.getString(if (lc.lanEnabled) R.string.connection_title else R.string.notification_local_title)
             val connectionText = snap.sharingRequest?.let {
                 words.getString(if (it.kind == "screen") R.string.connection_request_screen else R.string.connection_request_audio, it.name)
             } ?: lan.pendingPairing?.let { words.getString(R.string.notification_pair_review, it.displayName) }
@@ -257,6 +261,21 @@ class SonicRouteConnectionService : Service() {
 
             fun name(pin: String) = lan.connectedPeers.firstOrNull { it.fingerprintSha256 == pin }?.displayName ?: pin.take(12)
             val activity = buildList {
+                if (lc.localRouteActive) {
+                    val route = snap.nativeAppRoute
+                    val app = runtime.localRouteAppLabel?.takeIf { it.isNotBlank() } ?: route.packageName
+                    val output = snap.audio.outputs.firstOrNull { it.androidDeviceId == route.targetId }?.name.orEmpty()
+                    val description = when {
+                        route.phase == "applying" || route.phase == "copying" -> R.string.notification_local_preparing
+                        route.phase == "waiting_playback" -> R.string.notification_local_waiting
+                        route.phase == "restoring" -> R.string.notification_local_restoring
+                        route.isLocalCopy -> R.string.notification_local_copy
+                        else -> R.string.notification_local_playing
+                    }
+                    val detail = words.getString(description, app, output.ifBlank { words.getString(R.string.notification_local_selected_output) })
+                    val gain = route.copyGainPercent?.takeIf { route.phase == "copy_verified" }
+                    add(if (gain == null) detail else words.getString(R.string.notification_local_gain_value, detail, gain))
+                }
                 lan.pcListening.selection?.takeIf { it.request != null }?.let {
                     add(words.getString(if (it.phase == PcListenPhase.PLAYING) R.string.notification_pc_playing
                         else R.string.notification_pc_waiting, name(it.source.peer)))
@@ -269,7 +288,6 @@ class SonicRouteConnectionService : Service() {
             val attention = snap.sharingRequest != null || lan.pendingPairing != null || lan.approvedNearbyPairing != null || lan.aliasBinding != null
             val text = (if (attention) listOf(connectionText) + activity else activity)
                 .takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: connectionText
-            val runtime = SonicRouteRuntime.getInstance(context)
             val actions = runtime.notificationShortcuts(snap)
             val open = runtime.notificationContentShortcut(snap)
             val tickets = activeInstance?.shortcutTickets?.publish(actions + open).orEmpty()
@@ -293,10 +311,11 @@ class SonicRouteConnectionService : Service() {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .apply {
+                    if (lc.localRouteActive && Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                     pending(open)?.let(::setContentIntent)
                     for (action in actions) {
                         val pi = pending(action) ?: continue
-                        val label = when (action.action) {
+                        val labelId = when (action.action) {
                             ConnectionAction.LISTEN -> R.string.notification_pc_start
                             ConnectionAction.STOP_LISTEN -> R.string.notification_pc_stop
                             ConnectionAction.SCREEN -> R.string.notification_screen_start
@@ -306,8 +325,18 @@ class SonicRouteConnectionService : Service() {
                             ConnectionAction.OPEN_PC -> if (snap.sharingRequest != null || lan.pendingPairing != null ||
                                 lan.aliasBinding != null || lan.approvedNearbyPairing != null) R.string.notification_continue else R.string.notification_open_pc
                             ConnectionAction.STOP_LAN -> R.string.connection_stop
+                            ConnectionAction.STOP_LOCAL_ROUTE -> when {
+                                snap.nativeAppRoute.isLocalCopy -> R.string.notification_local_copy_stop
+                                snap.nativeAppRoute.phase == "verified" -> R.string.notification_local_restore_output
+                                else -> R.string.notification_local_cancel_output
+                            }
+                            ConnectionAction.LOCAL_COPY_GAIN -> if (action.localGain?.toPercent == 0)
+                                R.string.notification_local_copy_mute else R.string.notification_local_copy_unmute
+                            ConnectionAction.OPEN_AUDIO -> R.string.notification_local_title
                         }
-                        val item = Notification.Action.Builder(null, words.getString(label), pi)
+                        val label = if (labelId == R.string.notification_local_copy_unmute)
+                            words.getString(labelId, action.localGain!!.toPercent) else words.getString(labelId)
+                        val item = Notification.Action.Builder(null, label, pi)
                         if (Build.VERSION.SDK_INT >= 31 && !action.runsInService) item.setAuthenticationRequired(true)
                         addAction(item.build())
                     }

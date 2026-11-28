@@ -230,7 +230,8 @@ internal class ComputerPage(
         val endpoint = state.localIp?.takeIf { state.port > 0 }?.let { "$it:${state.port}" } ?: none
         val discovery = state.nsdServiceName?.takeIf { state.nsdRegistered } ?: activity.getString(R.string.lan_nsd_off)
         setText(R.id.pc_details, activity.getString(R.string.pc_details_value, state.androidFingerprintSha256.ifEmpty { none },
-            endpoint, discovery, activity.getString(if (snap.foregroundServiceRunning) R.string.lan_fgs_active else R.string.lan_fgs_off)))
+            endpoint, discovery, activity.getString(if (snap.lifecycle.lanEnabled && snap.foregroundServiceRunning)
+                R.string.lan_fgs_active else R.string.lan_fgs_off)))
     }
 
     private fun renderPeers(state: LanServerState) {

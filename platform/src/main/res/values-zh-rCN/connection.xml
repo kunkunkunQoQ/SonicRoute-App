@@ -1,8 +1,8 @@
 <resources>
     <string name="connection_request_screen">%1$s 请求查看手机画面。点按选择共享内容。</string>
     <string name="connection_request_audio">%1$s 请求播放手机声音。点按选择共享内容。</string>
-    <string name="connection_channel">SonicRoute 电脑连接</string>
-    <string name="connection_channel_summary">开启电脑连接时显示当前连接状态。</string>
+    <string name="connection_channel">SonicRoute 音频和连接</string>
+    <string name="connection_channel_summary">显示正在使用的音频输出和电脑连接。</string>
     <string name="connection_title">SonicRoute 电脑连接已开启</string>
     <string name="connection_connected">已连接到 %1$s</string>
     <string name="connection_waiting">等待 Wi-Fi 或局域网恢复 · 已信任 %1$d 台电脑</string>

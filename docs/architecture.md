@@ -28,8 +28,8 @@
 
 1. **四层独立生命周期**（`ConnectionLifecycle.kt` + `SonicRouteRuntime.kt`）：
    - **界面生命周期（UI）**：`MainActivity.onStart` 附着观察者，`onResume` 刷新状态，`onStop` 脱离界面、取消 UI 探针、自动关闭未完成配对窗口并停止仅限本地 UI 的测试音；若用户已启用电脑连接，不中断后台服务与活跃 mTLS 会话。
-   - **网络与前台服务生命周期（Network / FGS）**：仅在用户显式点击「开启接收 / 开启配对」后由前台拉起 `SonicRouteConnectionService`（`START_NOT_STICKY`、低优先级静默通知附「停止连接」动作）。日常声明 `connectedDevice`，仅在活跃音频播放期间就地叠加 `mediaPlayback`，止播即时降回。`LanServerController` 仅监听 `TRANSPORT_WIFI | TRANSPORT_ETHERNET`：切离家庭 Wi-Fi 到移动网络时立即关闭监听端口与 NSD 进入 `WAITING_FOR_LAN`，回连家庭 Wi-Fi 后自动重建 TLS 与 `pair=0` NSD 以允许可信电脑免重新配对重连。用户主动关闭连接后清空全部资源并写入 `USER_STOPPED`，严格禁止自动恢复；若因系统回收进程中断，重启后安全降级至普通权限并展示回收提示，不自动重启 FGS、保留可信电脑列表。
-   - **特权后端生命周期（Privileged Backend）**：`PermissionSession` 仅在 UI 可见或 LAN 已启用时存活；权限撤销、Shizuku Binder 死亡或进程回收时立即推进代次、向活跃会话单调推送能力变化并安全回退普通权限。
+   - **网络与前台服务生命周期（Network / FGS）**。电脑接收和本机单应用输出共用 `SonicRouteConnectionService`。电脑接收使用 `connectedDevice`；手动启动、准备播放及已确认的本机输出使用 `mediaPlayback`。停止任一用途时只释放其资源，两者都停止时结束服务。通知操作绑定到当前会话和已确认的状态。用户启用接收后，`LanServerController` 在 Wi-Fi 和以太网监听，离开局域网时关闭端口与发现，回到局域网后恢复可信电脑连接。用户关闭接收后保留可信电脑档案。进程重新启动时回到普通权限，前台服务使用 `START_NOT_STICKY`。
+   - **特权后端生命周期（Privileged Backend）**。`PermissionSession` 由可见界面、已启用的电脑接收、正在处理的本机输出或用户刚启用的路由首选项持有。授权撤销、Shizuku Binder 死亡、Root 复核失败或进程被回收时结束受影响的操作并回退。
    - **音视频会话生命周期（Audio / Media）**：`LocalAudioController` 采用功耗门控（仅在 UI 可见或至少有 1 台已连 PC 时注册 `AudioDeviceCallback`、音量广播与蓝牙 Profile 代理；后台 0 PC 空闲监听时自动撤回）；每条音频流在断线、撤销权限或用户停止时立即释放 `AudioTrack`。
 2. **零无意义保活与低功耗约束**：全程零应用层轮询、零自定义 `WakeLock`、零开机自启广播、零静默全网扫描；长连接依赖系统级 TCP `SO_KEEPALIVE` 与平台回调，配对窗口限定 120 秒一次性过期。
 3. 每个会话分别拥有网络监听、Binder/UserService、租约、文件临时对象、MediaProjection 和音视频资源。撤销授权、Binder 死亡、网络丢失或用户停止时先使代次失效、取消旧工作，再关闭资源与恢复仍由当前租约拥有的系统状态。新连接只能开启新代次，旧帧、回调及操作不能跨代进入。

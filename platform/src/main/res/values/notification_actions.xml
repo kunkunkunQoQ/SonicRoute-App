@@ -1,4 +1,19 @@
 <resources>
+    <string name="notification_local_title">SonicRoute local audio</string>
+    <string name="notification_local_preparing">Preparing %2$s for %1$s</string>
+    <string name="notification_local_playing">%1$s is playing on %2$s</string>
+    <string name="notification_local_copy">%1$s is also playing on %2$s</string>
+    <string name="notification_local_waiting">Waiting for %1$s to resume playback</string>
+    <string name="notification_local_restoring">Restoring the output for %1$s</string>
+    <string name="notification_local_selected_output">the selected device</string>
+    <string name="notification_local_gain_value">%1$s · Second output %2$d%%</string>
+    <string name="notification_local_copy_mute">Mute second output</string>
+    <string name="notification_local_copy_unmute">Restore to %1$d%%</string>
+    <string name="notification_local_copy_stop">Stop second output</string>
+    <string name="notification_local_restore_output">Restore system output</string>
+    <string name="notification_local_cancel_output">Cancel output switch</string>
+    <string name="notification_local_unavailable">Android could not keep this output running in the background. Open SonicRoute and select the output again.</string>
+    <string name="notification_local_rule_unavailable">Android could not start this output in the background. Open SonicRoute and enable the saved preference again.</string>
     <string name="notification_pc_start">Listen to PC</string>
     <string name="notification_pc_stop">Stop PC audio</string>
     <string name="notification_screen_start">Cast screen</string>

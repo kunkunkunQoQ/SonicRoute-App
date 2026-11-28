@@ -1,0 +1,7 @@
+<resources>
+    <string name="appearance_accent">主题色</string>
+    <string name="accent_violet">紫罗兰</string>
+    <string name="accent_blue">海蓝</string>
+    <string name="accent_teal">青绿</string>
+    <string name="accent_clay">陶土橙</string>
+</resources>

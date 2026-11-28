@@ -7,6 +7,8 @@ import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import org.sonicroute.core.AppCatalogEntry
+import org.sonicroute.core.BackendReading
+import org.sonicroute.core.BackendStatus
 import org.sonicroute.core.LocalCopyGain
 import org.sonicroute.core.NativeAppRoutingPipe
 import java.io.DataInputStream
@@ -18,6 +20,7 @@ import kotlin.concurrent.thread
 internal class NativeDirectAppRouting(private val context: Context, private val app: AppCatalogEntry, private val signer: String, private val output: NativeAppOutput?,
                                       private val operation: Int,
                                       private val observer: INativeAppRouteObserver, private val connected: () -> Unit,
+                                      private val authorizationLost: (BackendReading) -> Unit,
                                       private val disconnected: () -> Unit) : AutoCloseable {
     private val lock = Any()
     private val closed = AtomicBoolean()
@@ -25,6 +28,7 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
     private var socket: LocalSocket? = null
     private var process: java.lang.Process? = null
     private var writer: DataOutputStream? = null
+    private var accessProbe: DirectRootProbe? = null
     private var restoreRequested = false
     private var failureReason = "unverified_caller"
 
@@ -85,6 +89,7 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
                 writer = out
             }
             channel.soTimeout = 0
+            var lastCheck = 0L
             while (!closed.get()) {
                 when (input.read()) {
                     wire.STATE -> {
@@ -101,11 +106,43 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
                         require(operation == wire.COPY && target == output?.id)
                         observer.copyGainApplied(target, gain.requestId, gain.percent)
                     }
+                    wire.REQUEST_ROOT_CHECK -> {
+                        val ticket = input.readLong()
+                        require(output != null && ticket > 0 && ticket == lastCheck + 1)
+                        lastCheck = ticket
+                        checkAccess(ticket)
+                    }
                     -1 -> return
                     else -> error("Unknown route reply")
                 }
             }
         } finally { nonce.fill(0) }
+    }
+
+    private fun checkAccess(ticket: Long) {
+        synchronized(lock) {
+            if (closed.get() || restoreRequested) return
+            check(accessProbe == null)
+            accessProbe = DirectRootProbe { reading ->
+                val allowed = reading.status == BackendStatus.READY && reading.uid == 0
+                try {
+                    synchronized(lock) {
+                        accessProbe = null
+                        if (closed.get() || restoreRequested) return@DirectRootProbe
+                        if (allowed) {
+                            val out = writer ?: return@DirectRootProbe
+                            out.writeByte(NativeAppRoutingPipe.ROOT_CHECK_PASSED)
+                            out.writeLong(ticket)
+                            out.flush()
+                        }
+                    }
+                } catch (_: java.io.IOException) {
+                    close()
+                    return@DirectRootProbe
+                }
+                if (!allowed) authorizationLost(reading)
+            }.also { it.start() }
+        }
     }
 
     fun setCopyGain(gain: LocalCopyGain): Boolean = synchronized(lock) {
@@ -123,6 +160,8 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
             synchronized(lock) {
                 if (restoreRequested || closed.get()) return
                 restoreRequested = true
+                accessProbe?.close()
+                accessProbe = null
                 val pending = writer
                 if (pending != null) {
                     pending.writeByte(NativeAppRoutingPipe.RESTORE)
@@ -139,6 +178,8 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         synchronized(lock) {
+            accessProbe?.close()
+            accessProbe = null
             writer = null
             server?.let {
                 runCatching { Os.shutdown(it.fileDescriptor, OsConstants.SHUT_RDWR) }

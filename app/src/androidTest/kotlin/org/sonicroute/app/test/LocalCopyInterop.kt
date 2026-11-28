@@ -1,6 +1,8 @@
 package org.sonicroute.app.test
 
 import android.app.Instrumentation
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioTrack
@@ -19,7 +21,11 @@ import org.sonicroute.app.MainActivity
 import org.sonicroute.app.R
 import org.sonicroute.core.Backend
 import org.sonicroute.core.NativeAppRoutingPipe
+import org.sonicroute.platform.HomeQuickAppStore
+import org.sonicroute.platform.NativeAppOutput
 import org.sonicroute.platform.NativeAppRoutingState
+import org.sonicroute.platform.SonicRouteConnectionService
+import org.sonicroute.platform.R as PlatformR
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 import java.util.concurrent.CopyOnWriteArrayList
@@ -46,6 +52,46 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
         error("$message (${route().phase}, ${route().reason})")
     }
 
+    private fun notificationButton(manager: NotificationManager, label: String, previous: PendingIntent? = null): PendingIntent {
+        var button: PendingIntent? = null
+        await("notification button missing: $label", 15000) {
+            val notification = manager.activeNotifications.singleOrNull {
+                it.id == SonicRouteConnectionService.NOTIFICATION_ID && it.packageName == page.packageName
+            }?.notification
+            button = notification?.actions.orEmpty().singleOrNull { it.title.toString() == label }?.actionIntent
+            button != null && button != previous
+        }
+        return checkNotNull(button)
+    }
+
+    private fun cancelBeforeForegroundDelivery(pkg: String, uid: Int, target: NativeAppOutput) {
+        val store = HomeQuickAppStore(page)
+        val pin = store.pins().single { it.packageName == pkg }
+        val app = checkNotNull(store.resolve(pin)).also { check(it.uid == uid) }
+        var canceled = false
+        val cancel: (SonicRouteRuntimeSnapshot) -> Unit = { snap ->
+            if (!canceled && snap.nativeAppRoute.let { it.phase == "copying" && it.packageName == pkg && it.targetId == target.id } &&
+                runtime.isForegroundServiceStarting()) {
+                canceled = true
+                runtime.restoreLocalAppRoute()
+            }
+        }
+        // Starting and canceling in a single main-loop dispatch puts cancellation before Service.onStartCommand.
+        instrument.onMain {
+            check(!runtime.isForegroundServiceRunning() && !runtime.isForegroundServiceStarting())
+            runtime.attachUi(cancel)
+            try {
+                check(runtime.routePinnedApp(pin, app, target, copy = true) && canceled)
+                check(runtime.currentSnapshot().nativeAppRoute.reason == "operation_canceled" && runtime.isForegroundServiceStarting())
+            } finally { runtime.detachUi(cancel) }
+        }
+        val notifications = page.getSystemService(NotificationManager::class.java)
+        await("canceled foreground start did not finish") {
+            instrument.onMain { !runtime.isForegroundServiceStarting() && !runtime.isForegroundServiceRunning() } &&
+                notifications.activeNotifications.none { it.id == SonicRouteConnectionService.NOTIFICATION_ID }
+        }
+    }
+
     fun run(scenario: String, pkg: String, targetId: Int, result: Bundle) {
         require(scenario in homeRouteScenarios || scenario in setOf("home_copy", "allow", "silent", "protected", "system_only", "cancel", "idle_cancel", "revoke", "disconnect", "same_output", "backend_denied"))
         val homeCopy = scenario == "home_copy"
@@ -70,6 +116,7 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
             fun sample(method: String, arg: String? = null) = checkNotNull(client.call(method, arg, null))
             val signal = when (scenario) {
                 "protected", "system_only" -> scenario
+                "home_renew" -> "renewal_tone"
                 "home_copy", "allow", "disconnect", "same_output", "backend_denied", "idle_cancel" -> "tone"
                 in homeRouteScenarios -> "tone"
                 else -> "silent"
@@ -108,7 +155,7 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
             if (scenario in homeRouteScenarios) {
                 val target = instrument.onMain { runtime.nativeAppOutputs().single { it.id == requestedPort } }
                 HomeExclusiveOutputInterop(instrument, runtime, page, evidence).run(
-                    pkg, scenario, before, target, { sample("read") }, result)
+                    pkg, scenario, before, target, { sample("read") }, history, result)
                 check(history.none { it.isLocalCopy }) { "exclusive selection started local copy" }
                 return
             }
@@ -215,6 +262,18 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
                         check(!runtime.setLocalCopyGain(instrument.targetContext.packageName, 15))
                         check(!runtime.setLocalCopyGain(pkg, 101))
                     }
+                    fun requireGain(gain: Int) {
+                        await("copy_gain_unconfirmed_$gain") { route().let {
+                            it.phase == "copy_verified" && it.packageName == pkg && it.actualDeviceIds == listOf(target.id) &&
+                                it.copyGainPercent == gain && !it.copyGainPending
+                        } }
+                        await("copy_slider_unconfirmed_$gain") { instrument.onMain {
+                            (entry.view(entry.sliderId) as? SeekBar)?.progress == gain &&
+                                (entry.view(entry.valueId) as? TextView)?.text?.toString() == page.getString(R.string.volume_percent, gain)
+                        } }
+                        requireSourceContinues()
+                        check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) == systemVolume)
+                    }
                     for ((index, gain) in listOf(37, 0, 37).withIndex()) {
                         if (homeCopy && index > 0) entry.tapMute() else {
                             entry.revealSlider()
@@ -224,20 +283,37 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
                                 check(slider.performAccessibilityAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args))
                             }
                         }
-                        await("copy_gain_unconfirmed_$gain") { route().let {
-                            it.phase == "copy_verified" && it.actualDeviceIds == listOf(target.id) &&
-                                it.copyGainPercent == gain && !it.copyGainPending
-                        } }
-                        await("copy_slider_unconfirmed_$gain") { instrument.onMain {
-                            (entry.view(entry.sliderId) as? SeekBar)?.progress == gain &&
-                                (entry.view(entry.valueId) as? TextView)?.text?.toString() == page.getString(R.string.volume_percent, gain)
-                        } }
+                        requireGain(gain)
                         measureGain(gain)
                         if (index == 0) entry.saveGain(evidence)
-                        requireSourceContinues()
-                        check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) == systemVolume)
                     }
-                    stopThroughUi()
+                    val notifications = page.getSystemService(NotificationManager::class.java)
+                    val notificationsEnabled = notifications.areNotificationsEnabled() &&
+                        notifications.getNotificationChannel(SonicRouteConnectionService.CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+                    if (homeCopy && notificationsEnabled) {
+                        val mute = page.getString(PlatformR.string.notification_local_copy_mute)
+                        val first = notificationButton(notifications, mute)
+                        first.send()
+                        requireGain(0)
+                        entry.tapMute()
+                        requireGain(37)
+                        notificationButton(notifications, mute, previous = first).send()
+                        requireGain(0)
+                        notificationButton(notifications, page.getString(PlatformR.string.notification_local_copy_unmute, 37)).send()
+                        requireGain(37)
+                        notificationButton(notifications, page.getString(PlatformR.string.notification_local_copy_stop)).send()
+                        result.putString("notificationCopy", "notification mute; home restored 37%; notification mute and restore to 37%; notification stop")
+                        if (!instrument.onMain { runtime.currentSnapshot().lifecycle.lanEnabled }) {
+                            await("local playback notification remained after stop") {
+                                !instrument.onMain { runtime.isForegroundServiceRunning() } &&
+                                    notifications.activeNotifications.none { it.id == SonicRouteConnectionService.NOTIFICATION_ID }
+                            }
+                            result.putString("notificationAfterStop", "cleared with local playback; PC access off")
+                        }
+                    } else {
+                        if (homeCopy) result.putString("notificationCopy", "skipped: app or channel notifications disabled")
+                        stopThroughUi()
+                    }
                 } else {
                     instrument.sendStatus(1, Bundle().apply { putInt("disconnectTestOutput", target.id) })
                 }
@@ -304,6 +380,11 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
                 result.putString("permittedControl", "copy_verified")
             }
             if (allowedCopy) {
+                if (homeCopy && !instrument.onMain { runtime.currentSnapshot().lifecycle.lanEnabled }) {
+                    cancelBeforeForegroundDelivery(pkg, uid, target)
+                    requireSourceContinues()
+                    result.putString("foregroundStartCancel", "canceled before service callback; pending start finished, notification removed, original track continued")
+                }
                 check(!sample("stop").containsKey("session"))
                 val since = history.size
                 result.putInt("canceledChoicesWithoutSource", entry.cancelWithoutSource())

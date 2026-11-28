@@ -15,12 +15,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserHandle
 import android.os.UserManager
 import org.json.JSONObject
 import org.sonicroute.core.AppCatalogEntry
 import org.sonicroute.core.Backend
 import org.sonicroute.core.BackendStatus
+import org.sonicroute.core.DirectPlaybackLease
 import org.sonicroute.core.NativeAppRoutingPipe
 import org.sonicroute.core.NativeSavedRoute
 import org.sonicroute.core.PermissionSnapshot
@@ -37,12 +39,18 @@ internal class NativeAppRoutingRules(private val context: Context, private val r
     private val saved = LinkedHashMap<String, NativeSavedRoute>()
     private var armed: NativeSavedRoute? = null
     private var generation = -1L
+    private var armedAt = 0L
     private var backend = Backend.STANDARD
     private var lastTracks: Set<AudioPlaybackConfiguration>? = null
     private var lastOutputs: List<NativeAppOutput>? = null
     private var ownsRoute = false
     private val check = Runnable { evaluate() }
-    private val expire = Runnable { disarm(true) }
+    // End the saved preference's opportunity to start another job. A verified job already
+    // has its own owner, stop control and independently renewed authorization.
+    private val expire = Runnable {
+        val playing = ownsRoute && routing.state.packageName == armed?.packageName && routing.state.phase == "verified"
+        disarm(restore = !playing)
+    }
     val active get() = armed != null
     val state get() = NativeRouteRuleState(saved.values.toList(), armed?.packageName)
 
@@ -105,6 +113,7 @@ internal class NativeAppRoutingRules(private val context: Context, private val r
         if (armed != null) disarm(false)
         generation = s.generation
         backend = s.active
+        armedAt = SystemClock.elapsedRealtime()
         armed = rule
         lastTracks = null
         lastOutputs = null
@@ -117,7 +126,7 @@ internal class NativeAppRoutingRules(private val context: Context, private val r
             audio.registerAudioPlaybackCallback(playback, main)
             lastTracks = audio.activePlaybackConfigurations.filter(::mediaCandidate).toSet()
         } catch (_: RuntimeException) { disarm(false); return false }
-        if (backend == Backend.DIRECT_ROOT) main.postDelayed(expire, NativeAppRoutingPipe.LEASE_MS)
+        if (backend == Backend.DIRECT_ROOT) main.postDelayed(expire, DirectPlaybackLease.WINDOW_MS)
         changed()
         schedule()
         return true
@@ -171,6 +180,10 @@ internal class NativeAppRoutingRules(private val context: Context, private val r
 
     private fun evaluate() {
         val rule = armed ?: return
+        if (backend == Backend.DIRECT_ROOT && SystemClock.elapsedRealtime() - armedAt >= DirectPlaybackLease.WINDOW_MS) {
+            expire.run()
+            return
+        }
         val s = permissions()
         if (s.generation != generation || s.active != backend || s.backends[backend]?.status != BackendStatus.READY) { disarm(true); return }
         if (routing.state.active || lastTracks.isNullOrEmpty()) return

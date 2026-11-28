@@ -23,6 +23,7 @@ import org.sonicroute.core.JsonBool
 import org.sonicroute.core.JsonObject
 import org.sonicroute.core.LanStopReason
 import org.sonicroute.core.LocalVolumeRule
+import org.sonicroute.core.LocalCopyVolumeChange
 import org.sonicroute.core.MediaPlayerSnapshot
 import org.sonicroute.core.OutputEvent
 import org.sonicroute.core.ProtocolError
@@ -89,7 +90,12 @@ class SonicRouteRuntime private constructor(context: Context) {
     private var lastFeasibilityReport: FeasibilityReport? = null
     private var probeInProgress: Boolean = false
     @Volatile private var fgsRunning: Boolean = false
+    private var fgsStartPending = false
     private var lastFgsMediaFlag: Boolean = false
+    private var lastFgsLanFlag = false
+    private var localRouteTicket: String? = null
+    private var localRoutePhase: String? = null
+    private var localMuteAction: LocalCopyVolumeChange? = null
     private var reconciling: Boolean = false
     private var sharingRequest: LocalSharingRequest? = null
     private val lastSharingPrompts = mutableMapOf<String, Long>()
@@ -110,7 +116,9 @@ class SonicRouteRuntime private constructor(context: Context) {
         refreshNotificationIfRunning()
         publish()
     }
-    private val nativeAppRouting = NativeAppRouting(appContext, ::onNativeAppRoutingChanged)
+    private val nativeAppRouting = NativeAppRouting(appContext, ::onNativeAppRoutingChanged) { generation, reading ->
+        permissionSession?.directRootLost(generation, reading)
+    }
     private val nativeRouteRules = NativeAppRoutingRules(appContext, nativeAppRouting, { lastPermissionSnapshot }, ::onNativeRulesChanged)
     var publishedMediaEnabled: Boolean = sharingSettings.getBoolean("paired_computers", false)
         private set
@@ -152,10 +160,17 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     fun isForegroundServiceRunning(): Boolean = fgsRunning
+    fun isForegroundServiceStarting(): Boolean = fgsStartPending
 
     private var notificationAttention: Any? = null
     private var notificationAttentionId: String? = null
     internal fun notificationContentShortcut(snap: SonicRouteRuntimeSnapshot): ConnectionShortcut {
+        val pc = notificationPcShortcut(snap)
+        return if (pc.request == null && snap.lifecycle.localRouteActive) ConnectionShortcut(ConnectionAction.OPEN_AUDIO, request = localRouteTicket)
+            else pc
+    }
+
+    private fun notificationPcShortcut(snap: SonicRouteRuntimeSnapshot): ConnectionShortcut {
         val pending = snap.sharingRequest ?: snap.lan.pendingPairing ?: snap.lan.approvedNearbyPairing ?: snap.lan.aliasBinding
         if (notificationAttention !== pending) {
             notificationAttention = pending
@@ -165,6 +180,15 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     internal fun notificationShortcuts(snap: SonicRouteRuntimeSnapshot): List<ConnectionShortcut> {
+        val localActions = buildList {
+            val ticket = localRouteTicket ?: return@buildList
+            if (!snap.lifecycle.localRouteActive || snap.nativeAppRoute.phase == "restoring") return@buildList
+            nativeAppRouting.copyMuteChange()?.let {
+                add(ConnectionShortcut(ConnectionAction.LOCAL_COPY_GAIN, request = ticket, localGain = it))
+            }
+            add(ConnectionShortcut(ConnectionAction.STOP_LOCAL_ROUTE, request = ticket))
+        }
+        if (!snap.lifecycle.lanEnabled) return localActions
         val peers = snap.lan.connectedPeers.map { it.fingerprintSha256 }.distinct()
         val online = peers.mapNotNull { pin -> captureSessionForPeer(pin)?.let { NotificationPeer(pin, it) } }
         val screen = snap.screenSharing?.let { sharing ->
@@ -177,13 +201,32 @@ class SonicRouteRuntime private constructor(context: Context) {
                 ?.let { NotificationShare(it, sharing.grantId.toString()) }
         }
         val play = snap.permissions.entry(Capability.PLAY_AUDIO)
-        return connectionShortcuts(online, peers.size > 1, snap.lan.pcListening,
+        val lanActions = connectionShortcuts(online, peers.size > 1, snap.lan.pcListening,
             play.status == CapabilityStatus.AVAILABLE && play.limits["pcm"] == SrapPcmInput.FORMAT,
             screen, playback, snap.sharingRequest != null || snap.lan.pendingPairing != null ||
                 snap.lan.aliasBinding != null || snap.lan.approvedNearbyPairing != null).map {
-                    if (it.action == ConnectionAction.OPEN_PC) notificationContentShortcut(snap) else it
+                    if (it.action == ConnectionAction.OPEN_PC) notificationPcShortcut(snap) else it
                 }
+        if (localActions.isEmpty()) return lanActions
+        val pending = snap.sharingRequest != null || snap.lan.pendingPairing != null || snap.lan.approvedNearbyPairing != null || snap.lan.aliasBinding != null
+        val pc = if (pending) listOf(notificationPcShortcut(snap)) + lanActions.filter { it.action != ConnectionAction.OPEN_PC }
+            else lanActions.sortedByDescending { it.runsInService }
+        return (localActions + pc).take(3)
     }
+
+    internal fun stopLocalRouteFromNotification(ticket: String?) {
+        if (ticket == null || ticket != localRouteTicket || !lifecycleMachine.snapshot().localRouteActive) return
+        nativeRouteRules.disarm(false)
+        nativeAppRouting.restore()
+    }
+
+    internal fun setCopyGainFromNotification(shortcut: ConnectionShortcut) {
+        val change = shortcut.localGain ?: return
+        if (shortcut.request != localRouteTicket || localRouteTicket == null || change != nativeAppRouting.copyMuteChange()) return
+        nativeAppRouting.setCopyGain(nativeAppRouting.state.packageName, change.toPercent)
+    }
+
+    internal val localRouteAppLabel get() = nativeAppRouting.activeAppLabel
 
     fun captureSessionForPeer(peer: String): String? = lanController.uniqueSessionForPeer(peer)
     fun requestPcAudio(session: String, peer: String) = lanController.requestPcAudio(session, peer)
@@ -416,12 +459,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         lifecycleMachine.onUserStartLan(openPairing = openPairing, currentLanAvailable = lanUp)
         writePersistedActiveFlag(active = true, reason = "user_started")
 
-        // Start Android Foreground Service while app is in foreground (fully Android 14-16 compliant).
-        val started = SonicRouteConnectionService.startOrUpdate(appContext)
-        if (!started) {
-            onForegroundServiceFailed("fgs_start_blocked")
-            return
-        }
+        if (!ensureForegroundService()) return
         lanController.enableLan(openPairing = openPairing)
         reconcileResources()
         publish()
@@ -466,35 +504,60 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     fun stopLanByUser() {
+        stopLan(null)
+    }
+
+    internal fun stopLanAfterForegroundDenial(reason: String) = stopLan(reason)
+
+    private fun stopLan(failure: String?) {
         clearSharingRequest()
         sharedScreen.stop()
         sharedCapture.stop()
-        writePersistedActiveFlag(active = false, reason = "user_stopped")
-        lifecycleMachine.onUserStopLan()
-        lanController.disableLanCompletely()
-        SonicRouteConnectionService.stop(appContext)
-        fgsRunning = false
-        lastFgsMediaFlag = false
+        writePersistedActiveFlag(active = false, reason = failure ?: "user_stopped")
+        lifecycleMachine.onUserStopLan(if (failure == null) LanStopReason.USER_STOPPED else LanStopReason.FGS_START_DENIED)
+        lanController.disableLanCompletely(errorDetail = failure)
         reconcileResources()
         publish()
     }
 
     internal fun onForegroundServiceActive(active: Boolean) {
-        main.post {
-            fgsRunning = active
-            publish()
+        if (!active && fgsStartPending) return
+        if (!active && fgsRunning && lifecycleMachine.snapshot().shouldRunForegroundService) {
+            onForegroundServiceFailed("fgs_stopped")
+            return
         }
+        fgsStartPending = false
+        fgsRunning = active
+        val lc = lifecycleMachine.snapshot()
+        lastFgsLanFlag = active && lc.lanEnabled
+        lastFgsMediaFlag = active && lc.shouldIncludeMediaPlaybackFgsType
+        publish()
     }
 
+    internal fun onCanceledForegroundStartDelivered() { fgsStartPending = false }
+
     internal fun onForegroundServiceFailed(reason: String) {
-        main.post {
-            fgsRunning = false
+        fgsStartPending = false
+        fgsRunning = false
+        val previous = lifecycleMachine.snapshot()
+        lifecycleMachine.onFgsStartFailed()
+        if (previous.localRouteActive) onLocalForegroundDenied()
+        if (previous.lanEnabled) {
             writePersistedActiveFlag(active = false, reason = reason)
-            lifecycleMachine.onFgsStartFailed()
             lanController.disableLanCompletely(errorDetail = reason)
-            reconcileResources()
-            publish()
         }
+        reconcileResources()
+        publish()
+    }
+
+    internal fun onLocalForegroundDenied() = nativeAppRouting.foregroundPlaybackUnavailable(nativeRouteRules.active)
+
+    private fun ensureForegroundService(): Boolean {
+        if (fgsRunning || fgsStartPending) return true
+        fgsStartPending = true
+        if (SonicRouteConnectionService.startOrUpdate(appContext, lifecycleMachine.snapshot().localRouteActive)) return true
+        onForegroundServiceFailed("fgs_start_blocked")
+        return false
     }
 
     // --- 3. Privileged Backend Lifecycle ---
@@ -568,6 +631,13 @@ class SonicRouteRuntime private constructor(context: Context) {
     fun setLocalCopyGain(packageName: String, percent: Int): Boolean =
         audioPageVisible && lifecycleMachine.snapshot().uiAttached && nativeAppRouting.setCopyGain(packageName, percent)
 
+    fun changeLocalCopyMute(packageName: String, targetId: Int, expectedPercent: Int): Boolean {
+        val change = nativeAppRouting.copyMuteChange() ?: return false
+        if (nativeAppRouting.state.packageName != packageName || nativeAppRouting.state.targetId != targetId ||
+            change.from.percent != expectedPercent) return false
+        return setLocalCopyGain(packageName, change.toPercent)
+    }
+
     fun routeLocalApp(packageName: String, selectedUid: Int, output: NativeAppOutput) =
         startLocalAppOutput(packageName, selectedUid, output, localCopy = false)
 
@@ -609,8 +679,23 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     private fun onNativeAppRoutingChanged() {
+        val phase = nativeAppRouting.state.phase
+        val previous = localRoutePhase
+        // The explicit output buttons disarm saved preferences before starting a job. Request
+        // foreground execution while the user can still switch to the player to start its audio.
+        val manualStart = (phase == "applying" || phase == "copying") && !nativeRouteRules.active &&
+            audioPageVisible && lifecycleMachine.snapshot().uiAttached
+        val active = lastPermissionSnapshot.active != Backend.STANDARD &&
+            (manualStart || phase == "verified" || phase == "copy_verified" || previous != null && nativeAppRouting.state.active)
+        localRoutePhase = phase.takeIf { active }
+        val previousMute = localMuteAction
+        localMuteAction = if (active) nativeAppRouting.copyMuteChange() else null
+        if (active && localRouteTicket == null) localRouteTicket = java.util.UUID.randomUUID().toString()
+        if (!active) localRouteTicket = null
+        if (lifecycleMachine.snapshot().localRouteActive != active) lifecycleMachine.onLocalRouteChanged(active)
         nativeRouteRules.routeChanged()
         reconcileResources()
+        if (previous != localRoutePhase || previousMute != localMuteAction) refreshNotificationIfRunning()
         publish()
     }
 
@@ -660,7 +745,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         try {
             val lc = lifecycleMachine.snapshot()
 
-            // Permission backend listeners: active ONLY while UI is visible OR LAN service is enabled.
+            // A selected output and an armed preference each need backend revocation events.
             if (lc.shouldHoldPermissionListeners || nativeAppRouting.state.active || nativeRouteRules.active) {
                 ensurePermissionSessionStarted()
             } else {
@@ -672,19 +757,23 @@ class SonicRouteRuntime private constructor(context: Context) {
             audioController.setCatalogNeeded(org.sonicroute.core.LocalAppCatalog.isNeeded(
                 lc.activeSessionCount, lc.uiAttached, appPickerOwners.isNotEmpty(), diagnosticsVisible))
             mediaSessions.setNeeded(lc.uiAttached && audioPageVisible || lc.activeSessionCount > 0 && publishedMediaEnabled)
-
-            // Update FGS notification & mediaPlayback FGS type in-place without background startForegroundService.
-            if (lc.shouldRunForegroundService && fgsRunning) {
-                val needMedia = lc.shouldIncludeMediaPlaybackFgsType
-                if (needMedia != lastFgsMediaFlag) {
-                    lastFgsMediaFlag = needMedia
-                    SonicRouteConnectionService.updateForegroundTypeIfRunning(appContext)
-                } else {
-                    SonicRouteConnectionService.updateIfRunning(appContext)
-                }
-            }
         } finally {
             reconciling = false
+        }
+        // Android can reject promotion synchronously. Reconcile a retired route's observers then, too.
+        val current = lifecycleMachine.snapshot()
+        if (!current.shouldRunForegroundService) {
+            // A dispatched start must reach startForeground before Android allows this service to stop.
+            if (fgsRunning) {
+                fgsRunning = false
+                SonicRouteConnectionService.stop(appContext)
+            }
+        } else if (!fgsRunning) {
+            ensureForegroundService()
+        } else if (current.lanEnabled != lastFgsLanFlag || current.shouldIncludeMediaPlaybackFgsType != lastFgsMediaFlag) {
+            lastFgsLanFlag = current.lanEnabled
+            lastFgsMediaFlag = current.shouldIncludeMediaPlaybackFgsType
+            SonicRouteConnectionService.updateForegroundTypeIfRunning(appContext)
         }
     }
 

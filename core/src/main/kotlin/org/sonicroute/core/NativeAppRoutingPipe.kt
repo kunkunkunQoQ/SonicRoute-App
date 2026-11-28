@@ -17,7 +17,8 @@ object NativeAppRoutingPipe {
     const val COPY = 5
     const val SET_COPY_GAIN = 6
     const val COPY_GAIN_APPLIED = 7
-    const val LEASE_MS = 300000L
+    const val REQUEST_ROOT_CHECK = 8
+    const val ROOT_CHECK_PASSED = 9
     const val PLAYBACK_WAIT_MS = 30000L
     val phases = setOf("waiting_playback", "verified", "copy_verified", "released", "restored", "observed", "error")
     fun ongoing(phase: String) = phase == "verified" || phase == "copy_verified" || phase == "waiting_playback"

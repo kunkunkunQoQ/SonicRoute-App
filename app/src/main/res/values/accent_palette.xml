@@ -1,0 +1,64 @@
+<resources>
+    <dimen name="accent_sample">20dp</dimen>
+    <dimen name="accent_sample_gap">12dp</dimen>
+    <attr name="sonicAccentColor" format="color" />
+    <attr name="sonicSelectionColor" format="color" />
+    <attr name="sonicButtonColor" format="color" />
+    <attr name="sonicLevelColor" format="color" />
+    <attr name="sonicRippleColor" format="color" />
+    <attr name="sonicLevelSecondaryColor" format="color" />
+
+    <color name="sonic_blue_accent">#175E9E</color>
+    <color name="sonic_blue_selection">#DCECF9</color>
+    <color name="sonic_blue_button">#195C92</color>
+    <color name="sonic_blue_level">#244C70</color>
+    <color name="sonic_blue_ripple">#24175E9E</color>
+    <color name="sonic_blue_level_secondary">#D2E8F9</color>
+
+    <color name="sonic_teal_accent">#006C62</color>
+    <color name="sonic_teal_selection">#D9EEE9</color>
+    <color name="sonic_teal_button">#17685E</color>
+    <color name="sonic_teal_level">#1E514B</color>
+    <color name="sonic_teal_ripple">#24006C62</color>
+    <color name="sonic_teal_level_secondary">#CDE9E4</color>
+
+    <color name="sonic_clay_accent">#984829</color>
+    <color name="sonic_clay_selection">#FAE5DB</color>
+    <color name="sonic_clay_button">#974728</color>
+    <color name="sonic_clay_level">#6E3928</color>
+    <color name="sonic_clay_ripple">#24984829</color>
+    <color name="sonic_clay_level_secondary">#F8DED3</color>
+
+    <style name="SonicPaletteBlue" parent="">
+        <item name="sonicAccentColor">@color/sonic_blue_accent</item>
+        <item name="sonicSelectionColor">@color/sonic_blue_selection</item>
+        <item name="sonicButtonColor">@color/sonic_blue_button</item>
+        <item name="sonicLevelColor">@color/sonic_blue_level</item>
+        <item name="sonicRippleColor">@color/sonic_blue_ripple</item>
+        <item name="sonicLevelSecondaryColor">@color/sonic_blue_level_secondary</item>
+    </style>
+
+    <style name="SonicPaletteTeal" parent="">
+        <item name="sonicAccentColor">@color/sonic_teal_accent</item>
+        <item name="sonicSelectionColor">@color/sonic_teal_selection</item>
+        <item name="sonicButtonColor">@color/sonic_teal_button</item>
+        <item name="sonicLevelColor">@color/sonic_teal_level</item>
+        <item name="sonicRippleColor">@color/sonic_teal_ripple</item>
+        <item name="sonicLevelSecondaryColor">@color/sonic_teal_level_secondary</item>
+    </style>
+
+    <style name="SonicPaletteClay" parent="">
+        <item name="sonicAccentColor">@color/sonic_clay_accent</item>
+        <item name="sonicSelectionColor">@color/sonic_clay_selection</item>
+        <item name="sonicButtonColor">@color/sonic_clay_button</item>
+        <item name="sonicLevelColor">@color/sonic_clay_level</item>
+        <item name="sonicRippleColor">@color/sonic_clay_ripple</item>
+        <item name="sonicLevelSecondaryColor">@color/sonic_clay_level_secondary</item>
+    </style>
+
+    <string name="appearance_accent">Theme color</string>
+    <string name="accent_violet">Violet</string>
+    <string name="accent_blue">Ocean blue</string>
+    <string name="accent_teal">Teal</string>
+    <string name="accent_clay">Terracotta</string>
+</resources>

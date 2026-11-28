@@ -6,7 +6,39 @@ fun main() {
     checkWifiToCellularToWifiRecovery()
     checkExplicitStopForbidsAutoRestore()
     checkProcessReclaimSafeDegradation()
+    checkLocalOutputForegroundService()
     println("PASS ConnectionLifecycle 4-layer separation & power-gating checks")
+}
+
+private fun checkLocalOutputForegroundService() {
+    val machine = ConnectionLifecycleMachine()
+    machine.onUiAttached()
+    machine.onLocalRouteChanged(true)
+    val local = machine.onUiDetached()
+    check(local.shouldRunForegroundService && local.shouldIncludeMediaPlaybackFgsType)
+    check(local.phase == LanServicePhase.OFF && !local.shouldBindLanServer && !local.shouldAdvertiseNsd)
+    check(!local.shouldHoldAudioObservers && local.shouldHoldPermissionListeners)
+
+    val both = machine.onUserStartLan(false, true)
+    check(both.localRouteActive && both.shouldBindLanServer && both.shouldIncludeMediaPlaybackFgsType)
+    val lan = machine.onLocalRouteChanged(false)
+    check(lan.shouldRunForegroundService && lan.shouldBindLanServer && !lan.shouldIncludeMediaPlaybackFgsType)
+    machine.onLocalRouteChanged(true)
+    val keptLocal = machine.onUserStopLan()
+    check(keptLocal.localRouteActive && keptLocal.shouldRunForegroundService && !keptLocal.shouldBindLanServer)
+    val stopped = machine.onLocalRouteChanged(false)
+    check(!stopped.shouldRunForegroundService && !stopped.shouldHoldPermissionListeners)
+
+    machine.onLocalRouteChanged(true)
+    val denied = machine.onFgsStartFailed()
+    check(!denied.shouldRunForegroundService && !denied.localRouteActive && denied.lastStopReason == LanStopReason.USER_STOPPED)
+    val stop = ConnectionShortcut(ConnectionAction.STOP_LOCAL_ROUTE, request = "old-operation")
+    val next = stop.copy(request = "new-operation")
+    val tickets = ConnectionActionTickets()
+    val oldId = tickets.publish(listOf(stop)).getValue(stop)
+    val newId = tickets.publish(listOf(next)).getValue(next)
+    check(tickets.take(oldId, listOf(next), true, false) == null)
+    check(tickets.take(newId, listOf(next), true, false) == next && tickets.take(newId, listOf(next), true, false) == null)
 }
 
 private fun checkDefaultOffAndZeroIdleResources() {

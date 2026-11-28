@@ -10,7 +10,6 @@ import org.sonicroute.core.AppCatalogEntry
 import org.sonicroute.core.AppCatalogSnapshot
 import org.sonicroute.core.AudioOutputKind
 import org.sonicroute.core.AudioOutputSink
-import org.sonicroute.core.Backend
 import org.sonicroute.platform.HomeQuickAppPin
 import org.sonicroute.platform.HomeQuickAppStore
 import org.sonicroute.platform.LauncherCatalogState
@@ -27,6 +26,7 @@ internal class HomeQuickApps(
     private val runtime: SonicRouteRuntime,
     saved: Bundle?,
     private val showAccess: () -> Unit,
+    private val requestNotification: () -> Unit,
     private val manageActiveOutput: () -> Unit
 ) : AutoCloseable {
     private data class Entry(val pin: HomeQuickAppPin, val app: AppCatalogEntry?, val routable: Boolean)
@@ -61,18 +61,12 @@ internal class HomeQuickApps(
     private var staleReadback: NativeAppRoutingState? = null
     private var switching: Switch? = null
     private var revealAfterLoad: String? = null
-    private var gainPackage = saved?.getString("gainPackage")
-    private var gainTarget = saved?.getInt("gainTarget") ?: 0
-    private var unmutedGain = saved?.getInt("unmutedGain", 100) ?: 100
 
     init { activity.findViewById<FrameLayout>(R.id.home_quick_apps_host).addView(panel) }
 
     fun save() = Bundle().apply {
         putString("expanded", panel.expandedPackage ?: restoreExpansion)
         putString("copyFor", additionalOutput.showingPackage ?: restoreCopyFor)
-        putString("gainPackage", gainPackage)
-        putInt("gainTarget", gainTarget)
-        putInt("unmutedGain", unmutedGain)
         val add = picker?.let { Bundle().apply { putString("query", it.query); putInt("position", it.position) } } ?: restorePicker
         if (add != null) putBundle("add", add)
     }
@@ -233,7 +227,6 @@ internal class HomeQuickApps(
         }
         val additional = expanded?.let { additionalChoices(it, snapshot, outputs) }
         additionalOutput.update(additional)
-        rememberGain(route)
         val next = switching
         if (next != null && !route.active) {
             switching = null
@@ -291,8 +284,7 @@ internal class HomeQuickApps(
             otherActive -> activity.getString(R.string.quick_other_route)
             next != null && own?.phase == "restoring" ->
                 activity.getString(R.string.native_route_switch_to, activity.nativeOutputName(next.output))
-            confirmedOnTarget -> if (own?.active == true && snap.permissions.active == Backend.DIRECT_ROOT)
-                activity.getString(R.string.native_route_root_lease) else null
+            confirmedOnTarget -> null
             else -> activity.nativeRouteStatus(own, snap.permissions.active, outputs, copyVolumeVisible = base.volumePercent != null)
                 ?: when {
                     !ready && route.reason == "platform_routing_permission_denied" -> activity.nativeRouteStatus(route, snap.permissions.active, outputs)
@@ -353,7 +345,8 @@ internal class HomeQuickApps(
         }
         // Invalidate an observation queued on the UI thread before this explicit write.
         read = observation(entry, snap)
-        if (!runtime.routePinnedApp(entry.pin, app, output, copy = false)) toast(R.string.native_route_ident)
+        if (runtime.routePinnedApp(entry.pin, app, output, copy = false)) requestNotification()
+        else toast(R.string.native_route_ident)
     }
 
     private fun chooseAdditionalOutput(app: AppCatalogEntry, displayed: AdditionalOutputs?, restorePicker: Boolean) {
@@ -373,7 +366,8 @@ internal class HomeQuickApps(
                 if (device !in physical) toast(R.string.native_route_no_target)
             } else {
                 read = observation(entry, current)
-                if (!runtime.routePinnedApp(entry.pin, app, device, copy = true)) toast(R.string.native_route_ident)
+                if (runtime.routePinnedApp(entry.pin, app, device, copy = true)) requestNotification()
+                else toast(R.string.native_route_ident)
             }
         }
     }
@@ -412,14 +406,6 @@ internal class HomeQuickApps(
         }
     }
 
-    private fun rememberGain(route: NativeAppRoutingState) {
-        val gain = route.copyGainPercent?.takeIf { route.phase == "copy_verified" } ?: return
-        if (gainPackage != route.packageName || gainTarget != route.targetId) unmutedGain = 100
-        gainPackage = route.packageName
-        gainTarget = route.targetId
-        if (gain > 0) unmutedGain = gain
-    }
-
     private fun setVolume(target: LocalCopyTarget, percent: Int) {
         val route = runtime.currentSnapshot().nativeAppRoute
         if (visible && route.confirmedCopyTarget() == target && !runtime.setLocalCopyGain(target.packageName, percent)) {
@@ -431,8 +417,10 @@ internal class HomeQuickApps(
     private fun toggleMute(target: LocalCopyTarget) {
         val route = runtime.currentSnapshot().nativeAppRoute
         val current = route.copyGainPercent?.takeIf { route.confirmedCopyTarget() == target } ?: return
-        if (current > 0) unmutedGain = current
-        setVolume(target, if (current > 0) 0 else unmutedGain)
+        if (visible && !runtime.changeLocalCopyMute(target.packageName, target.deviceId, current)) {
+            render(runtime.currentSnapshot())
+            toast(R.string.quick_gain_unavailable)
+        }
     }
 
     private fun toast(message: Int) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()

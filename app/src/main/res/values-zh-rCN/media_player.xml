@@ -1,0 +1,10 @@
+<resources>
+    <string name="media_fast_forwarding">快进中</string>
+    <string name="media_rewinding">快退中</string>
+    <string name="media_changing_track">切歌中</string>
+    <string name="media_connecting">连接中</string>
+    <string name="media_player_gone">这个播放器已结束播放会话。</string>
+    <string name="media_action_busy">正在等待播放器完成上一步操作。</string>
+    <string name="media_action_gone">播放器已不再提供这项操作。</string>
+    <string name="media_action_source">%1$s · %2$s</string>
+</resources>

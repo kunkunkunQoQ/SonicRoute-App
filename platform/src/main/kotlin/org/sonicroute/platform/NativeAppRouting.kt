@@ -15,6 +15,7 @@ import android.os.PatternMatcher
 import moe.shizuku.server.IShizukuService
 import org.sonicroute.core.AppCatalogEntry
 import org.sonicroute.core.Backend
+import org.sonicroute.core.BackendReading
 import org.sonicroute.core.BackendStatus
 import org.sonicroute.core.LocalCopyGain
 import org.sonicroute.core.LocalCopyGainRequests
@@ -39,7 +40,8 @@ data class NativeAppRoutingState(
 }
 
 /** One local user's selection owns one non-daemon Shizuku service and its render policy. */
-internal class NativeAppRouting(private val context: Context, private val changed: () -> Unit) {
+internal class NativeAppRouting(private val context: Context, private val changed: () -> Unit,
+                               private val rootAccessLost: (Long, BackendReading) -> Unit) {
     private var deniedBackend: Pair<Backend, Long>? = null
     private val main = Handler(Looper.getMainLooper())
     private var binding: Binding? = null
@@ -89,12 +91,18 @@ internal class NativeAppRouting(private val context: Context, private val change
         val next = Binding(app, signer, output, snapshot.active, snapshot.generation, operation)
         binding = next
         update(candidate)
+        if (binding !== next) return
         main.postDelayed(next.timeout, 10000L)
         try {
             if (output != null) next.watchPackage()
             if (snapshot.active == Backend.DIRECT_ROOT) {
                 next.direct = NativeDirectAppRouting(context, app, signer, output, operation, next.observer, {
                     main.post { if (binding === next) next.connected = true }
+                }, { reading ->
+                    if (binding === next) {
+                        finish(next, "released", "direct_authorization_unconfirmed")
+                        rootAccessLost(next.generation, reading)
+                    }
                 }) {
                     main.post { finish(next, "released", "backend_closed") }
                 }.also { it.start() }
@@ -127,6 +135,19 @@ internal class NativeAppRouting(private val context: Context, private val change
             val direct = b.direct
             if (direct != null) direct.restore() else api?.restoreRoute(b.observer)
         } catch (_: Exception) { finish(b, "released", "backend_closed") }
+    }
+
+    internal val activeAppLabel get() = binding?.app?.label
+
+    internal fun foregroundPlaybackUnavailable(savedPreference: Boolean) {
+        binding?.takeIf { it.output != null }?.let {
+            finish(it, "error", if (savedPreference) "local_rule_foreground_denied" else "local_playback_foreground_denied")
+        }
+    }
+
+    internal fun copyMuteChange() = binding?.gains?.muteChange()?.takeIf {
+        state.phase == "copy_verified" && !state.copyGainPending && state.copyGainPercent == it.from.percent &&
+            state.actualDeviceIds.singleOrNull() == state.targetId
     }
 
     /** Returns whether the command was accepted. Only the target track's playback-head reply changes the displayed gain. */

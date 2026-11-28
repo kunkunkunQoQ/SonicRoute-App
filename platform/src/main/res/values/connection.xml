@@ -1,8 +1,8 @@
 <resources>
     <string name="connection_request_screen">%1$s wants to view your screen. Tap to choose what to share.</string>
     <string name="connection_request_audio">%1$s wants to play your phone audio. Tap to choose what to share.</string>
-    <string name="connection_channel">SonicRoute PC connection</string>
-    <string name="connection_channel_summary">Connection status while PC access is enabled.</string>
+    <string name="connection_channel">SonicRoute audio and connections</string>
+    <string name="connection_channel_summary">Playback controls and PC connection status.</string>
     <string name="connection_title">SonicRoute PC connection active</string>
     <string name="connection_connected">Connected to %1$s</string>
     <string name="connection_waiting">Waiting for Wi-Fi or LAN · %1$d trusted PCs</string>

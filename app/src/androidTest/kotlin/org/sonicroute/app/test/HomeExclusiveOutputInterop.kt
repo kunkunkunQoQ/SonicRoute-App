@@ -12,18 +12,20 @@ import android.os.SystemClock
 import android.view.View
 import org.sonicroute.app.MainActivity
 import org.sonicroute.app.R
+import org.sonicroute.core.Backend
 import org.sonicroute.platform.HomeQuickAppStore
 import org.sonicroute.platform.NativeAppOutput
+import org.sonicroute.platform.NativeAppRoutingState
 import org.sonicroute.platform.SonicRouteRuntime
 import java.util.concurrent.CopyOnWriteArrayList
 
-internal val homeRouteScenarios = setOf("home_output", "home_split", "home_rejected", "home_unplug")
+internal val homeRouteScenarios = setOf("home_output", "home_split", "home_rejected", "home_unplug", "home_renew")
 
 /** Reads both real AudioTracks independently of the routing service. Neither sets a preferred device. */
 internal class HomeExclusiveOutputInterop(private val instrument: Instrumentation, private val runtime: SonicRouteRuntime,
     private val page: MainActivity, private val evidence: PhoneUiEvidence?) {
     fun run(pkg: String, scenario: String, before: Bundle, target: NativeAppOutput,
-            sample: () -> Bundle, result: Bundle) {
+            sample: () -> Bundle, history: List<NativeAppRoutingState>, result: Bundle) {
         val sourceUid = before.getInt("uid")
         val sourceSession = before.getInt("session")
         val originalPort = before.getInt("output")
@@ -97,11 +99,22 @@ internal class HomeExclusiveOutputInterop(private val instrument: Instrumentatio
                     check(instrument.onMain { chip(target)?.isSelected == true })
                     observe("sameOutput", originalPort)
                 }
-                "home_split", "home_unplug" -> {
+                "home_split", "home_unplug", "home_renew" -> {
                     check(state.phase == "verified" && originalPort != target.id && state.originalDeviceIds == listOf(originalPort) &&
                         state.actualDeviceIds == listOf(target.id)) { "switch failed: ${state.phase} ${state.reason}" }
                     check(instrument.onMain { chip(target)?.isSelected == true && chip(original)?.isSelected == false })
                     observe("exclusive", target.id)
+                    if (scenario == "home_renew") {
+                        val started = SystemClock.elapsedRealtime()
+                        for ((mark, age) in listOf("beforeLeaseLimit" to 250_000L, "afterLeaseLimit" to 310_000L)) {
+                            SystemClock.sleep((started + age - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                            val snapshot = instrument.onMain { runtime.currentSnapshot() }
+                            check(snapshot.permissions.active == Backend.DIRECT_ROOT &&
+                                snapshot.nativeAppRoute == state) { "route changed before $mark: ${snapshot.nativeAppRoute}" }
+                            observe(mark, target.id)
+                            result.putLong("${mark}ElapsedMs", SystemClock.elapsedRealtime() - started)
+                        }
+                    }
                 }
                 "home_rejected" -> {
                     check(!state.active && state.phase == "error" && state.reason in setOf(
@@ -126,10 +139,19 @@ internal class HomeExclusiveOutputInterop(private val instrument: Instrumentatio
                     !route.active && route.reason == "target_disconnected" && runtime.nativeAppOutputs().none { it.id == target.id }
                 }
                 observe("disconnected", originalPort)
-            } else if (scenario == "home_split") {
+            } else if (scenario == "home_split" || scenario == "home_renew") {
+                val beforeRestore = history.size
                 screen.click { screen.row(pkg)?.findViewById(R.id.home_quick_default) }
-                screen.awaitUi("default did not restore the source's original device", 15000) {
-                    runtime.currentSnapshot().nativeAppRoute.let { it.phase == "restored" && it.actualDeviceIds == listOf(originalPort) }
+                try {
+                    screen.awaitUi("default did not restore the source's original device", 15000) {
+                        history.drop(beforeRestore).any { it.phase == "restored" && it.actualDeviceIds == listOf(originalPort) }
+                    }
+                } finally {
+                    val ended = instrument.onMain { runtime.currentSnapshot().nativeAppRoute }
+                    result.putString("restoreState", "${ended.phase}/${ended.reason} ${ended.actualDeviceIds}")
+                    result.putString("restoreEvents", history.drop(beforeRestore).joinToString { "${it.phase}/${it.reason}" })
+                    result.putInt("sourceAfterRestore", sample().getInt("output"))
+                    result.putInt("controlAfterRestore", control.routedDevice?.id ?: 0)
                 }
                 observe("restored", originalPort)
             }

@@ -1,0 +1,23 @@
+<resources>
+    <dimen name="media_player_icon_size">30dp</dimen>
+    <dimen name="media_player_icon_gap">10dp</dimen>
+    <dimen name="media_player_column_gap">4dp</dimen>
+    <style name="SonicRoute.MediaTransportButton">
+        <item name="android:layout_width">@dimen/touch_min_height</item>
+        <item name="android:layout_height">@dimen/touch_min_height</item>
+        <item name="android:background">@drawable/row_surface</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:scaleType">center</item>
+        <item name="android:tint">@color/sonic_secondary</item>
+    </style>
+    <string name="media_fast_forwarding">Fast-forwarding</string>
+    <string name="media_rewinding">Rewinding</string>
+    <string name="media_changing_track">Changing track</string>
+    <string name="media_connecting">Connecting</string>
+    <string name="media_player_gone">This player is no longer active.</string>
+    <string name="media_action_busy">Waiting for the player to finish the previous action.</string>
+    <string name="media_action_gone">This action is no longer available.</string>
+    <string name="media_action_source">%1$s · %2$s</string>
+</resources>

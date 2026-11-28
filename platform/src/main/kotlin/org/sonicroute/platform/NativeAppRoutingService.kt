@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
+import org.sonicroute.core.DirectPlaybackLease
 import org.sonicroute.core.LegacyPolicyPlayback
 import org.sonicroute.core.LocalCopyGain
 import org.sonicroute.core.NativeAppRouteEvidence
@@ -35,12 +36,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
 /** A local user owns one physical render or playback copy, under the backend's actual routing permission. */
-class NativeAppRoutingService(private val context: Context?) : INativeAppRouting.Stub() {
+class NativeAppRoutingService internal constructor(private val context: Context?, private val directLease: DirectPlaybackLease?) : INativeAppRouting.Stub() {
+    constructor(context: Context?) : this(context, null)
     constructor() : this(null)
     private val thread = HandlerThread("SonicRoute-app-route").apply { start() }
     private val handler = Handler(thread.looper)
     internal val callbackLooper: Looper get() = thread.looper
+    /** Read only from the service looper, for the authenticated helper's own operation. */
+    internal fun canContinueDirectPlayback() = route?.let { !it.restoring && it.verified } == true
     internal fun expireDirectLease() { finish("released", "direct_lease_expired") }
+    private fun releaseIfExpired(): Boolean {
+        if (directLease?.expired(SystemClock.elapsedRealtime()) != true) return false
+        expireDirectLease()
+        return true
+    }
     private var route: Route? = null
     private class Route(val pkg: String, val uid: Int, val target: AudioDeviceInfo, val address: String, val audio: AudioManager,
         val observer: INativeAppRouteObserver, val copy: Boolean, val caller: Int, val signer: String) {
@@ -185,6 +194,7 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
         if (!owner(caller)) return
         handler.post {
             val r = route ?: return@post
+            if (releaseIfExpired()) return@post
             val forward = r.forwarder ?: return@post
             if (!r.copy || !r.verified || r.restoring || r.pkg != pkg || r.caller != caller || r.target.id != targetId ||
                 r.observer.asBinder() != observer.asBinder() || gain.requestId <= r.gain.requestId) return@post
@@ -254,6 +264,7 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
 
     private fun checkRoute(deadline: Boolean = false, sampleNative: Boolean = false) {
         val r = route ?: return
+        if (releaseIfExpired()) return
         try {
             if (context?.packageManager?.getPackagesForUid(r.uid)?.singleOrNull() != r.pkg) { finish("released", "app_removed"); return }
             val ports = r.audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter(::physical)

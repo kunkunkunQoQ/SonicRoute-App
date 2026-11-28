@@ -14,10 +14,14 @@ public final class RouteSample extends Activity {
         Button start = new Button(this);
         start.setText("Start silent MEDIA track · 90 seconds");
         start.setOnClickListener(v -> startForegroundService(new Intent(this, SampleTrack.class)));
+        Button renewal = new Button(this);
+        renewal.setText("Play test tone · 8 minutes");
+        renewal.setOnClickListener(v -> startForegroundService(new Intent(this, SampleTrack.class).putExtra(SampleTrack.RENEWAL, true)));
         Button stop = new Button(this);
         stop.setText("Stop sample");
         stop.setOnClickListener(v -> stopService(new Intent(this, SampleTrack.class)));
         layout.addView(start);
+        layout.addView(renewal);
         layout.addView(stop);
         setContentView(layout);
     }

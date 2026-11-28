@@ -6,7 +6,9 @@ import android.net.LocalSocketAddress
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserHandle
+import org.sonicroute.core.DirectPlaybackLease
 import org.sonicroute.core.LocalCopyGain
 import org.sonicroute.core.NativeAppRoutingPipe
 import java.io.DataInputStream
@@ -14,6 +16,7 @@ import java.io.DataOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
 /** Fixed app_process entry for one local MEDIA selection, its copy gain and release. */
@@ -61,8 +64,36 @@ object NativeAppRoutingHelper {
                 NativeAppOutput(id, type, wire.text(input), "")
             } else null
             socket.soTimeout = 0
-            val service = NativeAppRoutingService(context)
+            val lease = DirectPlaybackLease(SystemClock.elapsedRealtime())
+            val service = NativeAppRoutingService(context, if (output != null) lease else null)
             val stop = CountDownLatch(1)
+            val deadline = Handler(service.callbackLooper)
+            val closing = AtomicBoolean(false)
+            val checkAccess = object : Runnable {
+                override fun run() {
+                    if (closing.get()) return
+                    val now = SystemClock.elapsedRealtime()
+                    if (lease.expired(now)) {
+                        service.expireDirectLease()
+                        return
+                    }
+                    val playing = service.canContinueDirectPlayback()
+                    val ticket = if (playing) lease.request(now) else null
+                    if (ticket != null) {
+                        try {
+                            synchronized(out) {
+                                out.writeByte(wire.REQUEST_ROOT_CHECK)
+                                out.writeLong(ticket)
+                                out.flush()
+                            }
+                        } catch (_: java.io.IOException) {
+                            service.expireDirectLease()
+                            return
+                        }
+                    }
+                    deadline.postDelayed(this, lease.nextDelay(SystemClock.elapsedRealtime(), playing))
+                }
+            }
             val observer = object : INativeAppRouteObserver.Stub() {
                 override fun routeState(phase: String, reason: String, originalDeviceIds: IntArray, actualDeviceIds: IntArray) {
                     runCatching { synchronized(out) {
@@ -70,6 +101,10 @@ object NativeAppRoutingHelper {
                         out.writeByte(wire.STATE); wire.text(out, phase); wire.text(out, reason)
                         wire.ids(out, originalDeviceIds); wire.ids(out, actualDeviceIds); out.flush()
                     } }
+                    if (phase == "verified" || phase == "copy_verified") {
+                        deadline.removeCallbacks(checkAccess)
+                        deadline.post(checkAccess)
+                    }
                     if (!wire.ongoing(phase)) runCatching { socket.shutdownInput() }
                 }
                 override fun copyGainApplied(targetDeviceId: Int, requestId: Long, percent: Int) {
@@ -81,9 +116,7 @@ object NativeAppRoutingHelper {
                     } }
                 }
             }
-            val deadline = Handler(service.callbackLooper)
-            val expire = Runnable { service.expireDirectLease() }
-            deadline.postDelayed(expire, wire.LEASE_MS)
+            if (output != null) deadline.postDelayed(checkAccess, DirectPlaybackLease.WINDOW_MS)
             try {
                 if (output == null) service.readOwned(owner, pkg, uid, signer, observer)
                 else if (operation == wire.COPY) service.applyCopyOwned(owner, pkg, uid, signer, output.id, output.type, output.address, observer)
@@ -102,11 +135,28 @@ object NativeAppRoutingHelper {
                             require(operation == wire.COPY && target == output?.id && gain.requestId > 0)
                             service.setCopyGainOwned(owner, pkg, target, gain, observer)
                         }
+                        wire.ROOT_CHECK_PASSED -> {
+                            require(output != null)
+                            val ticket = input.readLong()
+                            require(ticket > 0)
+                            deadline.post {
+                                if (closing.get()) return@post
+                                val now = SystemClock.elapsedRealtime()
+                                val playing = service.canContinueDirectPlayback()
+                                if (!lease.confirm(ticket, now, playing)) {
+                                    service.expireDirectLease()
+                                    return@post
+                                }
+                                deadline.removeCallbacks(checkAccess)
+                                deadline.postDelayed(checkAccess, lease.nextDelay(now, playing))
+                            }
+                        }
                         else -> error("Unknown route instruction")
                     }
                 }
             } finally {
-                deadline.removeCallbacks(expire)
+                closing.set(true)
+                deadline.removeCallbacksAndMessages(null)
                 service.shutdown(stop::countDown)
                 stop.await(3, TimeUnit.SECONDS)
             }

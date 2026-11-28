@@ -92,6 +92,7 @@ class MainActivity : Activity() {
     private lateinit var trackGainLabel: TextView
     private lateinit var trackGainSlider: SeekBar
     override fun onCreate(savedInstanceState: Bundle?) {
+        applyAccentTheme()
         super.onCreate(savedInstanceState)
         notificationIntent = intent?.takeIf(SonicRouteConnectionService::isShortcut)
         runtime = SonicRouteRuntime.getInstance(this)
@@ -126,8 +127,9 @@ class MainActivity : Activity() {
         screenPage = ScreenSharingPage(this, runtime, savedInstanceState, peerNames)
         appearancePage = AppearancePage(this, runtime::refreshAppearance)
         runtime.refreshAppearance()
-        quickApps = HomeQuickApps(this, runtime, savedInstanceState?.getBundle("quickApps"), ::showAccessMode) { nativeRouteDialog.show() }
-        nativeRouteDialog = NativeAppRouteDialog(this, runtime, quickApps::routeDialogChanged, ::showAccessMode)
+        quickApps = HomeQuickApps(this, runtime, savedInstanceState?.getBundle("quickApps"), ::showAccessMode,
+            ::requestLocalOutputNotification) { nativeRouteDialog.show() }
+        nativeRouteDialog = NativeAppRouteDialog(this, runtime, quickApps::routeDialogChanged, ::showAccessMode, ::requestLocalOutputNotification)
         restoreRouteDialog = savedInstanceState?.getBundle("routePicker")
         findViewById<Button>(R.id.native_app_route).setOnClickListener { nativeRouteDialog.show() }
         navigation = findViewById(R.id.navigation)
@@ -432,6 +434,11 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestLocalOutputNotification() {
+        val snap = runtime.currentSnapshot()
+        if (snap.lifecycle.localRouteActive || snap.nativeRouteRules.armed != null) maybeRequestNotificationPermission()
+    }
+
     private fun maybeRequestNotificationPermission() {
         if (notificationPermissionPrompted) return
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -514,6 +521,10 @@ class MainActivity : Activity() {
             return
         }
         skippedNotificationRequest = if (shortcut.action == ConnectionAction.OPEN_PC) null else runtime.currentSnapshot().sharingRequest
+        if (shortcut.action == ConnectionAction.OPEN_AUDIO) {
+            if (activePage != R.id.nav_audio) openPage(R.id.nav_audio)
+            return
+        }
         if (activePage != R.id.nav_pc) openPage(R.id.nav_pc)
         if (shortcut.action == ConnectionAction.OPEN_PC) {
             handleSharingRequest(runtime.currentSnapshot())

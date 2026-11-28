@@ -1,4 +1,19 @@
 <resources>
+    <string name="notification_local_title">SonicRoute 本机音频</string>
+    <string name="notification_local_preparing">正在为 %1$s 设置输出设备 %2$s</string>
+    <string name="notification_local_playing">%1$s 正在%2$s播放</string>
+    <string name="notification_local_copy">%1$s 正同时在%2$s播放</string>
+    <string name="notification_local_waiting">正在等待 %1$s 恢复播放</string>
+    <string name="notification_local_restoring">正在恢复 %1$s 的输出</string>
+    <string name="notification_local_selected_output">所选设备</string>
+    <string name="notification_local_gain_value">%1$s · 第二路音量 %2$d%%</string>
+    <string name="notification_local_copy_mute">静音第二路</string>
+    <string name="notification_local_copy_unmute">恢复至 %1$d%%</string>
+    <string name="notification_local_copy_stop">停止第二路</string>
+    <string name="notification_local_restore_output">恢复系统输出</string>
+    <string name="notification_local_cancel_output">取消输出切换</string>
+    <string name="notification_local_unavailable">系统未允许这次输出在后台运行。请打开 SonicRoute，再次选择输出。</string>
+    <string name="notification_local_rule_unavailable">系统未允许在后台启动这次输出。请回到 SonicRoute，重新启用这个首选项。</string>
     <string name="notification_pc_start">听电脑声音</string>
     <string name="notification_pc_stop">停止听电脑声音</string>
     <string name="notification_screen_start">投屏</string>

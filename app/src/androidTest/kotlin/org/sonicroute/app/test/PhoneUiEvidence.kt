@@ -68,24 +68,23 @@ internal class PhoneUiEvidence(private val instrument: Instrumentation, token: S
 
     /** Read the foreground product window directly when an external accessibility dump is unavailable. */
     fun saveActivity(name: String, page: Activity, anchor: () -> View?) {
-        capture(name, page) { anchor()?.let { Target(it) } }
+        capture(name, page, false, anchor)
     }
 
-    /** Request only the owned title, status and action row from the window compositor. */
-    fun saveMediaCard(name: String, page: Activity, card: () -> Pair<View, View>?) {
-        capture(name, page) { card()?.let { (first, last) -> Target(first, last) } }
+    /** Copy the complete owned card from the compositor, including its surface and transport buttons. */
+    fun saveMediaCard(name: String, page: Activity, card: () -> View?) {
+        capture(name, page, true, card)
     }
 
-    private data class Target(val first: View, val last: View? = null)
-    private data class Geometry(val first: View, val last: View?, val source: Rect, val ink: Rect)
+    private data class Geometry(val anchor: View, val source: Rect, val ink: Rect)
 
-    private fun capture(name: String, page: Activity, target: () -> Target?) {
+    private fun capture(name: String, page: Activity, cropToAnchor: Boolean, target: () -> View?) {
         require(name.matches(Regex("[a-z][a-z0-9_-]{0,60}")))
         var reason = "anchor_not_ready"
         fun geometry(): Geometry? {
             if (page.isDestroyed || page.isFinishing || !page.hasWindowFocus() ||
                 page.packageName != instrument.targetContext.packageName) { reason = "activity_not_focused"; return null }
-            val (first, last) = target() ?: run { reason = "semantic_anchor_missing"; return null }
+            val view = target() ?: run { reason = "semantic_anchor_missing"; return null }
             val visiblePanel = listOf(R.id.panel_audio, R.id.panel_devices, R.id.panel_pc, R.id.panel_rules, R.id.panel_settings)
                 .mapNotNull { page.findViewById<View>(it) }.firstOrNull { it.isShown }
             if (visiblePanel == null || visiblePanel.alpha < 1f) { reason = "page_fade"; return null }
@@ -94,19 +93,12 @@ internal class PhoneUiEvidence(private val instrument: Instrumentation, token: S
                 v.getLocationInWindow(xy)
                 return Rect(xy[0], xy[1], xy[0] + v.width, xy[1] + v.height)
             }
-            val anchor = bounds(first)
-            val area = Rect(anchor)
-            if (last != null) {
-                if (last.parent !== first.parent) { reason = "card_replaced"; return null }
-                area.union(bounds(last))
-            }
-            if (listOfNotNull(first, last).any { v ->
-                    val visible = Rect()
-                    !v.isShown || v.alpha < .99f || !v.getLocalVisibleRect(visible) ||
-                        visible.height() + 1 < v.height * (if (last == null) .8 else 1.0) || visible.width() + 1 < v.width * .9
-                }) {
-                val relative = Rect(area).also { it.offset(-anchor.left, -anchor.top) }
-                if (first.isShown) first.requestRectangleOnScreen(relative, true)
+            val anchor = bounds(view)
+            val visible = Rect()
+            if (!view.isShown || view.alpha < .99f || !view.getLocalVisibleRect(visible) ||
+                visible.height() + 1 < view.height * (if (cropToAnchor) 1.0 else .8) ||
+                visible.width() + 1 < view.width * (if (cropToAnchor) 1.0 else .9)) {
+                if (view.isShown) view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height), true)
                 reason = "anchor_outside_viewport"
                 return null
             }
@@ -115,10 +107,10 @@ internal class PhoneUiEvidence(private val instrument: Instrumentation, token: S
             val decor = page.window.decorView
             if (hasInvitation(decor)) { reason = "invitation_visible"; return null }
             val source = Rect(0, 0, decor.width, decor.height)
-            if (last != null && !source.intersect(area)) { reason = "card_outside_window"; return null }
+            if (cropToAnchor && !source.intersect(anchor)) { reason = "card_outside_window"; return null }
             if (!anchor.intersect(source)) { reason = "anchor_outside_window"; return null }
             anchor.offset(-source.left, -source.top)
-            return Geometry(first, last, source, anchor)
+            return Geometry(view, source, anchor)
         }
         val deadline = SystemClock.elapsedRealtime() + 14000
         while (SystemClock.elapsedRealtime() < deadline) {

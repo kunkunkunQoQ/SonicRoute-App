@@ -148,10 +148,50 @@ fun main() {
         check(checkProbe({ 0 }, release).exceptionOrNull() is NativeProbePolicy.ReleaseFailure)
         check(calls == listOf("register", "sample", "release"))
     }
+    checkDirectPlaybackLease()
     checkLocalCopyEvidence()
     checkLegacyPolicyPlayback()
     checkExclusiveMediaOutput()
-    println("Native app route checks passed, including two-UID output isolation, native media rules, Bluetooth port identity, restore, scoped IPC and local copy evidence.")
+    println("Native app route checks passed, including two-UID output isolation, scoped IPC, direct-root renewal and local copy evidence.")
+}
+
+private fun checkDirectPlaybackLease() {
+    val start = 11_000L
+    val checkAt = start + DirectPlaybackLease.CHECK_AFTER_MS
+    val expires = start + DirectPlaybackLease.WINDOW_MS
+    val denied = DirectPlaybackLease(start)
+    check(!denied.confirm(1, start) && denied.request(checkAt - 1) == null)
+    check(denied.nextDelay(checkAt - 1) == 1L)
+    val first = checkNotNull(denied.request(checkAt))
+    check(denied.request(checkAt) == null && denied.nextDelay(checkAt) == 30_000L)
+    check(!denied.confirm(first + 1, checkAt) && !denied.confirm(first, checkAt - 1))
+    check(!denied.expired(expires - 1) && denied.expired(expires))
+    check(!denied.confirm(first, expires) && !denied.confirm(first, expires + 1))
+    check(denied.request(expires + 1) == null)
+
+    val paused = DirectPlaybackLease(start)
+    check(paused.nextDelay(checkAt, playing = false) == 30_000L)
+    val inFlight = checkNotNull(paused.request(checkAt))
+    check(paused.confirm(inFlight, checkAt + 100L, playing = false))
+    check(paused.nextDelay(checkAt + 100L, playing = false) == 29_900L)
+    check(!paused.confirm(inFlight, checkAt + 101L))
+    val resumed = checkNotNull(paused.request(expires - 1000L))
+    check(paused.confirm(resumed, expires - 1L) && !paused.expired(expires))
+
+    val playing = DirectPlaybackLease(start)
+    var challengeTime = checkAt
+    var previous = 0L
+    repeat(96) {
+        val ticket = checkNotNull(playing.request(challengeTime))
+        check(ticket == previous + 1 && !playing.confirm(previous, challengeTime))
+        check(playing.confirm(ticket, challengeTime + 29_999L))
+        check(!playing.confirm(ticket, challengeTime + 29_999L))
+        check(playing.nextDelay(challengeTime + 30_000L) == DirectPlaybackLease.CHECK_AFTER_MS - 30_000L)
+        previous = ticket
+        challengeTime += DirectPlaybackLease.CHECK_AFTER_MS
+    }
+    val expiredWithoutReply = challengeTime - DirectPlaybackLease.CHECK_AFTER_MS + DirectPlaybackLease.WINDOW_MS
+    check(playing.expired(expiredWithoutReply) && playing.request(expiredWithoutReply) == null)
 }
 
 private fun checkExclusiveMediaOutput() {

@@ -27,7 +27,8 @@ data class ConnectionLifecycleSnapshot(
     val activeSessionCount: Int = 0,
     val remoteAudioActive: Boolean = false,
     val localUiAudioActive: Boolean = false,
-    val lastStopReason: LanStopReason = LanStopReason.NONE
+    val lastStopReason: LanStopReason = LanStopReason.NONE,
+    val localRouteActive: Boolean = false
 ) {
     val phase: LanServicePhase
         get() = when {
@@ -38,11 +39,10 @@ data class ConnectionLifecycleSnapshot(
             else -> LanServicePhase.LISTENING_IDLE
         }
 
-    /** Foreground service runs ONLY while the user explicitly enabled PC LAN connection. */
-    val shouldRunForegroundService: Boolean get() = lanEnabled
+    val shouldRunForegroundService: Boolean get() = lanEnabled || localRouteActive
 
-    /** MediaPlayback FGS type is added only while actual audio playback is active under FGS. */
-    val shouldIncludeMediaPlaybackFgsType: Boolean get() = lanEnabled && (remoteAudioActive || localUiAudioActive)
+    /** An explicit output reserves playback during setup and releases it with the audio operation. */
+    val shouldIncludeMediaPlaybackFgsType: Boolean get() = localRouteActive || lanEnabled && (remoteAudioActive || localUiAudioActive)
 
     /** Socket listener and NSD operate ONLY when LAN (Wi-Fi/Ethernet) is available; never on cellular alone. */
     val shouldBindLanServer: Boolean get() = lanEnabled && lanAvailable
@@ -51,8 +51,7 @@ data class ConnectionLifecycleSnapshot(
     /** Power optimization: detach audio/volume/Bluetooth observers when UI is hidden AND no PC is connected. */
     val shouldHoldAudioObservers: Boolean get() = uiAttached || activeSessionCount > 0
 
-    /** Permission listeners stay active while UI is visible or LAN service is enabled. */
-    val shouldHoldPermissionListeners: Boolean get() = uiAttached || lanEnabled
+    val shouldHoldPermissionListeners: Boolean get() = uiAttached || lanEnabled || localRouteActive
 
     /** Unauthenticated pairing is strictly foreground-UI gated. */
     val canOpenPairing: Boolean get() = uiAttached && lanEnabled && lanAvailable
@@ -116,14 +115,14 @@ class ConnectionLifecycleMachine(persistedWasActiveBeforeKill: Boolean = false) 
         if (!pairingOpen) this else copy(pairingOpen = false)
     }
 
-    /** Explicit user stop releases everything and forbids automatic restart. */
-    fun onUserStopLan(): ConnectionLifecycleSnapshot = update {
+    /** Stopping PC access releases its sessions independently of local playback. */
+    fun onUserStopLan(reason: LanStopReason = LanStopReason.USER_STOPPED): ConnectionLifecycleSnapshot = update {
         copy(
             lanEnabled = false,
             pairingOpen = false,
             activeSessionCount = 0,
             remoteAudioActive = false,
-            lastStopReason = LanStopReason.USER_STOPPED
+            lastStopReason = reason
         )
     }
 
@@ -133,7 +132,8 @@ class ConnectionLifecycleMachine(persistedWasActiveBeforeKill: Boolean = false) 
             pairingOpen = false,
             activeSessionCount = 0,
             remoteAudioActive = false,
-            lastStopReason = LanStopReason.FGS_START_DENIED
+            localRouteActive = false,
+            lastStopReason = if (lanEnabled) LanStopReason.FGS_START_DENIED else lastStopReason
         )
     }
 
@@ -171,6 +171,8 @@ class ConnectionLifecycleMachine(persistedWasActiveBeforeKill: Boolean = false) 
     fun onLocalUiAudioActiveChanged(active: Boolean): ConnectionLifecycleSnapshot = update {
         copy(localUiAudioActive = active && uiAttached)
     }
+
+    fun onLocalRouteChanged(active: Boolean): ConnectionLifecycleSnapshot = update { copy(localRouteActive = active) }
 
     private inline fun update(block: ConnectionLifecycleSnapshot.() -> ConnectionLifecycleSnapshot): ConnectionLifecycleSnapshot {
         return synchronized(lock) {
