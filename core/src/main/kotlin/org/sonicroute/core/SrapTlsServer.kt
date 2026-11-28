@@ -296,7 +296,7 @@ class SrapTlsServer(
             runCatching { socket.close() }
         }
         acceptedSockets.clear()
-        for (conn in activeConnections.toList()) {
+        for (conn in activeConnections) {
             conn.close()
         }
         activeConnections.clear()

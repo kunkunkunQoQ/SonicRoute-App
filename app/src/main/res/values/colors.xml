@@ -1,5 +1,4 @@
 <resources>
-    <color name="sonic_launcher_ground">#F1ECFA</color>
     <color name="sonic_background">#FAF9FC</color>
     <color name="sonic_surface">#FFFFFF</color>
     <color name="sonic_ink">#1D1B23</color>

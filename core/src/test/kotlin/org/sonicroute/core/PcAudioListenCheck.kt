@@ -193,7 +193,30 @@ internal fun checkPcAudioListening(requestVector: BusinessVector) {
             while (a.caps.capabilityRevision < permission.get().capabilityRevision) a.nextCaps()
             a.command("audio.listen.request", requested, "error")
         } }
+        connect(first).use { pc ->
+            pc.offer("available")
+            check(pc.grant == null && server.pcListeningState().selection == null)
+            for (op in listOf("file.list", "file.offer", "file.open", "file.chunk", "file.finish",
+                "clipboard.watch", "clipboard.get", "clipboard.set", "clipboard.unwatch")) {
+                val rejected = pc.command(op, StrictJson.obj(), "error")
+                check(SrapCodec.requiredText(rejected, "reason") == "unsupported_operation")
+            }
+            pc.command("audio.devices.list", StrictJson.obj())
+            check(server.requestPcAudio(pc.session, first.fingerprintSha256Upper))
+            pc.nextCaps()
+            val request = checkNotNull(pc.grant)
+            pc.start(1, request)
+            val input = checkNotNull(inputs[pc.session to 1L])
+            pc.pcm(1, 0, 0x10203040)
+            val audio = checkNotNull(CompletableFuture.supplyAsync { input.take() }.get(4, TimeUnit.SECONDS))
+            check(audio.size == SrapPcmInput.HEADER + 4 && ByteBuffer.wrap(audio).getInt(SrapPcmInput.HEADER) == 0x10203040)
+            input.written(audio)
+            check(server.pcListeningState().selection?.phase == PcListenPhase.PLAYING)
+            check(server.stopPcAudio(pc.session, request))
+            pc.nextCaps()
+            check(pc.grant == null)
+        }
     }
     check(server.pcListeningState() == PcListeningState())
-    println("PASS PC audio offer, per-session limits, independent PCM write, silence deadline, local stop, status and other-track isolation")
+    println("PASS paired PC audio on one phone action, per-session limits, independent PCM write, silence deadline, local stop, status and other-track isolation")
 }

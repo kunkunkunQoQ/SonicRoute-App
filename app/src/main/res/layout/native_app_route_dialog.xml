@@ -27,17 +27,18 @@
             <Button android:id="@+id/route_selected_app" style="@style/SonicRoute.BackendButton"
                 android:drawableEnd="@drawable/ic_next" />
             <TextView style="@style/SonicRoute.Heading" android:layout_marginTop="8dp" android:text="@string/native_route_output" />
-            <org.sonicroute.app.ActionStrip android:id="@+id/route_output"
-                android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <LinearLayout android:id="@+id/route_output" style="@style/SonicRoute.Column" />
         </LinearLayout>
 
         <TextView android:id="@+id/route_result" style="@style/SonicRoute.Body"
             android:accessibilityLiveRegion="polite" android:visibility="gone" />
+        <Button android:id="@+id/route_open_player" style="@style/SonicRoute.ActionButton" android:visibility="gone" />
         <Button android:id="@+id/route_permissions" style="@style/SonicRoute.ActionButton"
             android:text="@string/audio_route_access" android:visibility="gone" />
         <Button android:id="@+id/route_more_options" style="@style/SonicRoute.BackendButton"
             android:text="@string/audio_route_more" android:drawableEnd="@drawable/ic_next" android:visibility="gone" />
         <LinearLayout android:id="@+id/route_more_panel" style="@style/SonicRoute.Column" android:visibility="gone">
+            <TextView android:id="@+id/route_observed" style="@style/SonicRoute.Body" android:visibility="gone" />
             <Button android:id="@+id/route_rule_save" style="@style/SonicRoute.BackendButton" android:text="@string/native_rule_save" />
             <LinearLayout android:id="@+id/route_rule_controls" style="@style/SonicRoute.Column" android:visibility="gone">
                 <TextView style="@style/SonicRoute.Heading" android:layout_marginTop="4dp"

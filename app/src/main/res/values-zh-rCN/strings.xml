@@ -123,16 +123,6 @@
     <string name="media_not_confirmed">播放器未确认该操作。</string>
     <string name="volume_percent">%1$d%%</string>
     <string name="output_offline">已保存的设备已断开</string>
-    <string name="clipboard_share">与已配对电脑同步剪贴板</string>
-    <string name="select_shared_folder">选择共享文件夹</string>
-    <string name="revoke_shared_folder">停止共享此文件夹</string>
-    <string name="no_shared_folder">已配对的电脑可浏览你选择的目录并下载文件。电脑发来的每个文件都需在本机确认。</string>
-    <string name="folder_active">已共享 · %1$s</string>
-    <string name="folder_read_only">只读共享 · %1$s</string>
-    <string name="folder_failed">未能打开所选目录。当前共享 · %1$s</string>
-    <string name="folder_unavailable">暂时无法打开已保存的目录。存储就绪后可重新打开 SonicRoute，也可选择其他目录。</string>
-    <string name="incoming_file">%1$s 希望将 %2$s（%3$s）保存到 %4$s。\n电脑公钥指纹 · %5$s</string>
-    <string name="file_accept">接收此文件</string>
     <string name="share_screen">共享应用画面或整个屏幕</string>
     <string name="screen_full_action">共享整个屏幕</string>
     <string name="screen_full_guide">选择接收电脑后，Android 将请求共享整个屏幕的权限。</string>

@@ -15,12 +15,9 @@ param(
     [switch]$PrivateUiHandoff,
     [string]$PrivateUiCapture,
     [switch]$UiMedia,
-    [string]$ClipboardChecks,
     [string]$MediaChecks,
     [switch]$TemporaryMediaConsent,
     [string]$AliasChecks,
-    [string]$FilesChecks,
-    [switch]$ConfirmFixtureFile,
     [string]$ScreenChecks,
     [string]$CaptureChecks,
     [ValidateSet('bin.mt.plus','cn.wenyu.bodian')][string]$CapturePackage,
@@ -39,7 +36,7 @@ if ((& $Adb -t $Transport shell dumpsys activity services org.sonicroute.app) -m
     throw 'The phone already has an active SonicRoute service.'
 }
 $run = [guid]::NewGuid().ToString('N')
-if ($CheckWifiReturn -and ($CheckServiceRestart -or $CheckVolume -or $ClipboardChecks -or $FilesChecks -or $AliasChecks -or $ScreenChecks -or $CaptureChecks -or $MediaChecks -or $SoakChecks)) {
+if ($CheckWifiReturn -and ($CheckServiceRestart -or $CheckVolume -or $AliasChecks -or $ScreenChecks -or $CaptureChecks -or $MediaChecks -or $SoakChecks)) {
     throw 'The physical Wi-Fi return test owns one dedicated run.'
 }
 if ($PrivateUiCapture) {
@@ -146,8 +143,6 @@ try {
     if (!$pin) { throw 'Windows public pin unavailable.' }
     $wrap = [Convert]::ToBase64String($rsa.ExportSubjectPublicKeyInfo()).TrimEnd('=').Replace('+','-').Replace('/','_')
     $aliasFlag = if ($AliasChecks) { 'yes' } else { 'no' }
-    $clipboardFlag = if ($ClipboardChecks) { 'yes' } else { 'no' }
-    $confirmFileFlag = if ($FilesChecks -and $ConfirmFixtureFile) { 'yes' } else { 'no' }
     $suiteSeconds = 360 + $ConnectedWindowSeconds + $(if ($SoakChecks) { $SoakSeconds } else { 0 })
     $captureFlag = if ($CapturePackage) { $CapturePackage } else { 'none' }
     $restartFlag = if ($CheckServiceRestart) { 'yes' } else { 'no' }
@@ -155,7 +150,7 @@ try {
     $consentFlag = if ($TemporaryMediaConsent) { 'yes' } else { 'no' }
     $phoneArgs = @('-t', [string]$Transport,'shell','am','instrument')
     $wifiFlag = if ($CheckWifiReturn) { 'yes' } else { $phoneArgs += @('-w','-r'); 'no' }
-    $phoneArgs += @('-e','wifiReturn',$wifiFlag,'-e','alias',$aliasFlag,'-e','clipboard',$clipboardFlag,'-e','confirmFixtureFile',$confirmFileFlag,'-e','captureSource',$captureFlag,'-e','restart',$restartFlag,'-e','media',$mediaFlag,'-e','temporaryMediaConsent',$consentFlag,'-e','seconds',[string]$suiteSeconds,'-e','pin',$pin,
+    $phoneArgs += @('-e','wifiReturn',$wifiFlag,'-e','alias',$aliasFlag,'-e','captureSource',$captureFlag,'-e','restart',$restartFlag,'-e','media',$mediaFlag,'-e','temporaryMediaConsent',$consentFlag,'-e','seconds',[string]$suiteSeconds,'-e','pin',$pin,
         '-e','run',$run,'-e','wrap',$wrap,'org.sonicroute.app.test/org.sonicroute.app.test.LanInteropRunner')
     if ($PrivateUiCapture) {
         $phoneArgs=$phoneArgs[0..($phoneArgs.Count-2)]+@('-e','liveUi','yes','-e','uiMedia',$(if($UiMedia){'yes'}else{'no'}),$phoneArgs[-1])
@@ -195,7 +190,7 @@ try {
         if ($LASTEXITCODE) {throw 'Unable to deliver the comparison for this test session.'}
         $hostTest.StandardInput.WriteLine('APPROVE')
         $hostTest.StandardInput.Flush()
-        Record 'PASS nearby pairing compared both local codes, approved both participants and used no clipboard.'
+        Record 'PASS nearby pairing compared both local codes and approved both participants.'
     } else {
         $plaintext = $rsa.Decrypt([Convert]::FromBase64String($Matches[1]), [Security.Cryptography.RSAEncryptionPadding]::OaepSHA256)
         try { $hostTest.StandardInput.WriteLine([Text.Encoding]::UTF8.GetString($plaintext)); $hostTest.StandardInput.Flush() }
@@ -357,18 +352,7 @@ try {
     if (!$server.HasExited) {$null = Control 'exit'}
     if (!$server.WaitForExit(10000) -or $server.ExitCode -ne 0) { throw 'Native Full did not exit cleanly.' }
     $extra = @()
-    $runClipboard = [bool]$ClipboardChecks
-    if ($runClipboard) {
-        & $Adb -t $Transport shell run-as org.sonicroute.app touch "cache/interop-$run.clip-opt"
-        if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare the local clipboard test.' }
-        do {
-            $line = Read-Line $instrument 18
-            if ($null -eq $line) { throw 'The phone did not check the local clipboard.' }
-        } until ($line -match '^INSTRUMENTATION_STATUS: clipboard=(prepared|skipped_nonempty)$')
-        $runClipboard = $Matches[1] -eq 'prepared'
-    }
     if ($CheckVolume) { $extra += ,@($Checks, '--srap-live-volume') }
-    if ($runClipboard) { $extra += ,@($ClipboardChecks, '--srap-live-clipboard') }
     if ($MediaChecks) {
         $selection=if ($TemporaryMediaConsent) {'fixture-control'} else {'fixture'}
         $extra += ,@($MediaChecks, '--srap-live-media',$selection)
@@ -379,7 +363,6 @@ try {
         if ($CapturePackage) { $captureArgs+=$CapturePackage }
         $extra += ,$captureArgs
     }
-    if ($FilesChecks) { $extra += ,@($FilesChecks, '--srap-live-files') }
     if ($AliasChecks) { $extra += ,@($AliasChecks, '--srap-live-alias',[string]$Transport,'keep-adb') }
     if ($SoakChecks) { $extra += ,@($SoakChecks, '--srap-live-soak',[string]$SoakSeconds) }
     foreach ($probe in $extra) {
@@ -469,16 +452,6 @@ try {
                         $extraProcess.StandardInput.Flush()
                     }
                 }
-                if ($ConfirmFixtureFile -and $probe[1] -eq '--srap-live-files' -and $line -match '^FILES_OFFER name=(SonicRoute-transfer-[a-f0-9]{12}\.bin) bytes=1048593 sha256=[0-9A-F]{64}\.') {
-                    $fileName = $Matches[1]
-                    & $Adb -t $Transport shell run-as org.sonicroute.app touch "cache/interop-$run.$fileName"
-                    if ($LASTEXITCODE -ne 0) { throw 'Unable to identify the generated fixture file to the test APK.' }
-                }
-                if ($probe[1] -eq '--srap-live-clipboard' -and $line -match '^CLIPBOARD_WATCH_READY ([a-f0-9]{32})$') {
-                    $challenge = $Matches[1]
-                    & $Adb -t $Transport shell run-as org.sonicroute.app touch "cache/interop-$run.clip-$challenge" "cache/interop-$run.clip-request"
-                    if ($LASTEXITCODE -ne 0) { throw 'Unable to notify the foreground clipboard fixture.' }
-                }
             }
             if (!$extraProcess.WaitForExit(7000) -or $extraProcess.ExitCode -ne 0) {
                 Record $extraErrors.Result
@@ -494,11 +467,6 @@ try {
     $result = $instrument.StandardOutput.ReadToEndAsync()
     if (!$instrument.WaitForExit(20000) -or $result.Result -notmatch 'INSTRUMENTATION_RESULT: interop=passed') {
         throw 'Android did not confirm the full peer lifecycle.'
-    }
-    if ($ClipboardChecks) {
-        if ($result.Result -match 'INSTRUMENTATION_RESULT: clipboard=passed') { Record 'Android ClipboardManager confirmed the test text and restored the empty clipboard.' }
-        elseif ($result.Result -match 'INSTRUMENTATION_RESULT: clipboard=skipped_nonempty') { Record 'SKIP phone clipboard already contained data. It was preserved.' }
-        else { throw 'Phone clipboard verification or restoration was not observed.' }
     }
     if ($TemporaryMediaConsent) {
         if ($result.Result -notmatch 'INSTRUMENTATION_RESULT: media_sharing=(restored_off|preserved_on|untouched)') {throw 'The original phone media sharing setting was not confirmed.'}

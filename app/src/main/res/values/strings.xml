@@ -124,16 +124,6 @@
     <string name="media_not_confirmed">The player did not confirm the action.</string>
     <string name="volume_percent">%1$d%%</string>
     <string name="output_offline">Saved device disconnected</string>
-    <string name="clipboard_share">Sync clipboard with paired computers</string>
-    <string name="select_shared_folder">Choose a shared folder</string>
-    <string name="revoke_shared_folder">Stop sharing this folder</string>
-    <string name="no_shared_folder">Paired computers can browse the folder you select and download its files. You approve each incoming file on this phone.</string>
-    <string name="folder_active">Shared · %1$s</string>
-    <string name="folder_read_only">Read only · %1$s</string>
-    <string name="folder_failed">Could not open the selected folder. Currently shared · %1$s</string>
-    <string name="folder_unavailable">The saved folder is unavailable. Reopen SonicRoute when the storage is ready, or choose another folder.</string>
-    <string name="incoming_file">%1$s wants to send %2$s (%3$s) to %4$s.\nComputer key · %5$s</string>
-    <string name="file_accept">Receive this file</string>
     <string name="share_screen">Share an app or your screen</string>
     <string name="screen_full_action">Share your entire screen</string>
     <string name="screen_full_guide">Android will ask permission to share your entire screen with this computer.</string>

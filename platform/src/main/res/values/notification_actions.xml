@@ -1,0 +1,19 @@
+<resources>
+    <string name="notification_pc_start">Listen to PC</string>
+    <string name="notification_pc_stop">Stop PC audio</string>
+    <string name="notification_screen_start">Cast screen</string>
+    <string name="notification_screen_stop">Stop casting</string>
+    <string name="notification_audio_start">Share phone audio</string>
+    <string name="notification_audio_stop">Stop sharing audio</string>
+    <string name="notification_open_pc">Connect a PC</string>
+    <string name="notification_continue">Review request</string>
+    <string name="notification_pc_waiting">Waiting for audio from %1$s</string>
+    <string name="notification_pc_playing">Playing audio from %1$s</string>
+    <string name="notification_screen_waiting">Waiting for %1$s to open the screen</string>
+    <string name="notification_screen_sending">Casting screen to %1$s</string>
+    <string name="notification_audio_waiting">Preparing phone audio for %1$s</string>
+    <string name="notification_audio_sending">Sharing phone audio with %1$s</string>
+    <string name="notification_pair_review">%1$s wants to pair. Tap to review.</string>
+    <string name="notification_pair_waiting">Waiting for pairing confirmation on %1$s</string>
+    <string name="notification_verify_connection">Tap to review a computer connection.</string>
+</resources>

@@ -18,9 +18,11 @@
 
 ### 从手机或电脑开始播放
 
-手机点「在手机播放电脑声音」时，Windows 通过 `audio.listen.offer {state}` 告知这台手机当前是否可收听。`available` 表示可以发起；`needs_authorization` 表示首次使用需在 Windows 该设备行同意；`unsupported` 表示当前电脑不支持。手机为本次操作生成随机请求号，仅在该电脑已认证的会话上以 `audio.play.limits.pcListenRequest` 公布。允许与拒绝均绑定到该台手机和本次请求。
+Windows 与已配对手机建立双向认证连接后，通过 `audio.listen.offer {state}` 告知手机能否收听。电脑和手机都支持当前播放方式时返回 `available`，不支持时返回 `unsupported`。电脑以前配对过的手机也可直接使用。旧版电脑发送 `needs_authorization` 时，手机仍会显示该版本所需的确认步骤。
 
-用户也可以直接在 Windows 的手机工具中启动。手机声明 `audio.play.limits.pcListenInitiate=1` 后，Windows 可发 `audio.listen.request {request}`，`request` 为 32 位小写十六进制随机数。手机校验能力、修订和当前会话，接受时回应 `{request,state:"requested"}`。Windows 同时核对回显和这条连接随后公布的同一 `pcListenRequest` 才会启动。这项一次性操作不会替其他手机授权，也不会记住以后由手机发起的请求。不认识可选扩展的对端沿用原有 PCM 播放。
+用户在手机点「在手机播放电脑声音」时，手机为这一次播放生成随机请求号，仅通过选中电脑的当前会话公布在 `audio.play.limits.pcListenRequest`。Windows 核验请求、手机播放能力和实际输出，再开始采集。配对或回到同一网络只恢复连接，收听需要新的播放操作。
+
+用户也可以直接在 Windows 的手机工具中启动。手机声明 `audio.play.limits.pcListenInitiate=1` 后，Windows 可发 `audio.listen.request {request}`，`request` 为 32 位小写十六进制随机数。手机校验能力、修订和当前会话，接受时回应 `{request,state:"requested"}`。Windows 同时核对回显和这条连接随后公布的同一 `pcListenRequest` 才会启动。每个请求只对应这次播放。采用较早协议的对端沿用原有 PCM 播放。
 
 音轨仍通过 `audio.play.start` 启动。手机向 AudioTrack 写入首批数据后才进入播放状态。任一端停止、撤销或断开连接会清理当前请求和所属流。`audio.listen.status {request,state}` 允许 `declined`、`failed`、`stopped`；迟到的旧请求不能结束新流。
 

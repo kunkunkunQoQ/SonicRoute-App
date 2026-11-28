@@ -13,8 +13,11 @@ object NativeAppRoutingPipe {
     const val APPLY = 1
     const val RESTORE = 2
     const val STATE = 3
+    const val OBSERVE = 4
     const val LEASE_MS = 300000L
-    val phases = setOf("verified", "released", "restored", "error")
+    const val PLAYBACK_WAIT_MS = 30000L
+    val phases = setOf("waiting_playback", "verified", "released", "restored", "observed", "error")
+    fun ongoing(phase: String) = phase == "verified" || phase == "waiting_playback"
     private val path = Regex("/data/app/[A-Za-z0-9+~._=/\u002d]+/base[.]apk")
     private val packageName = Regex("[A-Za-z][A-Za-z0-9_]*(?:[.][A-Za-z][A-Za-z0-9_]*)+")
     fun validPackage(name: String) = name.length <= 255 && packageName.matches(name)

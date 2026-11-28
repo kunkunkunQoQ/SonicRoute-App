@@ -86,10 +86,6 @@ class LanInteropRunner : Instrumentation() {
             MediaSessionInterop(this, args.getString("evidence")).run()
             return
         }
-        if (args.getString("mode") == "saf-restore") {
-            SharedFolderRestoreInterop(this, args.getString("phase")).run()
-            return
-        }
         if (args.getString("mode") == "appearance") {
             AppearanceInterop(this, args.getString("evidence")).run()
             return
@@ -231,7 +227,6 @@ class LanInteropRunner : Instrumentation() {
             var issued = false
             var approved = false
             var aliasApproved = false
-            var fixtureFileApproved = false
             val captureSource = args.getString("captureSource").orEmpty()
             val captureMarker = File(targetContext.cacheDir, "interop-$run.capture")
             var captureRequested = false
@@ -249,12 +244,9 @@ class LanInteropRunner : Instrumentation() {
             val roamArm = File(targetContext.cacheDir, "interop-$run.roam")
             val restartMarker = File(targetContext.cacheDir, "interop-$run.restart")
             val idleMarker = File(targetContext.cacheDir, "interop-$run.soak-idle")
-            val clipboard = if (args.getString("clipboard") == "yes") ClipboardInterop(page, runtime, run, pin) {
-                status("clipboard", it)
-            } else null
             val start = SystemClock.elapsedRealtime()
             val timeoutMs = (args.getString("seconds")?.toLongOrNull() ?: 360L).coerceIn(60L, 44160L) * 1000L
-            try { while (SystemClock.elapsedRealtime() - start < timeoutMs) {
+            while (SystemClock.elapsedRealtime() - start < timeoutMs) {
                 val lan = ui { runtime.currentSnapshot().lan }
                 val advertisedName = lan.nsdServiceName
                 if (nearby && !issued && lan.activeInvite != null && lan.nsdRegistered && advertisedName != null) {
@@ -457,28 +449,11 @@ class LanInteropRunner : Instrumentation() {
                     }
                     aliasApproved = true
                 }
-                if (!fixtureFileApproved && args.getString("confirmFixtureFile") == "yes") {
-                    val offer = ui { runtime.currentSnapshot().files.offer }
-                    if (offer != null && offer.name.matches(Regex("SonicRoute-transfer-[a-f0-9]{12}\\.bin")) &&
-                        offer.size == 1_048_593L && offer.fingerprint == pin && offer.peer == "SonicRoute Interop") {
-                        val marker = File(targetContext.cacheDir, "interop-$run.${offer.name}")
-                        if (marker.isFile) {
-                            ui {
-                                check(runtime.currentSnapshot().files.offer == offer && page.hasWindowFocus())
-                                press(R.id.file_offer_accept)
-                            }
-                            fixtureFileApproved = true
-                            marker.delete()
-                            status("file", "confirmed_test_receipt")
-                        }
-                    }
-                }
                 if (now != connected) {
                     connected = now
                     if (now) observed = true
                     status("peer", if (now) "connected" else "disconnected")
                 }
-                if (clipboard != null && clipboard.result == null) ui { clipboard.step() }
                 if (now && args.getString("pcListenFixture") == "yes" && (!liveFrames || pairedFrameSaved) && !result.containsKey("pc_listen"))
                     result.putString("pc_listen", PcListeningInterop(this, page, runtime, run, pin, ::status).run())
                 if (completed.exists()) break
@@ -503,11 +478,6 @@ class LanInteropRunner : Instrumentation() {
                 }
                 if (!approved && SystemClock.elapsedRealtime() - start > 110_000) error("pair timeout")
                 SystemClock.sleep(180)
-            } } finally {
-                if (clipboard != null) {
-                    ui { clipboard.close() }
-                    result.putString("clipboard", clipboard.result ?: "not_observed")
-                }
             }
             check(issued && approved && observed && completed.exists())
             testMedia?.let { owned ->

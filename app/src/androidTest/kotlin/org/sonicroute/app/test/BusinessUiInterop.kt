@@ -118,15 +118,12 @@ internal class BusinessUiInterop(private val instrument: Instrumentation, privat
             tap(match())
             val speaker = page.getString(R.string.native_route_speaker)
             await("speaker_not_offered") { textLabel(speaker)?.isCheckable == true }
-            val radioContainer = requireNotNull(textLabel(speaker)?.parent)
-            check((0 until radioContainer.childCount).none { radioContainer.getChild(it)?.isChecked == true }) { "unexpected_preselected_output" }
             gallery?.save("route-output-options")
-            tap(textLabel(speaker))
-            await("speaker_not_selected") { textLabel(speaker)?.isChecked == true }
             check(instrument.onMain { runtime.currentSnapshot().let {
-                it.nativeAppRoute == originalRoute.nativeAppRoute && it.nativeRouteRules == originalRoute.nativeRouteRules &&
+                !it.nativeAppRoute.active && it.nativeRouteRules == originalRoute.nativeRouteRules &&
                     it.permissions.active == originalRoute.permissions.active
-            } }) { "search_or_selection_changed_routing" }
+            } }) { "opening_output_choices_changed_routing" }
+            check(find("android:id/button1")?.isVisibleToUser != true) { "redundant_apply_button_visible" }
             val accessEntry = find(appId("route_permissions"))
             if (accessEntry != null && accessEntry.isVisibleToUser) {
                 tap(accessEntry)

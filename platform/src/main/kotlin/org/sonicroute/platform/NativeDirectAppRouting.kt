@@ -14,7 +14,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
-internal class NativeDirectAppRouting(private val context: Context, private val app: AppCatalogEntry, private val signer: String, private val output: NativeAppOutput,
+internal class NativeDirectAppRouting(private val context: Context, private val app: AppCatalogEntry, private val signer: String, private val output: NativeAppOutput?,
                                       private val observer: INativeAppRouteObserver, private val connected: () -> Unit,
                                       private val disconnected: () -> Unit) : AutoCloseable {
     private val lock = Any()
@@ -76,8 +76,10 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
             failureReason = "backend_closed"
             synchronized(lock) {
                 if (closed.get() || restoreRequested) return
-                out.writeByte(wire.APPLY); wire.text(out, app.packageName); out.writeInt(app.uid); wire.text(out, signer)
-                out.writeInt(output.id); out.writeInt(output.type); wire.text(out, output.address); out.flush()
+                out.writeByte(if (output == null) wire.OBSERVE else wire.APPLY)
+                wire.text(out, app.packageName); out.writeInt(app.uid); wire.text(out, signer)
+                if (output != null) { out.writeInt(output.id); out.writeInt(output.type); wire.text(out, output.address) }
+                out.flush()
                 writer = out
             }
             channel.soTimeout = 0
@@ -89,7 +91,7 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
                 val original = wire.ids(input)
                 val actual = wire.ids(input)
                 observer.routeState(phase, reason, original, actual)
-                if (phase != "verified") return
+                if (!wire.ongoing(phase)) return
             }
         } finally { nonce.fill(0) }
     }

@@ -1,5 +1,7 @@
 # Codex 接收回执 · Windows 阶段 1
 
+> 历史审查，记录当时基线和计划。当前版本的功能及验证范围见[双端交接](verified-handoff-20261128.md)。
+
 日期为 2026-11-27。对应 [Gemini A–D 交接清单](codex-handoff-stage1.md)。Android 交付 APK 的本机 SHA-256 与 Gemini 回执一致，`459F8EB66DE082AA7DECF205BDF593E6DAB23D2F2E3C764B27909DFDE3284DB4`。Codex 复跑了 Kotlin 核心检查。Xiaomi 13 上的 Android 业务和特权探针实测采用 Gemini 的记录，本轮 Windows 验证使用隔离候选进程和本地夹具。
 
 | 需求 | 当前结果 | 下一次联调 |

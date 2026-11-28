@@ -68,7 +68,9 @@ fun main() {
         " Output devices: 0x80 (AUDIO_DEVICE_OUT_BLUETOOTH_A2DP)", "  2 Tracks of which 1 are active", heading, legacyRow,
         legacyRow.replace("10777", "10778"), legacyRow.replace(" yes ", " no "), "Input thread 0xbe, name AudioIn_D, tid 1942, type 1 (RECORD):", heading, legacyRow)
     val physical = NativeFlingerTrack.read(lines.asSequence(), 10777, setOf(60801))
-    check(physical[60801] == listOf(NativeFlingerTrack(3, 1, setOf("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP"))))
+    val a2dp = setOf("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP")
+    val speaker = setOf("AUDIO_DEVICE_OUT_SPEAKER")
+    check(physical[60801] == listOf(NativeFlingerTrack(3, 1, a2dp, 245, true)))
     val dump = lines.joinToString("\n")
     check(NativeFlingerTrack.read(dump.reader(), 10777, setOf(60801)) == physical)
     check(NativeFlingerTrack.read((dump + "\n" + "z".repeat(65537)).reader(), 10777, setOf(60801)).isEmpty())
@@ -77,8 +79,38 @@ fun main() {
     check(NativeFlingerTrack.confirmOutputs(setOf(5), emptySet(), false) == setOf(5))
     check(NativeFlingerTrack.confirmOutputs(emptySet(), setOf(7), true) == setOf(7))
     check(NativeFlingerTrack.confirmOutputs(setOf(5, 7), setOf(7), true).isEmpty())
+    check(NativeFlingerTrack.confirmOutputs(setOf(24195), setOf(3), true, policyMatchesMixer = true) == setOf(3))
     check(NativeFlingerTrack.read(lines.map { it.replace("Standby: no", "Standby: yes") }.asSequence(), 10777, setOf(60801)).isEmpty())
     check(NativeFlingerTrack.read(lines.asSequence(), 10777, setOf(60802)).isEmpty())
+    val dormant = NativeFlingerTrack.read(lines.map { it.replace("Standby: no", "Standby: yes") }.asSequence(), 10777, setOf(60801), includeInactive = true)
+    check(dormant[60801]?.isNotEmpty() == true && dormant[60801]!!.none { it.active })
+    val policyDump = """1. Port ID: 9; I/O handle: 37
+            Devices: AUDIO_DEVICE_OUT_BLUETOOTH_A2DP
+            1. Port ID: 24152; Session ID: 9068785; uid 10258; State: Inactive
+            2. Port ID: 24151; Session ID: 9068777; uid 10258; Active
+        2. Port ID: 12; I/O handle: 45
+            Devices: AUDIO_DEVICE_OUT_SPEAKER
+            1. Port ID: 24153; Session ID: 9068785; uid 10258; State: Active
+            2. Port ID: 24154; Session ID: 9068785; uid 10257; Active
+        Inputs:
+            3. Port ID: 24155; Session ID: 9068785; uid 10258; Active"""
+    check(NativePolicyTrack.read(policyDump.reader(), 10258, setOf(9068785)) == mapOf((9068785 to 24153) to speaker))
+    check(NativePolicyTrack.read(policyDump.reader(), 10258, setOf(9068777)) == mapOf((9068777 to 24151) to a2dp))
+    check(NativePolicyTrack.read((policyDump + "\n" + "z".repeat(65537)).reader(), 10258, setOf(9068785)).isEmpty())
+    val handover = NativePlaybackContinuity(setOf(9004247), setOf(9068785))
+    check(handover.matches(mapOf(9004247 to (9068785 to false))))
+    check(!handover.matches(mapOf(11 to (12 to true))))
+    check(!handover.matches(mapOf(11 to (9068785 to false))))
+    check(handover.matches(mapOf(11 to (9068785 to true))))
+    check(!handover.matches(emptyMap()))
+    check(!handover.matches(mapOf(11 to (12 to false))))
+    check(handover.matches(mapOf(11 to (12 to true))))
+    handover.verified(setOf(11))
+    check(handover.matches(mapOf(11 to (12 to false))))
+    val waiting = NativePlaybackContinuity(emptySet(), emptySet())
+    check(!waiting.matches(emptyMap()) && !waiting.matches(mapOf(1 to (2 to false))))
+    check(waiting.matches(mapOf(1 to (2 to true))))
+    check(wire.ongoing("waiting_playback") && wire.ongoing("verified") && !wire.ongoing("observed") && !wire.ongoing("released"))
     val calls = mutableListOf<String>()
     fun checkProbe(reg: () -> Int, drop: (() -> Boolean)?, sample: (Int) -> String = { "sample:$it" }) =
         runCatching { NativeProbePolicy.inspect({ calls += "register"; reg() },

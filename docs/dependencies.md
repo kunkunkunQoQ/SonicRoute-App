@@ -17,13 +17,13 @@ Android 侧源码为当前项目的独立实现。没有 AndroidX 功能组件�
 - `android.permission.ACCESS_NETWORK_STATE`：注册 `TRANSPORT_WIFI | TRANSPORT_ETHERNET` 专属 `ConnectivityManager.NetworkCallback`，在离开 Wi-Fi 时挂起服务、回到家庭 Wi-Fi 时自动恢复监听与 NSD。
 - `android.permission.CHANGE_NETWORK_STATE`：安装期普通权限，满足 Android 14–16 `connectedDevice` 前台服务的合法前置权限要求，确保用户未授予蓝牙权限时仍可正常使用局域网电脑连接。
 - `android.permission.FOREGROUND_SERVICE`、`android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE`、`android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK`：仅在用户显式启用电脑连接时启动 `SonicRouteConnectionService`（`START_NOT_STICKY`）；日常保持 `connectedDevice`，仅在活跃播音期间按需叠加 `mediaPlayback`，用户主动停止立即销毁服务。
-- `android.permission.POST_NOTIFICATIONS`：Android 13+（API 33+）按需运行时申请，用于在系统通知栏呈现连接状态与「停止连接」按钮；即使用户拒绝，前台服务仍按系统规则正常运行。
+- `android.permission.POST_NOTIFICATIONS`：Android 13+（API 33+）按需运行时申请，用于显示连接状态及收听电脑、共享手机声音和投屏的快捷操作；即使用户拒绝，前台服务仍按系统规则正常运行。
 - `android.permission.BLUETOOTH`（`maxSdkVersion="30"`）：Android 10–11 蓝牙适配器状态读取。
 - `android.permission.BLUETOOTH_CONNECT`：Android 12+（API 31+）按需运行时申请，用于读取已配对及 A2DP / LE Audio 连接状态；拒绝时降级仅用系统 `AudioManager` 回调与系统蓝牙设置入口。
 - `moe.shizuku.manager.permission.API_V23`：来自官方 Shizuku SDK。
 - `<queries>`：仅声明 `ACTION_MAIN` + `CATEGORY_LAUNCHER`，遵守 Android 11+ 包可见性约束，**不申请** `QUERY_ALL_PACKAGES`。
 - `RECORD_AUDIO` 用于用户在前台选定第三方应用、可信电脑并经系统确认的播放捕获。录制源是 `AudioPlaybackCaptureConfiguration`。投屏与捕获需要 `FOREGROUND_SERVICE_MEDIA_PROJECTION`，每次执行还需要新的系统投影授权。[Android 播放音频捕获](https://developer.android.com/media/platform/av-capture)
-- 文件访问使用系统文件夹选择器发放的持久 URI 授权。应用无全盘存储权限。Manifest 没有 `WAKE_LOCK`、`RECEIVE_BOOT_COMPLETED` 或 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`；明文传输和应用数据备份均已关闭。
+- Manifest 没有 `WAKE_LOCK`、`RECEIVE_BOOT_COMPLETED` 或 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`；明文传输和应用数据备份均已关闭。
 
 依赖检查命令为 `.\gradlew.bat :app:dependencies --configuration debugRuntimeClasspath`。
 

@@ -1,8 +1,6 @@
 # SonicRoute Android 连接接口 · SRAP v1.0
 
-前台剪贴板的能力、控制信封、数据流、修订校验和双方样本见[前台纯文本剪贴板](srap-clipboard.md)。
-
-SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局域网连接。[黄金样本](protocol-fixtures/srap-v1.txt)覆盖正常帧及边界。[双通道协议](srap-adb-alias-stage2b.md)定义 App 与 ADB 档案绑定和启用条件。文件和屏幕分别使用经能力协商的[文件传输扩展](files-transport.md)和[屏幕共享扩展](screen-transport.md)。
+SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局域网连接。[黄金样本](protocol-fixtures/srap-v1.txt)覆盖正常帧及边界。[双通道协议](srap-adb-alias-stage2b.md)定义 App 与 ADB 档案绑定和启用条件。画面授权和帧格式见[屏幕共享扩展](screen-transport.md)。
 
 接口变更须核对旧版本、共享设备档案、能力协商和已有 ADB 行为。双端目前的验收范围记录在[开发交接](verified-handoff-20261128.md)。
 
@@ -24,19 +22,21 @@ SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局
 | --- | --- |
 | `PhoneTransportDiscovery` | 产生 `Candidate`、`VerifiedAttachment`、`AttachmentLost`。发现结果仅有传输类型、地址与到期时间。只有出示当前已信任凭据并通过身份归属校验才能发布 `VerifiedAttachment`。 |
 | `PhoneConnectionCoordinator` | `pair`、`reconnect(profileId)`、`disconnect(profileId)`、`unpair(profileId)`、`forget(profileId)`、`resolve(profileId)`。维护每档案独立代次、已选择传输、设备/能力快照和取消范围。相同设备的有效连接可并存，只有当前选中的传输接收同一业务域的指令。 |
-| `PhoneOperationPort` | 输入 `OperationContext(profileId, attachmentGeneration, expectedCapabilityRevision, cancellation)` 及类型化参数。查询目录、媒体、音量和输出，启动/停止媒体、文件或剪贴板会话，回读操作结果。App adapter 用协议，ADB adapter 以既有 helper 和数据通道完成相同调用。 |
+| `PhoneOperationPort` | 输入 `OperationContext(profileId, attachmentGeneration, expectedCapabilityRevision, cancellation)` 及类型化参数。查询目录、媒体、音量和输出，启动和停止音频或画面会话，回读操作结果。App adapter 用协议，ADB adapter 以既有 helper 和数据通道完成相同调用。 |
 | `PermissionBackend` | Android 本地端 `observe`、显式 `requestAuthorization`、`capabilities`、`acquire(operation, scope, generation)`、`invalidate`、`close`。租约提供白名单业务调用及 cancel/close，操作前复查身份、授权、作用对象和系统状态。普通用户授权 UI 在 Android 本地进行。 |
 
-业务请求按能力与作用域协商。目录和音频使用 `catalog.list`、`volume.get` / `volume.set`、`audio.devices.list`、`audio.capture.start`、`audio.play.start`、`audio.route.set`。媒体使用 `media.get`、`media.control` 和 `media.unwatch`。画面使用 `display.start`、`display.next`。文件使用 `file.list`、`file.offer`、`file.open`、`file.chunk`、`file.finish`。剪贴板使用 `clipboard.watch`、`clipboard.get`、`clipboard.set`、`clipboard.unwatch`。各扩展规定 `stream.stop` 或 `cancel` 的作用范围。写操作只在同一代次且具备幂等键时重试，结果不明先回读。输入、剪贴板、媒体启动和文件确认不跨代重放。协议只接受具名业务调用和授权范围内的逻辑文件名。
+业务请求按能力与作用域协商。目录和音频使用 `catalog.list`、`volume.get` / `volume.set`、`audio.devices.list`、`audio.capture.start`、`audio.play.start`、`audio.route.set`。媒体使用 `media.get`、`media.control` 和 `media.unwatch`。画面使用 `display.start`、`display.next`。各扩展规定 `stream.stop` 或 `cancel` 的作用范围。写操作只在同一代次且具备幂等键时重试，结果不明先回读。输入和媒体启动绑定到当前会话。协议只接受具名业务调用。
 
 共用错误包含 `not_implemented`、`permission_required`、`permission_lost`、`unsupported`、`target_unavailable`、`identity_conflict`、`not_paired`、`version_mismatch`、`stale_session`、`invalid_argument`、`busy`、`timeout`、`canceled` 和 `io_failure`。允许携带安全的原因码和短期可重试标记，UI 使用本地文案。返回成功必须有对应 API 或被操作对象的确认；仅接受任务时返回进行中状态。
 
 ## 发现和配对
 
+当前产品从附近列表选手机，双方独立核对八位数字并确认。配对成功后，手机用户可主动播放这台电脑的声音。后续连接绑定同一受信公钥。下面的一次性邀请格式保留供旧端和协议检查使用。
+
 1. 默认不监听。用户开启「连接电脑」后，App 在所选本地接口和动态端口创建监听，限时公布 `_sonicroute._tcp`。NSD TXT 只包含主要版本、随机短期实例标志和是否开放配对，禁止可用于永久跟踪的标识、密钥或真实用户数据。手工导入邀请与发现同样核验身份。配对窗口初始拟定 120 秒，一次性邀请、最多五次错误尝试及少量并发；暂停或离开页面时丢弃未完成邀请。
 2. Android 生成高熵一次性邀请（至少 128 bit 随机秘密），内容包含协议、地址提示、加密身份公钥 SHA-256 指纹和秘密。采用可复制文本；二维码只编码同一邀请。已有 ADB 的六位码和 `WIFI:T:ADB` 仅用于 ADB。用户在 Android 本地确认 Windows 名称与指纹。
 3. 使用 Android JSSE 和 Windows SslStream 的 TLS。TLS 1.3 优先，若受支持 Windows 版本需要 TLS 1.2，则只允许经验证的 ECDHE+AEAD 套件，并验证协商矩阵。首次 TLS 必须匹配邀请中的 Android 公钥指纹后才能递交秘密。Android 首配窗口仅允许固定配对消息，只有秘密、Windows 持钥证明和本地确认全通过时提交信任。Windows 持钥证明绑定双方公钥、邀请 ID、版本和服务器随机挑战，采用平台 ECDSA P-256/SHA-256。私钥通过 Android Keystore 与 Windows 系统保护存储。配对确认丢失时允许用同一已验证的请求恢复收据，禁止重消费邀请。
-4. 后续连接使用双向 TLS 固定双方公钥。失败、键变化、证书更新不匹配、过期或身份冲突时停止会话，按密钥轮转或重新配对流程处理。Android 主动撤销发送认证会话内的 `session.error(permission_lost)` 并关流。Windows 收到该事件或经公钥匹配的握手收到明确 `not_paired` 后关闭自动恢复，保留档案供用户重新配对。Windows 本地撤销关闭通道并删除可用信任状态。SRAP 1.0 未提供远程取消配对命令，手机端的信任通过手机列表管理。配对过程和日志不包含 ADB 密钥、设备序列及剪贴板正文。[Android Keystore](https://developer.android.com/privacy-and-security/keystore)
+4. 后续连接使用双向 TLS 固定双方公钥。失败、键变化、证书更新不匹配、过期或身份冲突时停止会话，按密钥轮转或重新配对流程处理。Android 主动撤销发送认证会话内的 `session.error(permission_lost)` 并关流。Windows 收到该事件或经公钥匹配的握手收到明确 `not_paired` 后关闭自动恢复，保留档案供用户重新配对。Windows 本地撤销关闭通道并删除可用信任状态。SRAP 1.0 未提供远程取消配对命令，手机端的信任通过手机列表管理。配对过程和日志不包含 ADB 密钥或设备序列。[Android Keystore](https://developer.android.com/privacy-and-security/keystore)
 
 ### 附近设备配对
 
@@ -96,7 +96,7 @@ TCP/TLS 连接只公开本协议。首个完整帧须为 `hello`，校验协议�
 - `pair.begin` 体为 `{inviteId}`。`pair.challenge` 回复同一 `id`，体为 `{inviteId, challenge}`。固定长度二进制字段使用无填充 base64url。`inviteId` 为 16 字节，`challenge` 为 32 字节。客户端提交 `pair.prove`，含 `{inviteId, secret, publicKey, signature, displayName}`，其中公钥为 DER SPKI。签名输入依次拼接 ASCII `SRAP1/PAIR`、一个零字节、原始 inviteId、原始 challenge、Android 和 Windows 的 SPKI SHA-256（各 32 字节），以及大端 16 位 major/minor。签名使用 ECDSA P-256/SHA-256，签名采用 DER 编码。`pair.result` 按原请求 `id` 返回 `pending`、`done` 或错误。用户确认并持久化后才能返回 `done`。操作会话随后通过双向 TLS 建立。
 - `capabilities` 是完整快照，体为 `{capabilityRevision, entries:[{id,state,reason?,scope?,limits?}]}`。修订为非负 64 位整数，在同一会话内变更时递增。`reason`、`scope` 为字符串，`limits` 为字符串到字符串的对象。状态为 `not_implemented`、`needs_authorization`、`unsupported`、`unavailable` 或 `available`。忽略未知能力及状态，未宣告的能力不可用。请求声明当时的修订，服务端重新校验实际授权、对象与作用域。回退、撤权或资源变动时发新快照并取消受影响操作。
 - `request` 体为 `{op, capabilityRevision, params, idempotencyKey?}`。`response` 使用原请求 `id`，体为 `{status:"done"|"pending"|"error", result?, error?, reason?, retryable?}`。`error` 使用前述 14 个错误 ID。`cancel` 的体为 `{requestId}` 或 `{streamId}`，取消和关闭幂等。`event` 的体为 `{name, ...eventFields}`。
-- 二进制媒体按协商过的 codec、PTS、上限、序号和分片规则重组。每路流拥有有界窗口，控制与取消优先，慢消费者背压。文件由用户确认大小、逻辑名称、目标、摘要，校验后提交。剪贴板最多 65536 个 UTF-8 字节，正文走数据帧，控制请求使用 `{streamId, byteLength, revision}`，通过独立修订防回环。
+- 二进制媒体按协商过的 codec、PTS、上限、序号和分片规则重组。每路流拥有有界窗口，控制与取消优先，慢消费者背压。
 
 ### 音量、输出键及路由验收
 
@@ -106,7 +106,7 @@ TCP/TLS 连接只公开本协议。首个完整帧须为 `hello`，校验协议�
 | `owned_track` | 需要 `audio.play`。以已认证会话拥有的 `streamId` 寻址。写 `trackGainPercent`（整数 0–100）、`trackMuted`（布尔）之一或同时写，回读两项。只作用于 SonicRoute 的目标音轨。 |
 | `other_app` | 需要 `audio.volume.other_app`。目标为当前会话目录中的 `appKey`，服务端解析用户与实际 UID，外部请求不可直接指定 UID。写 `percent`（整数 0–100），结果标明经回读的作用范围。播放器变化后的重应用须以同一授权为条件。 |
 
-能力词表为 `catalog.apps`、`media.control`、`volume.device`、`audio.capture.device`、`audio.capture.app`、`audio.capture.exclusive`、`audio.play`、`audio.devices`、`audio.route.owned`、`audio.route.other_app`、`audio.volume.other_app`、`bluetooth.control`、`sharing.prompt`、`display.mirror`、`display.virtual`、`display.input`、`files.transfer`、`clipboard.sync`、`automation.rules`。
+能力词表为 `catalog.apps`、`media.control`、`volume.device`、`audio.capture.device`、`audio.capture.app`、`audio.capture.exclusive`、`audio.play`、`audio.devices`、`audio.route.owned`、`audio.route.other_app`、`audio.volume.other_app`、`bluetooth.control`、`sharing.prompt`、`display.mirror`、`display.virtual`、`display.input`、`automation.rules`。
 
 输出逻辑键为 `current`、`speaker`、`bt:<token>`、`wired:<token>` 和 `usb:<token>`。各 token 是不透明字符串，可包含冒号。Windows 合成 ID `android-out:<phoneKey>:<sinkKey>`，既有档案和输出键原样兼容。只有当前后端实际枚举并可操作的端点进入可选列表。
 

@@ -32,8 +32,6 @@ enum class Capability(val wireId: String) {
     PROMPT_SHARING("sharing.prompt"),
     VIRTUAL_DISPLAY("display.virtual"),
     REMOTE_INPUT("display.input"),
-    FILE_TRANSFER("files.transfer"),
-    CLIPBOARD_SYNC("clipboard.sync"),
     AUTOMATION("automation.rules");
 
     companion object {

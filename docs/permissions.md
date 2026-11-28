@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | 手机投屏 | 每次在 Android 系统选择框确认；Android 10–13 提供整屏 | 同普通权限 | 同普通权限 | 同普通权限 |
 | 在电脑播放手机声音 | 首次录音权限，每次 Android 投影同意。Android 14+ 未取得权威 UID 时须在手机明确声音范围 | 同普通权限 | API 36 可对本次投影只读核对系统记录的虚拟显示与目标 UID。接口、身份或系统回读不符则回到明确选择 | 使用普通权限的声音范围选择 |
-| 收听电脑 | 在手机点播放，电脑首次本地允许当前手机。手机只对该电脑的当前认证会话发布请求 | 同普通权限 | 同普通权限 | 同普通权限 |
+| 收听电脑 | 双方配对后，在手机点播放即可。手机只向所选电脑的当前认证会话发布本次收听请求 | 同普通权限 | 同普通权限 | 同普通权限 |
 | 电脑发起投屏或手机声音 | 只能请求手机显示本地选择。锁屏、后台、未授权及断开都不会自动开放内容 | 同普通权限 | 同普通权限 | 同普通权限 |
 
 用户同意全部媒体时会排除 SonicRoute 自身 UID；单应用声音按本次安装包的 UID 和签名绑定。平台或播放器禁止捕获的内容仍受 Android 保护。Android 的系统窗口选择和按 UID 的音频过滤有各自独立的接口。[Android 播放捕获](https://developer.android.com/media/platform/av-capture) · [Android 投影](https://developer.android.com/media/grow/media-projection)
@@ -30,7 +30,7 @@
 
 | 能力 | 普通权限 | Shizuku Shell | Shizuku Root | 直接 Root |
 | --- | --- | --- | --- | --- |
-| 可信电脑连接、认证、局域网文件 | 系统网络能力及用户同意。文件通过 SAF，仅授权目录。 | 同普通，权限后端不扩大远端范围。 | 同普通。 | 同普通。 |
+| 可信电脑连接与认证 | 双方通过局域网核对配对码并确认。 | 同普通，权限后端不扩大远端范围。 | 同普通。 | 同普通。 |
 | 应用、媒体目录与手机音量 | 受包可见性限制。媒体控制需可访问的会话或通知访问授权。允许的系统音量受 AudioManager/免打扰约束。 | 可探测 shell 用户范围与系统服务。 | 可探测 root 用户范围与系统服务。 | 逐操作读取实际系统能力。 |
 | 整机/应用捕获 | API 29+ MediaProjection + AudioPlaybackCapture；仅同用户且使用允许用途、来源允许捕获。应用范围按 UID 匹配。 | 已有 ADB shell 实现为功能参考；逐 ROM 探测，Shell UID 本身不保证权限。 | 逐 ROM 验证 AudioPolicy 及 SELinux。 | 同类候选，分别核验 UID、SELinux 与回执。 |
 | 独占捕获、只在目标输出 | 普通捕获可保留来源播放；独占控制没有通用公开接口。 | 系统策略可行性和恢复需验证。 | 逐系统功能验证，缺少可靠恢复时不可用。 | 同类候选，设置变更须有恢复和回读。 |
@@ -38,7 +38,6 @@
 | 其他应用的路由和独立音量 | 无普通公开的通用逐应用控制。 | 受 shell 特权和 OEM AudioPolicy 支持约束，未验证前不可用。 | 需验证真实策略、范围、恢复及无副作用。 | 需验证真实策略、范围、恢复及无副作用。 |
 | 蓝牙、USB、有线、扬声器等 | 音频设备回调枚举。蓝牙权限按版本与动作取得，配对/连接优先用系统 UI，普通 API 无法保证控制所有 profile。 | 额外控制逐 profile 和 ROM 核验。 | 同左，结果以真实设备状态为准。 | 同左，结果以真实设备状态为准。 |
 | 投屏、独立屏、输入 | 用户每次同意的 MediaProjection。App 自有虚拟显示与跨应用独立显示分开。普通模式无任意跨应用输入注入。 | 按设备和 display 范围验证。 | 逐 ROM 验证拥有的任务、显示和输入权限。 | 同左，验证清理与输入限制。 |
-| 剪贴板 | 普通前台路径受系统隐私与当前焦点约束，明确开关。 | 逐 ROM 核验事件访问，禁止回环。 | 需经相同开关和范围限制。 | 同左。 |
 | 自动化 | 用户启用规则后调用可用能力，触发事件受系统限制。 | 仅运行已获授权的动作。 | 同左。 | 同左，Root 失效暂停受影响规则。 |
 
 [Android 音频捕获](https://developer.android.com/media/platform/av-capture) · [AudioRouting](https://developer.android.com/reference/android/media/AudioRouting) · [蓝牙权限](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) · [MediaProjection](https://developer.android.com/media/grow/media-projection)

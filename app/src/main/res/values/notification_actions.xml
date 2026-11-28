@@ -1,0 +1,6 @@
+<resources>
+    <string name="notification_choose_computer">Choose the connected PC whose sound you want to play on this phone.</string>
+    <string name="notification_switch_to_screen">Stop sharing phone audio and choose a screen to cast?</string>
+    <string name="notification_switch_to_audio">Stop casting and choose phone audio to share?</string>
+    <string name="notification_switch">Switch</string>
+</resources>

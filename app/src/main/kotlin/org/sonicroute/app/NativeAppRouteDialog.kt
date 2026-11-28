@@ -69,8 +69,10 @@ private class RouteDialogSession(private val activity: Activity, private val run
     private lateinit var appPicker: View
     private lateinit var targetPicker: View
     private lateinit var chosenApp: Button
-    private lateinit var outputs: ActionStrip
+    private lateinit var outputs: LinearLayout
     private lateinit var status: TextView
+    private lateinit var openPlayer: Button
+    private lateinit var observedDevices: TextView
     private lateinit var permissionsAction: Button
     private lateinit var more: Button
     private lateinit var morePanel: View
@@ -88,6 +90,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
     private var observedRoute: NativeAppRoutingState? = null
     private var ignoredOutcome: NativeAppRoutingState? = null
     private var selectedOutputRemoved = false
+    private var switchAfterRestore: NativeAppOutput? = null
     private var moreExpanded = false
     private var savedRules = emptyList<NativeSavedRoute>()
     private val hasVendorSettings = listOf(Build.MANUFACTURER, Build.BRAND).any {
@@ -135,6 +138,18 @@ private class RouteDialogSession(private val activity: Activity, private val run
         outputs = view.findViewById(R.id.route_output)
         rebuildOutputs()
         status = view.findViewById(R.id.route_result)
+        observedDevices = view.findViewById(R.id.route_observed)
+        openPlayer = view.findViewById<Button>(R.id.route_open_player).apply {
+            setOnClickListener {
+                val active = runtime.currentSnapshot().nativeAppRoute
+                val app = selectedApp ?: return@setOnClickListener
+                if (active.phase != "waiting_playback" || active.packageName != app.packageName) return@setOnClickListener
+                val launch = activity.packageManager.getLaunchIntentForPackage(app.packageName) ?: return@setOnClickListener
+                try { activity.startActivity(launch) }
+                catch (_: ActivityNotFoundException) { visibility = View.GONE }
+                catch (_: SecurityException) { visibility = View.GONE }
+            }
+        }
         permissionsAction = view.findViewById<Button>(R.id.route_permissions).apply {
             setOnClickListener {
                 val draft = saveState()
@@ -145,22 +160,13 @@ private class RouteDialogSession(private val activity: Activity, private val run
         bindOptions(view)
 
         val window = AlertDialog.Builder(activity).setTitle(R.string.audio_app_output).setView(view)
-            .setPositiveButton(R.string.native_route_apply, null)
+            .setPositiveButton(R.string.native_route_restore, null)
             .setNegativeButton(R.string.audio_close, null).create()
         dialog = window
         window.setOnDismissListener { finish(window) }
         window.show()
-        window.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { button ->
-            val active = runtime.currentSnapshot().nativeAppRoute.active
-            if (button.tag == R.string.native_route_restore && active) runtime.restoreLocalAppRoute()
-            if (button.tag == R.string.native_route_apply && !active) {
-                val app = selectedApp ?: return@setOnClickListener
-                val output = outputForSubmission() ?: return@setOnClickListener
-                if (!runtime.routeLocalApp(app.packageName, app.uid, output)) {
-                    status.text = activity.getString(R.string.native_route_ident)
-                    status.visibility = View.VISIBLE
-                }
-            }
+        window.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (runtime.currentSnapshot().nativeAppRoute.active) runtime.restoreLocalAppRoute()
         }
         runtime.setAppPickerOpen(true)
         render(runtime.currentSnapshot())
@@ -223,6 +229,8 @@ private class RouteDialogSession(private val activity: Activity, private val run
     private fun finish(window: AlertDialog) {
         if (dialog !== window) return
         dialog = null
+        switchAfterRestore = null
+        runtime.cancelNativeAppOutputRead()
         search.dismiss()
         icons.close()
         closed()
@@ -252,12 +260,21 @@ private class RouteDialogSession(private val activity: Activity, private val run
         selectedOutputRemoved = false
         ignoredOutcome = snapshot.nativeAppRoute
         render(snapshot)
+        if (app != null) runtime.readNativeAppOutput(app) else runtime.cancelNativeAppOutputRead()
     }
 
     fun render(snapshot: SonicRouteRuntimeSnapshot) {
         val window = dialog?.takeIf { it.isShowing } ?: return
         val route = snapshot.nativeAppRoute
         val audio = snapshot.audio
+        val nextOutput = switchAfterRestore
+        if (nextOutput != null && !route.active) {
+            switchAfterRestore = null
+            if (route.phase == "restored" && route.packageName == appPackage) {
+                selectOutput(nextOutput)
+                return
+            }
+        }
         if (observedOutputs !== audio.outputs) {
             observedOutputs = audio.outputs
             refreshOutputs()
@@ -294,7 +311,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
         search.update(audio.appCatalog, audio.catalogState, snapshot.media, choosing)
         val identity = selectedApp ?: appPackage
         if (!choosing && (chosenApp.tag != identity || chosenApp.isEnabled == route.active)) {
-            val label = selectedApp?.let { activity.appChoiceLabel(it) } ?: appPackage.orEmpty()
+            val label = selectedApp?.label?.takeIf { it.isNotBlank() } ?: appPackage.orEmpty()
             chosenApp.tag = identity
             chosenApp.text = label
             chosenApp.isEnabled = !route.active
@@ -303,25 +320,37 @@ private class RouteDialogSession(private val activity: Activity, private val run
             chosenApp.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, if (route.active) 0 else R.drawable.ic_next, 0)
             selectedApp?.let { icons.bind(chosenApp, it) }
         }
-        for (i in 0 until outputs.childCount) {
-            (outputs.getChildAt(i) as RadioButton).apply {
-                isEnabled = !route.active
-                isChecked = tag == selectedOutput
-            }
-        }
         val permissions = snapshot.permissions
         val ready = when (permissions.active) {
             Backend.STANDARD -> false
             Backend.SHIZUKU_SHELL, Backend.SHIZUKU_ROOT, Backend.DIRECT_ROOT -> permissions.backends[permissions.active]?.status == BackendStatus.READY
         }
         val choices = selectedApp != null && selectedOutput != null
+        val relevant = route.packageName == appPackage && route !== ignoredOutcome
+        val knownOutput = route.actualDeviceIds.distinct().singleOrNull().takeIf { relevant && route.phase !in setOf("restoring", "applying") }
+        for (i in 0 until outputs.childCount) {
+            (outputs.getChildAt(i) as RadioButton).apply {
+                val device = tag as NativeAppOutput
+                isEnabled = ready && selectedApp != null && (!route.active || route.phase == "verified")
+                isChecked = device.id == knownOutput
+            }
+        }
+        observedDevices.visibility = if (relevant && route.targetId != 0 && route.originalDeviceIds.isNotEmpty()) View.VISIBLE else View.GONE
+        if (observedDevices.visibility == View.VISIBLE) observedDevices.text = activity.getString(
+            R.string.native_route_observed, route.targetId.toString(), route.originalDeviceIds.joinToString(),
+            route.actualDeviceIds.joinToString().ifEmpty { "—" })
         permissionsAction.visibility = if (!ready && !route.active) View.VISIBLE else View.GONE
+        val waitingApp = selectedApp?.takeIf { relevant && route.phase == "waiting_playback" }
+        if (openPlayer.tag != waitingApp) {
+            openPlayer.tag = waitingApp
+            openPlayer.visibility = if (waitingApp == null ||
+                activity.packageManager.getLaunchIntentForPackage(waitingApp.packageName) == null) View.GONE else View.VISIBLE
+            if (waitingApp != null) openPlayer.text = activity.getString(R.string.native_route_open_player, waitingApp.label)
+        }
         renderOptions(snapshot, ready, choices)
         window.getButton(AlertDialog.BUTTON_POSITIVE).apply {
-            val action = if (route.active) R.string.native_route_restore else R.string.native_route_apply
-            if (tag != action) { tag = action; setText(action) }
-            visibility = if (route.active || ready && !choosing) View.VISIBLE else View.GONE
-            isEnabled = if (route.active) route.phase != "restoring" else ready && choices
+            visibility = if (route.active) View.VISIBLE else View.GONE
+            isEnabled = route.phase != "restoring"
         }
         val message = message(snapshot, ready)
         if (status.text.toString() != message) status.text = message
@@ -345,7 +374,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
         useRule.setText(if (watching) R.string.native_rule_pause else R.string.native_rule_use)
         useRule.isEnabled = watching || ready && !snapshot.nativeAppRoute.active && selected != null
         saveRule.visibility = if (choices) View.VISIBLE else View.GONE
-        val hasOptions = choices || hasVendorSettings || savedRules.isNotEmpty()
+        val hasOptions = choices || appPackage != null && hasVendorSettings || savedRules.isNotEmpty() || observedDevices.visibility == View.VISIBLE
         more.visibility = if (hasOptions) View.VISIBLE else View.GONE
         val expanded = hasOptions && moreExpanded
         if (more.tag != expanded) {
@@ -359,7 +388,15 @@ private class RouteDialogSession(private val activity: Activity, private val run
         val relevant = route.active || route.packageName == appPackage && route !== ignoredOutcome
         val reason = route.reason.takeIf { relevant }
         val phase = route.phase.takeIf { relevant }
+        if (reason == "target_readback_failed") {
+            val actual = route.actualDeviceIds.distinct().singleOrNull()
+            val previous = route.originalDeviceIds.distinct().singleOrNull()
+            val device = devices.singleOrNull { it.id == actual }
+            if (device != null && actual == previous && actual != route.targetId)
+                return activity.getString(R.string.native_route_output_unchanged, deviceName(device))
+        }
         val text = when {
+            phase == "waiting_playback" -> R.string.native_route_wait_playback
             phase == "applying" -> R.string.native_route_checking
             phase == "restoring" -> R.string.native_route_restoring
             selectedOutputRemoved -> R.string.route_choose_replacement
@@ -381,7 +418,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
             snapshot.audio.catalogState == LauncherCatalogState.FAILED -> R.string.app_catalog_failed
             snapshot.audio.catalogState != LauncherCatalogState.READY -> R.string.app_catalog_loading
             appPackage != null && devices.isEmpty() -> R.string.audio_outputs_empty
-            ready && selectedApp != null && selectedOutput != null -> R.string.native_route_ready
+            !ready && selectedApp != null -> R.string.native_route_needs_backend
             else -> return ""
         }
         return buildString {
@@ -389,11 +426,6 @@ private class RouteDialogSession(private val activity: Activity, private val run
             if (phase == "verified" && snapshot.permissions.active == Backend.DIRECT_ROOT) {
                 append('\n')
                 append(activity.getString(R.string.native_route_root_lease))
-            }
-            if (relevant && route.originalDeviceIds.isNotEmpty()) {
-                append('\n')
-                append(activity.getString(R.string.native_route_observed, route.originalDeviceIds.joinToString(),
-                    route.actualDeviceIds.joinToString().ifEmpty { "—" }))
             }
         }
     }
@@ -408,16 +440,29 @@ private class RouteDialogSession(private val activity: Activity, private val run
                 text = if (counts[name] == 1) name else activity.getString(R.string.native_route_target, name, device.id)
                 minimumHeight = resources.getDimensionPixelSize(R.dimen.touch_min_height)
                 tag = device
-                setOnClickListener {
-                    val snapshot = runtime.currentSnapshot()
-                    if (!snapshot.nativeAppRoute.active) {
-                        selectedOutput = device
-                        selectedOutputRemoved = false
-                        ignoredOutcome = snapshot.nativeAppRoute
-                    }
-                    render(snapshot)
-                }
+                setOnClickListener { selectOutput(device) }
             })
+        }
+    }
+
+    private fun selectOutput(device: NativeAppOutput) {
+        val app = selectedApp ?: return
+        val snapshot = runtime.currentSnapshot()
+        val route = snapshot.nativeAppRoute
+        if (route.active && route.phase != "verified") return
+        if (route.phase == "verified" && route.packageName == app.packageName && route.targetId == device.id) {
+            render(snapshot)
+            return
+        }
+        selectedOutput = device
+        selectedOutputRemoved = false
+        if (outputForSubmission() == null) return
+        if (route.phase == "verified") {
+            switchAfterRestore = device
+            runtime.restoreLocalAppRoute()
+        } else if (!runtime.routeLocalApp(app.packageName, app.uid, device)) {
+            status.setText(R.string.native_route_ident)
+            status.visibility = View.VISIBLE
         }
     }
 

@@ -11,6 +11,7 @@ import moe.shizuku.server.IShizukuService
 import org.sonicroute.core.AppCatalogEntry
 import org.sonicroute.core.Backend
 import org.sonicroute.core.BackendStatus
+import org.sonicroute.core.NativeAppRoutingPipe
 import org.sonicroute.core.PermissionSnapshot
 import rikka.shizuku.Shizuku
 
@@ -24,7 +25,7 @@ data class NativeAppRoutingState(
     val originalDeviceIds: List<Int> = emptyList(),
     val actualDeviceIds: List<Int> = emptyList()
 ) {
-    val active: Boolean get() = phase in setOf("applying", "verified", "restoring")
+    val active: Boolean get() = phase in setOf("applying", "waiting_playback", "verified", "restoring")
 }
 
 /** One local user's selection owns one non-daemon Shizuku service and its render policy. */
@@ -42,10 +43,27 @@ internal class NativeAppRouting(private val context: Context, private val change
     }.getOrDefault(emptyList())
 
     fun apply(app: AppCatalogEntry, output: NativeAppOutput, snapshot: PermissionSnapshot, savedSigner: String? = null) {
+        start(app, output, snapshot, savedSigner)
+    }
+
+    fun readOutput(app: AppCatalogEntry, snapshot: PermissionSnapshot) {
+        if (binding?.let { it.output == null && it.app.packageName == app.packageName && it.app.uid == app.uid } == true) return
+        start(app, null, snapshot, null)
+    }
+
+    fun cancelRead() {
+        val current = binding
+        if (current != null) {
+            if (current.output == null) finish(current, "idle", "", NativeAppRoutingState())
+        } else if (state.targetId == 0 && state.phase != "idle") update(NativeAppRoutingState())
+    }
+
+    private fun start(app: AppCatalogEntry, output: NativeAppOutput?, snapshot: PermissionSnapshot, savedSigner: String?) {
+        cancelRead()
         if (binding != null) return
-        val candidate = NativeAppRoutingState("applying", "", app.packageName, output.id)
+        val candidate = NativeAppRoutingState(if (output == null) "reading" else "applying", "", app.packageName, output?.id ?: 0)
         if (!ready(snapshot)) { update(candidate.copy(phase = "error", reason = "routing_permission_required")); return }
-        if (output !in physicalOutputs()) { update(candidate.copy(phase = "error", reason = "target_disconnected")); return }
+        if (output != null && output !in physicalOutputs()) { update(candidate.copy(phase = "error", reason = "target_disconnected")); return }
         val signer = runCatching { NativeAppRoutingIdentity.packageSigner(context, app.packageName) }.getOrNull()
         if (signer == null || savedSigner != null && signer != savedSigner) {
             update(candidate.copy(phase = "error", reason = "ambiguous_app_identity")); return
@@ -74,6 +92,7 @@ internal class NativeAppRouting(private val context: Context, private val change
 
     fun restore() {
         val b = binding ?: return
+        if (b.output == null) { cancelRead(); return }
         if (state.phase == "restoring") return
         val api = b.api
         if (api == null && b.direct == null) { finish(b, "released", "operation_canceled"); return }
@@ -100,11 +119,14 @@ internal class NativeAppRouting(private val context: Context, private val change
         }.getOrDefault(false)
     }
 
-    private inner class Binding(val app: AppCatalogEntry, val signer: String, val output: NativeAppOutput, val backend: Backend, val generation: Long)
+    private inner class Binding(val app: AppCatalogEntry, val signer: String, val output: NativeAppOutput?, val backend: Backend, val generation: Long)
         : ServiceConnection, IBinder.DeathRecipient {
         val args by lazy(LazyThreadSafetyMode.NONE) {
             Shizuku.UserServiceArgs(ComponentName(context.packageName, NativeAppRoutingService::class.java.name))
-                .daemon(false).processNameSuffix("app_route").debuggable(false).version(1)
+                .daemon(false).apply {
+                    if (output == null) tag("read-" + java.util.UUID.randomUUID()).processNameSuffix("app_route_read")
+                    else processNameSuffix("app_route")
+                }.debuggable(false).version(2)
         }
         var api: INativeAppRouting? = null
         var direct: NativeDirectAppRouting? = null
@@ -112,6 +134,7 @@ internal class NativeAppRouting(private val context: Context, private val change
         val timeout = Runnable { finish(this, "error", when {
             state.phase == "restoring" -> "release_readback_unavailable"
             !connected -> "backend_connection_timed_out"
+            output == null -> "device_readback_unavailable"
             else -> "target_readback_failed"
         }) }
         val observer = object : INativeAppRouteObserver.Stub() {
@@ -120,13 +143,22 @@ internal class NativeAppRouting(private val context: Context, private val change
                 val readback = state.copy(phase = phase, reason = reason, originalDeviceIds = originalDeviceIds.toList(),
                     actualDeviceIds = actualDeviceIds.toList())
                 when (phase) {
-                    "verified" -> if (state.phase == "applying") {
+                    "waiting_playback" -> if (output != null && state.phase == "applying") {
+                        main.removeCallbacks(timeout)
+                        main.postDelayed(timeout, NativeAppRoutingPipe.PLAYBACK_WAIT_MS + 5000)
+                        update(readback)
+                    }
+                    "verified" -> if (state.phase == "applying" || state.phase == "waiting_playback") {
                         if (backend != Backend.DIRECT_ROOT && !shizukuGranted(backend)) {
                             finish(this@Binding, "released", "routing_permission_required")
                             return@post
                         }
                         main.removeCallbacks(timeout)
                         update(readback)
+                    }
+                    "observed" -> if (output == null) {
+                        if (backend == Backend.DIRECT_ROOT || shizukuGranted(backend)) finish(this@Binding, phase, reason, readback)
+                        else finish(this@Binding, "released", "routing_permission_required")
                     }
                     "restored", "released", "error" -> finish(this@Binding, phase, reason, readback)
                 }
@@ -141,7 +173,8 @@ internal class NativeAppRouting(private val context: Context, private val change
                 api = bound
                 connected = true
                 service.linkToDeath(this, 0)
-                bound.applyRoute(app.packageName, app.uid, signer, output.id, output.type, output.address, observer)
+                if (output == null) bound.readOutput(app.packageName, app.uid, signer, observer)
+                else bound.applyRoute(app.packageName, app.uid, signer, output.id, output.type, output.address, observer)
             } catch (_: Exception) { finish(this, "error", "backend_unavailable") }
         } }
         override fun binderDied() { main.post { finish(this, "released", "backend_closed") } }

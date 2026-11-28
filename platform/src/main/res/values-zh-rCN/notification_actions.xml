@@ -1,0 +1,19 @@
+<resources>
+    <string name="notification_pc_start">听电脑声音</string>
+    <string name="notification_pc_stop">停止听电脑声音</string>
+    <string name="notification_screen_start">投屏</string>
+    <string name="notification_screen_stop">停止投屏</string>
+    <string name="notification_audio_start">共享手机声音</string>
+    <string name="notification_audio_stop">停止共享手机声音</string>
+    <string name="notification_open_pc">连接电脑</string>
+    <string name="notification_continue">查看请求</string>
+    <string name="notification_pc_waiting">正在等待 %1$s 的声音</string>
+    <string name="notification_pc_playing">正在播放 %1$s 的声音</string>
+    <string name="notification_screen_waiting">正在等待 %1$s 打开投屏</string>
+    <string name="notification_screen_sending">正在向 %1$s 投屏</string>
+    <string name="notification_audio_waiting">正在为 %1$s 准备手机声音</string>
+    <string name="notification_audio_sending">正在向 %1$s 共享手机声音</string>
+    <string name="notification_pair_review">%1$s 请求配对，点按查看。</string>
+    <string name="notification_pair_waiting">正在等待 %1$s 确认配对</string>
+    <string name="notification_verify_connection">有电脑连接需要确认，点按查看。</string>
+</resources>

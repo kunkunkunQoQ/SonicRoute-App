@@ -78,13 +78,11 @@ class LanServerController(
         { OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val readSharedMediaPackageState: (String) -> OperationResult<Boolean> =
         { OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
-    private val sharedClipboard: LocalSharedClipboard? = null,
     private val sharedCapture: SharedPlaybackCapture? = null,
     private val sharedScreen: SharedScreenProjection? = null,
     private val requestLocalSharing: (String, String, String) -> OperationResult<Unit> = { _, _, _ ->
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val onSessionLimitsChanged: () -> Unit = {},
-    private val fileStore: org.sonicroute.core.SharedFileStore? = null,
     private val controlSharedMedia: (String, String, Long?, (OperationResult<MediaPlayerSnapshot>) -> Unit) -> AutoCloseable =
         { _, _, _, done -> done(OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)); AutoCloseable {} }
 ) : AutoCloseable {
@@ -148,15 +146,6 @@ class LanServerController(
             runAudioCommand(session, revision) {
                 sharedCapture?.open(session, peer, null) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
             }
-        override val sharedFiles get() = fileStore
-        override fun watchClipboard(session: String, capabilities: Long, watchId: String, changed: () -> Unit) =
-            runAudioCommand(session, capabilities) { sharedClipboard?.watch(session, watchId, changed) ?: unavailableClipboard() }
-        override fun readClipboard(session: String, capabilities: Long, watchId: String) =
-            runAudioCommand(session, capabilities) { sharedClipboard?.read(session, watchId) ?: unavailableClipboard() }
-        override fun writeClipboard(session: String, capabilities: Long, watchId: String, expected: Long, text: String) =
-            runAudioCommand(session, capabilities) { sharedClipboard?.write(session, watchId, expected, text) ?: unavailableClipboard() }
-        override fun unwatchClipboard(session: String, watchId: String) { main.post { sharedClipboard?.unwatch(session, watchId) } }
-        private fun unavailableClipboard() = OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
         override fun readMedia(sessionId: String, revision: Long) =
             runAudioCommand(sessionId, revision, readSharedMedia)
 
@@ -311,6 +300,11 @@ class LanServerController(
     fun initIdentityAsync() {
         worker.execute {
             if (closed) return@execute
+            try {
+                releaseRetiredFolderAccess(appContext)
+            } catch (_: RuntimeException) {
+                // A provider can disappear mid-upgrade. Retry on the next process start.
+            }
             val id = runCatching { AndroidKeystoreIdentity.getOrCreate() }.getOrNull()
             main.post {
                 if (!closed && id != null) {

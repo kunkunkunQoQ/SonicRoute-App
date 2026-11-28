@@ -10,7 +10,14 @@ import org.sonicroute.core.Capability
 import org.sonicroute.core.CapabilityEntry
 import org.sonicroute.core.CapabilityStatus
 import org.sonicroute.core.ConnectionLifecycleMachine
+import org.sonicroute.core.AppCatalogEntry
 import org.sonicroute.core.ConnectionLifecycleSnapshot
+import org.sonicroute.core.ConnectionShortcut
+import org.sonicroute.core.ConnectionAction
+import org.sonicroute.core.NotificationPeer
+import org.sonicroute.core.NotificationShare
+import org.sonicroute.core.SrapPcmInput
+import org.sonicroute.core.connectionShortcuts
 import org.sonicroute.core.FeasibilityReport
 import org.sonicroute.core.JsonBool
 import org.sonicroute.core.JsonObject
@@ -42,8 +49,6 @@ data class SonicRouteRuntimeSnapshot(
     val volumeRules: List<LocalVolumeRule>,
     val media: LocalMediaState,
     val publishedMediaEnabled: Boolean,
-    val clipboardSharingEnabled: Boolean,
-    val files: LocalFileSharing,
     val playbackSharing: SharedPlaybackState?,
     val screenSharing: SharedScreenState?,
     val nativeAppRoute: NativeAppRoutingState,
@@ -94,28 +99,22 @@ class SonicRouteRuntime private constructor(context: Context) {
     private var appPickerOpen = false
     private val sharingSettings = appContext.getSharedPreferences("media_sharing", Context.MODE_PRIVATE)
     private val keyguard = appContext.getSystemService(android.app.KeyguardManager::class.java)
-    private var clipboardWindow: java.lang.ref.WeakReference<android.view.View>? = null
-    private val sharedClipboard = LocalSharedClipboard(appContext, ::hasFocusedAppWindow)
+    private var sharingWindow: java.lang.ref.WeakReference<android.view.View>? = null
     private val sharedCapture = SharedPlaybackCapture(appContext) {
         onLocalCapabilitiesObserved(lastLocalCapabilities)
+        refreshNotificationIfRunning()
         publish()
     }
     private val sharedScreen = SharedScreenProjection(appContext) {
         onLocalCapabilitiesObserved(lastLocalCapabilities)
+        refreshNotificationIfRunning()
         publish()
     }
     private val nativeAppRouting = NativeAppRouting(appContext, ::onNativeAppRoutingChanged)
     private val nativeRouteRules = NativeAppRoutingRules(appContext, nativeAppRouting, { lastPermissionSnapshot }, ::onNativeRulesChanged)
-    private var clipboardWindowFocused = false
-    private var clipboardSharingEnabled = sharingSettings.getBoolean("foreground_clipboard", false)
     var publishedMediaEnabled: Boolean = sharingSettings.getBoolean("paired_computers", false)
         private set
     private val mediaSessions: LocalMediaSessions = LocalMediaSessions(appContext, ::onMediaChanged)
-    private val files = AndroidSharedFiles(appContext) {
-        onLocalCapabilitiesObserved(lastLocalCapabilities)
-        publish()
-    }
-
     private val audioController: LocalAudioController = LocalAudioController(
         context = appContext,
         speakerLabel = initialWords.getString(R.string.local_audio_speaker),
@@ -139,11 +138,9 @@ class SonicRouteRuntime private constructor(context: Context) {
         onSessionLimitsChanged = { permissionSession?.sessionLimitsChanged() },
         readSharedMedia = ::readSharedMedia,
         readSharedMediaPackageState = ::readSharedMediaPackageState,
-        sharedClipboard = sharedClipboard,
         sharedCapture = sharedCapture,
         sharedScreen = sharedScreen,
         requestLocalSharing = ::requestLocalSharing,
-        fileStore = files,
         controlSharedMedia = ::controlSharedMedia
     )
 
@@ -151,11 +148,42 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     init {
         lanController.initIdentityAsync()
-        files.restore()
         audioController.setAutomationMonitoring(automation.active)
     }
 
     fun isForegroundServiceRunning(): Boolean = fgsRunning
+
+    private var notificationAttention: Any? = null
+    private var notificationAttentionId: String? = null
+    internal fun notificationContentShortcut(snap: SonicRouteRuntimeSnapshot): ConnectionShortcut {
+        val pending = snap.sharingRequest ?: snap.lan.pendingPairing ?: snap.lan.approvedNearbyPairing ?: snap.lan.aliasBinding
+        if (notificationAttention !== pending) {
+            notificationAttention = pending
+            notificationAttentionId = pending?.let { java.util.UUID.randomUUID().toString() }
+        }
+        return ConnectionShortcut(ConnectionAction.OPEN_PC, request = notificationAttentionId)
+    }
+
+    internal fun notificationShortcuts(snap: SonicRouteRuntimeSnapshot): List<ConnectionShortcut> {
+        val peers = snap.lan.connectedPeers.map { it.fingerprintSha256 }.distinct()
+        val online = peers.mapNotNull { pin -> captureSessionForPeer(pin)?.let { NotificationPeer(pin, it) } }
+        val screen = snap.screenSharing?.let { sharing ->
+            val target = online.find { it.fingerprint == sharing.peer && sharedScreen.granted(it.session, it.fingerprint) }
+            val grant = sharedScreen.capability().limits["grant"]
+            if (target != null && grant != null) NotificationShare(target, grant) else null
+        }
+        val playback = snap.playbackSharing?.let { sharing ->
+            online.find { it.fingerprint == sharing.peer && sharedCapture.belongsTo(sharing.grantId, it.session) }
+                ?.let { NotificationShare(it, sharing.grantId.toString()) }
+        }
+        val play = snap.permissions.entry(Capability.PLAY_AUDIO)
+        return connectionShortcuts(online, peers.size > 1, snap.lan.pcListening,
+            play.status == CapabilityStatus.AVAILABLE && play.limits["pcm"] == SrapPcmInput.FORMAT,
+            screen, playback, snap.sharingRequest != null || snap.lan.pendingPairing != null ||
+                snap.lan.aliasBinding != null || snap.lan.approvedNearbyPairing != null).map {
+                    if (it.action == ConnectionAction.OPEN_PC) notificationContentShortcut(snap) else it
+                }
+    }
 
     fun captureSessionForPeer(peer: String): String? = lanController.uniqueSessionForPeer(peer)
     fun requestPcAudio(session: String, peer: String) = lanController.requestPcAudio(session, peer)
@@ -226,8 +254,6 @@ class SonicRouteRuntime private constructor(context: Context) {
         volumeRules = automation.snapshot,
         media = mediaSessions.state,
         publishedMediaEnabled = publishedMediaEnabled,
-        clipboardSharingEnabled = clipboardSharingEnabled,
-        files = files.state,
         playbackSharing = sharedCapture.state,
         screenSharing = sharedScreen.state,
         nativeAppRoute = nativeAppRouting.state,
@@ -241,7 +267,6 @@ class SonicRouteRuntime private constructor(context: Context) {
         main.removeCallbacks(finishRecreation)
         listeners += listener
         lifecycleMachine.onUiAttached()
-        files.setVisible(true)
         reconcileResources()
         listener(currentSnapshot())
     }
@@ -249,9 +274,9 @@ class SonicRouteRuntime private constructor(context: Context) {
     fun detachUi(listener: (SonicRouteRuntimeSnapshot) -> Unit, changingConfiguration: Boolean = false) {
         listeners -= listener
         if (listeners.isNotEmpty()) return
+        nativeAppRouting.cancelRead()
         main.removeCallbacks(finishRecreation)
         if (changingConfiguration) {
-            files.setVisible(false, keepOffer = true)
             main.postDelayed(finishRecreation, 5000)
         } else finishUiDetach()
     }
@@ -266,10 +291,7 @@ class SonicRouteRuntime private constructor(context: Context) {
 
         lifecycleMachine.onUiDetached()
         appPickerOpen = false
-        files.setVisible(false)
-        clipboardWindowFocused = false
-        clipboardWindow = null
-        updateClipboardGate()
+        sharingWindow = null
         lanController.closePairingWindow()
         lanController.cancelAliasBinding()
         mediaSessions.cancelCommands(shared = false)
@@ -278,42 +300,20 @@ class SonicRouteRuntime private constructor(context: Context) {
         reconcileResources()
     }
 
-    fun setClipboardSharingEnabled(value: Boolean) {
-        if (!lifecycleMachine.snapshot().uiAttached || clipboardSharingEnabled == value) return
-        clipboardSharingEnabled = value
-        sharingSettings.edit().putBoolean("foreground_clipboard", value).apply()
-        updateClipboardGate()
-        publish()
+    fun setSharingWindowFocused(value: Boolean, view: android.view.View? = null) {
+        sharingWindow = if (value && view != null) java.lang.ref.WeakReference(view) else null
     }
 
-    fun setClipboardWindowFocused(value: Boolean, view: android.view.View? = null) {
-        clipboardWindowFocused = value
-        clipboardWindow = if (value && view != null) java.lang.ref.WeakReference(view) else null
-        updateClipboardGate()
-    }
-
-    private fun hasFocusedAppWindow(): Boolean = clipboardWindow?.get()?.let {
+    private fun hasFocusedAppWindow(): Boolean = sharingWindow?.get()?.let {
         it.isAttachedToWindow && it.hasWindowFocus() && it.isShown && it.windowVisibility == android.view.View.VISIBLE &&
             keyguard?.isDeviceLocked == false
     } == true
 
-    private fun updateClipboardGate() {
-        val lc = lifecycleMachine.snapshot()
-        if (sharedClipboard.setAvailable(clipboardSharingEnabled && clipboardWindowFocused && lc.uiAttached && lc.activeSessionCount > 0 && hasFocusedAppWindow())) {
-            onLocalCapabilitiesObserved(lastLocalCapabilities)
-        }
-    }
-
     fun refreshForeground() {
-        files.restore()
         permissionSession?.refresh()
         audioController.refreshAll()
         mediaSessions.refresh()
     }
-
-    fun selectSharedTree(uri: android.net.Uri, flags: Int) = files.select(uri, flags)
-    fun revokeSharedTree() = files.clear()
-    fun decideFileOffer(id: String, allow: Boolean) = files.decide(id, allow && hasFocusedAppWindow())
 
     private var devicesPageVisible = false
     fun setVisibleAudioPage(audio: Boolean, diagnostics: Boolean, devices: Boolean = false) {
@@ -322,7 +322,10 @@ class SonicRouteRuntime private constructor(context: Context) {
             audioController.saveLocalPreferences()
             audioController.stopLocalTestTone()
         }
-        if (audioPageVisible && !audio) mediaSessions.cancelCommands(shared = false)
+        if (audioPageVisible && !audio) {
+            nativeAppRouting.cancelRead()
+            mediaSessions.cancelCommands(shared = false)
+        }
         audioPageVisible = audio
         devicesPageVisible = devices
         diagnosticsVisible = diagnostics
@@ -332,6 +335,7 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     fun setAppPickerOpen(open: Boolean) {
         appPickerOpen = open && lifecycleMachine.snapshot().uiAttached
+        if (!appPickerOpen) nativeAppRouting.cancelRead()
         reconcileResources()
         if (appPickerOpen) audioController.retryCatalogIfFailed()
     }
@@ -526,6 +530,17 @@ class SonicRouteRuntime private constructor(context: Context) {
     fun nativeAppOutputs(): List<NativeAppOutput> =
         if (audioPageVisible && lifecycleMachine.snapshot().uiAttached) nativeAppRouting.physicalOutputs() else emptyList()
 
+    fun readNativeAppOutput(app: AppCatalogEntry): Boolean {
+        if (!audioPageVisible || !lifecycleMachine.snapshot().uiAttached || nativeAppRouting.state.active) return false
+        val catalogApp = lastAudioState.appCatalog.entries.singleOrNull {
+            !it.isSelf && it.packageName == app.packageName && it.uid == app.uid
+        } ?: run { nativeAppRouting.cancelRead(); return false }
+        nativeAppRouting.readOutput(catalogApp, lastPermissionSnapshot)
+        return true
+    }
+
+    fun cancelNativeAppOutputRead() = nativeAppRouting.cancelRead()
+
     fun routeLocalApp(packageName: String, selectedUid: Int, output: NativeAppOutput): Boolean {
         if (!audioPageVisible || !lifecycleMachine.snapshot().uiAttached || nativeAppRouting.state.active) return false
         val app = lastAudioState.appCatalog.entries.singleOrNull {
@@ -623,7 +638,6 @@ class SonicRouteRuntime private constructor(context: Context) {
             audioController.setCatalogNeeded(org.sonicroute.core.LocalAppCatalog.isNeeded(
                 lc.activeSessionCount, lc.uiAttached, appPickerOpen, diagnosticsVisible))
             mediaSessions.setNeeded(lc.uiAttached && audioPageVisible || lc.activeSessionCount > 0 && publishedMediaEnabled)
-            updateClipboardGate()
 
             // Update FGS notification & mediaPlayback FGS type in-place without background startForegroundService.
             if (lc.shouldRunForegroundService && fgsRunning) {
@@ -660,7 +674,9 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     private fun onPermissionsChanged(snapshot: PermissionSnapshot) {
         val genChanged = snapshot.generation != lastKnownGeneration
+        val playbackChanged = lastPermissionSnapshot.entry(Capability.PLAY_AUDIO) != snapshot.entry(Capability.PLAY_AUDIO)
         lastPermissionSnapshot = snapshot
+        if (playbackChanged && lastLanState.connectedPeers.isNotEmpty()) refreshNotificationIfRunning()
         nativeRouteRules.backendChanged(snapshot)
         nativeAppRouting.backendChanged(snapshot)
         if (genChanged) {
@@ -686,28 +702,11 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     private fun onLocalCapabilitiesObserved(updates: Map<Capability, CapabilityEntry>) {
-        val tree = files.state
-        val filesStatus = when {
-            tree.folder != null -> CapabilityStatus.AVAILABLE
-            tree.hasSavedSelection -> CapabilityStatus.UNAVAILABLE
-            else -> CapabilityStatus.NEEDS_AUTHORIZATION
-        }
-        val fileCapability = CapabilityEntry(
-            filesStatus, reason = when (filesStatus) {
-                CapabilityStatus.NEEDS_AUTHORIZATION -> "select_shared_folder"
-                CapabilityStatus.UNAVAILABLE -> "shared_folder_unavailable"
-                else -> null
-            }, scope = "saf_tree",
-            limits = mapOf("grant" to files.grant.toString(), "write" to tree.writable.toString(),
-                "chunk" to "32768", "maxFile" to "536870912"))
         lastLocalCapabilities = updates + (Capability.CAPTURE_APP to sharedCapture.capability(false)) +
             (Capability.CAPTURE_DEVICE to sharedCapture.capability(true)) +
             (Capability.PROMPT_SHARING to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "local_confirmation")) +
             (Capability.MIRROR_DISPLAY to sharedScreen.capability()) +
-            (Capability.FILE_TRANSFER to fileCapability) + (Capability.MEDIA_CONTROL to mediaCapability()) +
-            (Capability.CLIPBOARD_SYNC to CapabilityEntry(
-                if (sharedClipboard.available) CapabilityStatus.AVAILABLE else CapabilityStatus.NEEDS_AUTHORIZATION,
-                reason = if (sharedClipboard.available) null else "focused_clipboard_required", scope = "focused_text"))
+            (Capability.MEDIA_CONTROL to mediaCapability())
         val current = permissionSession?.currentSnapshot() ?: return
         permissionSession?.updateCapabilities(current.generation, lastLocalCapabilities)
     }
@@ -736,7 +735,9 @@ class SonicRouteRuntime private constructor(context: Context) {
         if (state.activeInvite != null && !lifecycleMachine.snapshot().pairingOpen) lifecycleMachine.onUserOpenPairing()
         else if (state.activeInvite == null && lifecycleMachine.snapshot().pairingOpen) lifecycleMachine.onUserClosePairing()
         if (previous.listening != state.listening || previous.waitingForLan != state.waitingForLan ||
-            previous.connectedPeers != state.connectedPeers || (previous.activeInvite == null) != (state.activeInvite == null)) {
+            previous.connectedPeers != state.connectedPeers || previous.pcListening != state.pcListening ||
+            previous.pendingPairing != state.pendingPairing || previous.approvedNearbyPairing != state.approvedNearbyPairing ||
+            previous.aliasBinding != state.aliasBinding || (previous.activeInvite == null) != (state.activeInvite == null)) {
             refreshNotificationIfRunning()
         }
         publish()

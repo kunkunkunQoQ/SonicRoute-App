@@ -47,14 +47,18 @@ object NativeAppRoutingHelper {
             val out = DataOutputStream(socket.outputStream)
             out.writeInt(wire.MAGIC); out.write(nonce); out.write(signers); out.flush()
             nonce.fill(0)
-            require(input.readUnsignedByte() == wire.APPLY)
+            val operation = input.readUnsignedByte()
+            require(operation == wire.APPLY || operation == wire.OBSERVE)
             val pkg = wire.text(input)
             val uid = input.readInt()
             val signer = wire.text(input)
-            val id = input.readInt()
-            val type = input.readInt()
-            val physicalAddress = wire.text(input)
-            require(wire.validPackage(pkg) && signer.matches(Regex("[0-9a-f]{64}")) && id > 0 && type > 0)
+            require(wire.validPackage(pkg) && signer.matches(Regex("[0-9a-f]{64}")))
+            val output = if (operation == wire.APPLY) {
+                val id = input.readInt()
+                val type = input.readInt()
+                require(id > 0 && type > 0)
+                NativeAppOutput(id, type, wire.text(input), "")
+            } else null
             socket.soTimeout = 0
             val service = NativeAppRoutingService(context)
             val stop = CountDownLatch(1)
@@ -65,15 +69,16 @@ object NativeAppRoutingHelper {
                         out.writeByte(wire.STATE); wire.text(out, phase); wire.text(out, reason)
                         wire.ids(out, originalDeviceIds); wire.ids(out, actualDeviceIds); out.flush()
                     }
-                    if (phase != "verified") runCatching { socket.shutdownInput() }
+                    if (!wire.ongoing(phase)) runCatching { socket.shutdownInput() }
                 }
             }
             val deadline = Handler(service.callbackLooper)
             val expire = Runnable { service.expireDirectLease() }
             deadline.postDelayed(expire, wire.LEASE_MS)
             try {
-                service.applyOwned(owner, pkg, uid, signer, id, type, physicalAddress, observer)
-                if (input.read() == wire.RESTORE) {
+                if (output == null) service.readOwned(owner, pkg, uid, signer, observer)
+                else service.applyOwned(owner, pkg, uid, signer, output.id, output.type, output.address, observer)
+                if (input.read() == wire.RESTORE && output != null) {
                     service.restoreOwned(owner, observer)
                     require(input.read() == -1)
                 }

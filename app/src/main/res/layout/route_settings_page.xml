@@ -74,34 +74,6 @@
             android:id="@+id/settings_media_access"
             style="@style/SonicRoute.ActionButton"
             android:text="@string/media_grant" />
-
-        <Switch
-            android:id="@+id/clipboard_share"
-            style="@style/SonicRoute.Switch"
-            android:saveEnabled="false"
-            android:text="@string/clipboard_share" />
-
-        <TextView
-            style="@style/SonicRoute.Body"
-            android:text="@string/clipboard_scope" />
-
-        <Button
-            android:id="@+id/select_shared_folder"
-            style="@style/SonicRoute.BackendButton"
-            android:layout_marginTop="6dp"
-            android:drawableStart="@drawable/ic_folder"
-            android:drawableEnd="@drawable/ic_next"
-            android:text="@string/select_shared_folder" />
-
-        <TextView
-            android:id="@+id/shared_folder_status"
-            style="@style/SonicRoute.Body"
-            android:layout_marginBottom="6dp" />
-
-        <Button
-            android:id="@+id/revoke_shared_folder"
-            style="@style/SonicRoute.ActionButton"
-            android:text="@string/revoke_shared_folder" />
     </LinearLayout>
 
     <Button

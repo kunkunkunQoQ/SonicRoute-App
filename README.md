@@ -17,7 +17,7 @@
 
 ## 🚀 安装与快速上手
 
-安卓版支持 **Android 10 及以上**。目前本仓库提供源码，尚未发布可直接下载的正式 APK。
+安卓版 1.0 支持 **Android 10 及以上**。目前本仓库提供源码，尚未发布可直接下载的正式 APK。
 
 1. [下载安卓源码 ZIP](https://github.com/kunkunkunQoQ/SonicRoute-App/archive/refs/heads/main.zip)，解压后用 Android Studio 打开含 `settings.gradle.kts` 的目录。
 2. 等待项目同步，选择已连接的安卓手机，运行 `app` 即可安装。也可以用下方命令生成 APK，再传到手机上安装。
@@ -43,18 +43,21 @@
 
 1. 把手机和电脑连到同一局域网。手机打开「电脑」，点「配对电脑」。如果已配对过其他电脑，展开「配对管理」，点「配对新电脑」。
 2. 在支持 App 互联的 **Windows Full 版**打开「设备 → 连接设备 → Android」，查找附近手机，选中手机上显示的名称。
-3. 核对两端显示的 **8 位数字**，一致时分别确认。以后只要手机「接收」开着，回到同一网络就会尝试重连，无需开启无线调试。[电脑版与互联说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md)
+3. 核对两端显示的 **8 位数字**，一致时分别确认。配对后，可以从手机直接收听这台电脑的声音。以后只要手机「接收」开着，回到同一网络就会尝试重连，无需开启无线调试。[电脑版与互联说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md)
+
+通过 SonicRoute App 连接时，Windows 按正在播放的手机应用显示图标。需要在电脑版固定应用、设置手机智能音量、传输文件或同步剪贴板时，请在「设备 → 连接设备 → Android」选择无线调试（ADB）。同一台手机可绑定这两种连接。[Windows 连接说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md)
 
 ## ✨ 常用功能
+
+手机连接电脑后，展开 SonicRoute 的连接通知，可直接点「听电脑声音」「共享手机声音」或「投屏」。一台电脑在线时直接使用它，多台在线时先选择目标。手机分享声音或画面时按 Android 提示选择共享范围。正在使用的按钮会变成对应的停止操作。
 
 | 想做什么 | 在哪里操作 |
 | --- | --- |
 | 用电脑耳机听手机音乐 | 手机「电脑 → 在电脑播放手机声音」。确认共享后，电脑自动沿用已选的可用输出，首次使用系统默认输出。想换耳机或音箱时再到 Windows 切换。手机会继续播放。 |
-| 用手机听电脑声音 | 手机「电脑 → 在手机播放电脑声音」。第一次由电脑在这部手机的设备行允许共享。只有一台电脑在线时，手机会自动选中它。 |
+| 用手机听电脑声音 | 配对后，在手机点「电脑 → 在手机播放电脑声音」就开始收听。只有一台电脑在线时会自动选中它，再点一次即可停止。 |
 | 把手机画面投到电脑 | 在手机「电脑」页点「共享应用画面或整个屏幕」，按系统提示选择内容。Android 10 至 13 的按钮叫「共享整个屏幕」。也可从 Windows 的手机设备行发起投屏。 |
-| 为某个应用选择手机上的输出 | 在「声音 → 应用输出」按名称或包名搜索，选中应用和设备。此功能需要手机系统和所选权限方式支持，应用应正在播放媒体。 |
+| 为某个应用选择手机上的输出 | 在「声音 → 应用输出」搜索应用，点耳机或扬声器即可尝试切换。如果视频在后台暂停，点「打开」返回播放。勾选表示已读回的输出。 |
 | 拔下耳机后自动调低音量 | 在「设置 → 自动化」添加规则，例如为「有线耳机断开」设置 20% 媒体音量。SonicRoute 在手机上运行时就能执行这条规则。 |
-| 与电脑交换文件或文本 | 在「设置 → 电脑共享」选择手机本地存储中可写的文件夹，电脑发来的文件在手机确认后保存。开启剪贴板同步后，手机上的 SonicRoute 需在前台并获得焦点才能同步纯文本。 |
 
 <details>
 <summary>查看手机上的音频设备与自动化规则</summary>
@@ -78,7 +81,7 @@
 
 ## 📚 文档与反馈
 
-- **连接与共享**　[配对协议](docs/protocol.md) · [屏幕共享](docs/screen-transport.md) · [文件传输](docs/files-transport.md) · [剪贴板](docs/srap-clipboard.md)
+- **连接与共享**　[配对协议](docs/protocol.md) · [屏幕共享](docs/screen-transport.md) · [音频与媒体控制](docs/media-transport.md)
 - **兼容与开发**　[真机实测与已知限制](docs/verified-handoff-20261128.md) · [工程架构](docs/architecture.md) · [构建依赖](docs/dependencies.md) · [开发路线图](docs/roadmap.md)
 - **反馈问题**　请注明手机型号、Android 版本，以及问题发生在「声音」还是「电脑」页。[安卓端问题反馈](https://github.com/kunkunkunQoQ/SonicRoute-App/issues)
 

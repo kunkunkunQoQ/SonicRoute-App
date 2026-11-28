@@ -1,5 +1,7 @@
 # Windows 阶段 2A 回执与 Gemini 阶段 2B 交接
 
+> 历史审查，记录当时基线和计划。当前版本的功能及验证范围见[双端交接](verified-handoff-20261128.md)。
+
 2026-11-28，Windows Native AOT Full 在共用的「设备」页加入 SonicRoute App 连接方式。工作树以 `a60ffb4` 为基线并保留前序未提交改动。Windows 使用当前用户保护的 CNG P-256 安装身份，连接经固定叶公钥的 SslStream TLS/mTLS，复用 Android 设备协调器、档案、目录控件、菜单和操作端口。现有 ADB 协议及 Android 业务源码未作阶段 2A 修改。
 
 | 入口 | 阶段 2A 行为 |

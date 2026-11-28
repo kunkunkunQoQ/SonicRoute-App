@@ -8,18 +8,24 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import org.sonicroute.core.LanServicePhase
+import org.sonicroute.core.ConnectionAction
+import org.sonicroute.core.ConnectionActionTickets
+import org.sonicroute.core.ConnectionShortcut
+import org.sonicroute.core.PcListenPhase
 
 /**
  * Foreground Service active ONLY while the user explicitly enabled PC LAN connection.
  * Uses START_NOT_STICKY (never resurrects after explicit stop or OS reclaim), holds zero
- * wake locks, exposes an explicit Stop action in the status notification, and binds
+ * wake locks, exposes session-bound actions in the status notification, and binds
  * connectedDevice (plus mediaPlayback only when audio playback is active).
  */
 class SonicRouteConnectionService : Service() {
     private var projectionOwner: Any? = null
+    private val shortcutTickets = ConnectionActionTickets()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -32,10 +38,19 @@ class SonicRouteConnectionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val runtime = SonicRouteRuntime.getInstance(this)
         when (intent?.action) {
-            ACTION_STOP_BY_USER -> {
-                runtime.stopLanByUser()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+            ACTION_SHORTCUT -> {
+                val action = takeShortcut(this, intent, service = true)
+                when (action?.action) {
+                    ConnectionAction.STOP_LAN -> {
+                        runtime.stopLanByUser()
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                    ConnectionAction.STOP_LISTEN -> runtime.stopPcAudio(action.targets.single().session, action.request!!)
+                    ConnectionAction.STOP_SCREEN -> runtime.stopSharingScreen()
+                    ConnectionAction.STOP_PHONE_AUDIO -> runtime.stopSharingPlayback()
+                    else -> if (!runtime.isForegroundServiceRunning()) stopSelf(startId)
+                }
                 return START_NOT_STICKY
             }
             else -> {
@@ -131,10 +146,33 @@ class SonicRouteConnectionService : Service() {
         const val CHANNEL_ID = "sonicroute_lan_connection"
         const val NOTIFICATION_ID = 2001
         const val ACTION_START_OR_UPDATE = "org.sonicroute.platform.action.START_OR_UPDATE"
-        const val ACTION_STOP_BY_USER = "org.sonicroute.platform.action.STOP_BY_USER"
-        private const val REQ_OPEN_UI = 100
-        private const val REQ_STOP_ACTION = 101
+        private const val ACTION_SHORTCUT = "org.sonicroute.platform.action.CONNECTION_SHORTCUT"
+        private const val TICKET_SCHEME = "sonicroute-notification"
         @Volatile private var activeInstance: SonicRouteConnectionService? = null
+
+        fun isShortcut(intent: Intent?) = intent?.action == ACTION_SHORTCUT && intent.data?.scheme == TICKET_SCHEME
+
+        fun isCurrentShortcut(context: Context, action: ConnectionShortcut): Boolean {
+            val runtime = SonicRouteRuntime.getInstance(context)
+            val snapshot = runtime.currentSnapshot()
+            return activeInstance != null && runtime.isForegroundServiceRunning() &&
+                (action == runtime.notificationContentShortcut(snapshot) || action in runtime.notificationShortcuts(snapshot))
+        }
+
+        fun takeShortcut(context: Context, intent: Intent?, service: Boolean = false): ConnectionShortcut? {
+            if (!isShortcut(intent)) return null
+            val token = intent?.data?.schemeSpecificPart ?: return null
+            val owner = activeInstance ?: return null
+            val runtime = SonicRouteRuntime.getInstance(context)
+            if (!runtime.isForegroundServiceRunning()) return null
+            val snapshot = runtime.currentSnapshot()
+            val actions = runtime.notificationShortcuts(snapshot) + runtime.notificationContentShortcut(snapshot)
+            val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+            val unlocked = (context as? android.app.Activity)?.hasWindowFocus() == true && !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked
+            val action = owner.shortcutTickets.take(token, actions, service, unlocked) ?: return null
+            updateIfRunning(context)
+            return action
+        }
 
         fun promoteProjection(owner: Any): Boolean {
             check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
@@ -204,9 +242,12 @@ class SonicRouteConnectionService : Service() {
             val lc = snap.lifecycle
             val words = AppAppearance.forStrings(context)
             val title = words.getString(R.string.connection_title)
-            val text = snap.sharingRequest?.let {
+            val connectionText = snap.sharingRequest?.let {
                 words.getString(if (it.kind == "screen") R.string.connection_request_screen else R.string.connection_request_audio, it.name)
-            } ?: when (lc.phase) {
+            } ?: lan.pendingPairing?.let { words.getString(R.string.notification_pair_review, it.displayName) }
+                ?: lan.approvedNearbyPairing?.let { words.getString(R.string.notification_pair_waiting, it.displayName) }
+                ?: lan.aliasBinding?.let { words.getString(R.string.notification_verify_connection) }
+                ?: when (lc.phase) {
                 LanServicePhase.CONNECTED -> words.getString(R.string.connection_connected, lan.connectedPeers.joinToString(", ") { it.displayName })
                 LanServicePhase.WAITING_FOR_LAN -> words.getString(R.string.connection_waiting, lan.trustedPeers.size)
                 LanServicePhase.LISTENING_PAIRING -> words.getString(R.string.connection_pairing, "${lan.localIp ?: "LAN"}:${lan.port}")
@@ -214,37 +255,63 @@ class SonicRouteConnectionService : Service() {
                 LanServicePhase.OFF -> words.getString(R.string.connection_stopped)
             }
 
-            val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            fun name(pin: String) = lan.connectedPeers.firstOrNull { it.fingerprintSha256 == pin }?.displayName ?: pin.take(12)
+            val activity = buildList {
+                lan.pcListening.selection?.takeIf { it.request != null }?.let {
+                    add(words.getString(if (it.phase == PcListenPhase.PLAYING) R.string.notification_pc_playing
+                        else R.string.notification_pc_waiting, name(it.source.peer)))
+                }
+                snap.screenSharing?.let { add(words.getString(if (it.connected) R.string.notification_screen_sending
+                    else R.string.notification_screen_waiting, name(it.peer))) }
+                snap.playbackSharing?.let { add(words.getString(if (it.recording) R.string.notification_audio_sending
+                    else R.string.notification_audio_waiting, name(it.peer))) }
             }
-            val contentPi = launchIntent?.let {
-                PendingIntent.getActivity(
-                    context,
-                    REQ_OPEN_UI,
-                    it,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
+            val attention = snap.sharingRequest != null || lan.pendingPairing != null || lan.approvedNearbyPairing != null || lan.aliasBinding != null
+            val text = (if (attention) listOf(connectionText) + activity else activity)
+                .takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: connectionText
+            val runtime = SonicRouteRuntime.getInstance(context)
+            val actions = runtime.notificationShortcuts(snap)
+            val open = runtime.notificationContentShortcut(snap)
+            val tickets = activeInstance?.shortcutTickets?.publish(actions + open).orEmpty()
+            fun pending(action: ConnectionShortcut): PendingIntent? {
+                val id = tickets[action] ?: return null
+                val intent = if (action.runsInService) Intent(context, SonicRouteConnectionService::class.java)
+                    else context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    } ?: return null
+                intent.action = ACTION_SHORTCUT
+                intent.data = Uri.fromParts(TICKET_SCHEME, id, null)
+                return if (action.runsInService) PendingIntent.getService(context, 110, intent, PendingIntent.FLAG_IMMUTABLE)
+                    else PendingIntent.getActivity(context, 111, intent, PendingIntent.FLAG_IMMUTABLE)
             }
-
-            val stopIntent = Intent(context, SonicRouteConnectionService::class.java).setAction(ACTION_STOP_BY_USER)
-            val stopPi = PendingIntent.getService(
-                context,
-                REQ_STOP_ACTION,
-                stopIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val stopLabel = words.getString(R.string.connection_stop)
-            val iconRes = context.applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.stat_sys_data_bluetooth
-
             return Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(iconRes)
+                .setSmallIcon(R.drawable.brand_mark)
                 .setContentTitle(title)
                 .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .apply { if (contentPi != null) setContentIntent(contentPi) }
-                .addAction(Notification.Action.Builder(null, stopLabel, stopPi).build())
+                .apply {
+                    pending(open)?.let(::setContentIntent)
+                    for (action in actions) {
+                        val pi = pending(action) ?: continue
+                        val label = when (action.action) {
+                            ConnectionAction.LISTEN -> R.string.notification_pc_start
+                            ConnectionAction.STOP_LISTEN -> R.string.notification_pc_stop
+                            ConnectionAction.SCREEN -> R.string.notification_screen_start
+                            ConnectionAction.STOP_SCREEN -> R.string.notification_screen_stop
+                            ConnectionAction.PHONE_AUDIO -> R.string.notification_audio_start
+                            ConnectionAction.STOP_PHONE_AUDIO -> R.string.notification_audio_stop
+                            ConnectionAction.OPEN_PC -> if (snap.sharingRequest != null || lan.pendingPairing != null ||
+                                lan.aliasBinding != null || lan.approvedNearbyPairing != null) R.string.notification_continue else R.string.notification_open_pc
+                            ConnectionAction.STOP_LAN -> R.string.connection_stop
+                        }
+                        val item = Notification.Action.Builder(null, words.getString(label), pi)
+                        if (Build.VERSION.SDK_INT >= 31 && !action.runsInService) item.setAuthenticationRequired(true)
+                        addAction(item.build())
+                    }
+                }
                 .build()
         }
     }

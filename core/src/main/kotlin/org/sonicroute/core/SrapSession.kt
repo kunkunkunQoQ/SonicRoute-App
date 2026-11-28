@@ -360,8 +360,7 @@ class PairingWindowController(
  * Bridge connecting authenticated SRAP requests to Android local controllers (or JVM test fixtures).
  * Every write returns actual platform readback; route changes confirm asynchronously via onRouted.
  */
-interface SrapOperationBridge : SrapMediaBridge, SrapClipboardBridge, SrapCaptureBridge, SrapDisplayBridge {
-    val sharedFiles: SharedFileStore? get() = null
+interface SrapOperationBridge : SrapMediaBridge, SrapCaptureBridge, SrapDisplayBridge {
     fun requestSharing(session: String, peer: String, revision: Long, kind: String): OperationResult<Unit> =
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
     fun currentPermissionSnapshot(): PermissionSnapshot
@@ -433,9 +432,6 @@ internal class SrapServerConnection(
         receiverActive() && sessionId != null && peerFingerprint?.let(peers::findByFingerprint) != null
     }, ::sendData) { id, error -> sendEvent(sessionId, "stream.canceled",
         mapOf("streamId" to StrictJson.num(id), "error" to StrictJson.str(error.wireId))) }
-    private val fileRequests = SrapFiles({ bridge.sharedFiles }, bridge::currentPermissionSnapshot,
-        { receiverActive() && synchronized(stateLock) { phase == Phase.AUTHENTICATED } &&
-            peerFingerprint?.let(peers::findByFingerprint) != null }, ::claimIncomingData, ::releaseIncomingData, ::sendData)
     private val display = SrapDisplay(bridge, {
         receiverActive() && synchronized(stateLock) { phase == Phase.AUTHENTICATED } && peerFingerprint?.let(peers::findByFingerprint) != null
     }, ::allocateEvenStream, ::sendData)
@@ -457,25 +453,12 @@ internal class SrapServerConnection(
     private val pcAudioStreams = HashMap<Long, String>()
     private val stoppingPcAudio = HashSet<Long>()
     private val remainingPcAudioCredits = LinkedHashMap<Long, Int>()
-    private data class DataReceiver(val owner: Any, val receive: (ByteArray) -> Boolean)
-    private val incomingData = HashMap<Long, DataReceiver>()
     private var lastEvenStream = 0L
 
     private fun allocateEvenStream(): Long = synchronized(stateLock) {
         check(phase == Phase.AUTHENTICATED && lastEvenStream < 0xfffffffeL)
         lastEvenStream += 2
         lastEvenStream
-    }
-
-    private fun claimIncomingData(id: Long, owner: Any, receive: (ByteArray) -> Boolean): Boolean = synchronized(stateLock) {
-        if (phase != Phase.AUTHENTICATED || id !in 1L..0xffffffffL || id % 2L != 1L ||
-            id in ownedStreamLeases || id in incomingData || incomingData.size >= 16) false
-        else { incomingData[id] = DataReceiver(owner, receive); true }
-    }
-
-    private fun releaseIncomingData(id: Long, owner: Any) = synchronized(stateLock) {
-        if (incomingData[id]?.owner === owner) incomingData.remove(id)
-        Unit
     }
 
     private fun sendData(id: Long, bytes: ByteArray): Boolean = synchronized(sendLock) {
@@ -488,32 +471,6 @@ internal class SrapServerConnection(
     private val idempotencyCache = LinkedHashMap<String, Receipt>()
     private var lastIdempotencyGeneration = -1L
     private var lastSentCapabilityRevision = -1L
-    private val clipboardRequests = SrapClipboardRequests(bridge, eventExecutor,
-        trusted = { sid ->
-            receiverActive() && synchronized(stateLock) { phase == Phase.AUTHENTICATED && sessionId == sid } &&
-                peerFingerprint?.let(peers::findByFingerprint) != null
-        },
-        claim = ::claimIncomingData, release = ::releaseIncomingData, allocateEven = ::allocateEvenStream,
-        respond = { sid, id, result ->
-            val body = when (result) {
-                is OperationResult.Done -> doneResponseBody(result.value)
-                is OperationResult.Pending -> pendingResponseBody()
-                is OperationResult.Failure -> failureToBody(result)
-            }
-            sendControl(SrapControlEnvelope("response", body, id = id, session = sid))
-        },
-        changed = { sid, watchId, revision, stream, bytes ->
-            synchronized(sendLock) {
-                val fields = linkedMapOf<String, JsonValue>("watchId" to StrictJson.str(watchId), "revision" to StrictJson.num(revision))
-                if (bytes == null) sendEvent(sid, "clipboard.revision", fields)
-                else {
-                    fields["streamId"] = StrictJson.num(stream)
-                    fields["byteLength"] = StrictJson.num(bytes.size)
-                    if (sendEvent(sid, "clipboard.changed", fields) && bytes.isNotEmpty()) sendData(stream, bytes)
-                }
-            }
-        })
-
     fun run() {
         try {
             while (true) {
@@ -563,8 +520,6 @@ internal class SrapServerConnection(
         }
         capture.revalidate()
         display.revalidate()
-        fileRequests.revalidate()
-        clipboardRequests.update(snapshot)
         mediaRequests.update(snapshot)
         sessionId?.let { aliases?.revalidate(it) }
         val sid: String
@@ -620,14 +575,6 @@ internal class SrapServerConnection(
             if (currentPhase != Phase.AUTHENTICATED) {
                 sendSessionError(ProtocolError.NOT_PAIRED, "data_before_auth")
                 return false
-            }
-            val claimed = synchronized(stateLock) { incomingData[frame.streamId] }
-            if (claimed != null) {
-                if (peerFingerprint?.let(peers::findByFingerprint) == null || !claimed.receive(frame.payload)) {
-                    sendSessionError(ProtocolError.INVALID_ARGUMENT, "unexpected_stream_data", session = sessionId)
-                    return false
-                }
-                return true
             }
             val current = bridge.currentPermissionSnapshot()
             val authorized = peerFingerprint?.let(peers::findByFingerprint) != null
@@ -1028,30 +975,6 @@ internal class SrapServerConnection(
         }
         if (idempotencyKey != null && (idempotencyKey.length !in 1..128 || idempotencyKey.any { it.code !in 33..126 })) {
             sendResponseError(sid, reqId, ProtocolError.INVALID_ARGUMENT, "invalid_idempotency_key")
-            return
-        }
-        if (op in CLIPBOARD_OPERATIONS) {
-            if (idempotencyKey != null) {
-                sendResponseError(sid, reqId, ProtocolError.INVALID_ARGUMENT, "clipboard_replay_not_supported")
-                return
-            }
-            clipboardRequests.request(sid, reqId, op, params, expectedCapRev)
-            return
-        }
-        if (op in setOf("file.list", "file.offer", "file.open", "file.chunk", "file.finish")) {
-            val peer = trustedPeer
-            if (peer == null || idempotencyKey != null) {
-                sendResponseError(sid, reqId, ProtocolError.INVALID_ARGUMENT)
-                return
-            }
-            fileRequests.execute(peer, reqId, op, expectedCapRev, params) { result ->
-                val response = when (result) {
-                    is OperationResult.Done -> doneResponseBody(result.value)
-                    is OperationResult.Failure -> failureToBody(result)
-                    is OperationResult.Pending -> pendingResponseBody()
-                }
-                sendControl(SrapControlEnvelope("response", response, id = reqId, session = sid))
-            }
             return
         }
         if (op == "display.start" || op == "display.next") {
@@ -1501,7 +1424,7 @@ internal class SrapServerConnection(
         if (encoding != null && (encoding != SrapPcmInput.FORMAT || lease.authorizedLimits["pcm"] != encoding)) {
             return errorResponseBody(ProtocolError.UNSUPPORTED, "pcm_format_not_negotiated")
         }
-        if (synchronized(stateLock) { streamId in ownedStreamLeases || streamId in incomingData || streamId in stoppingPcAudio }) {
+        if (synchronized(stateLock) { streamId in ownedStreamLeases || streamId in stoppingPcAudio }) {
             return errorResponseBody(ProtocolError.BUSY, "stream_id_in_use")
         }
         if (listenRequest != null && targetKey != AudioOutputSink.KEY_CURRENT) {
@@ -1714,10 +1637,8 @@ internal class SrapServerConnection(
     private fun handleCancel(sid: String, reqId: String?, body: JsonObject) {
         val cancelReqId = runCatching { SrapCodec.optionalText(body, "requestId") }.getOrNull()
         val cancelStreamId = if (body.has("streamId")) runCatching { SrapCodec.requiredLong(body, "streamId") }.getOrNull() else null
-        clipboardRequests.cancel(cancelReqId, cancelStreamId)
         if (cancelReqId != null) {
             display.cancelRequest(cancelReqId)
-            fileRequests.cancelRequest(cancelReqId)
             mediaRequests.cancel(cancelReqId)
             aliases?.cancel(sid, cancelReqId)
             synchronized(stateLock) { pendingRequests.remove(cancelReqId) }
@@ -1725,7 +1646,6 @@ internal class SrapServerConnection(
         if (cancelStreamId != null) {
             display.stop(cancelStreamId)
             capture.stop(cancelStreamId)
-            fileRequests.cancelStream(cancelStreamId)
             synchronized(stateLock) { ownedStreamLeases.remove(cancelStreamId); pcmInputs.remove(cancelStreamId)?.close() }
             bridge.stopOwnedPlayback(sid, cancelStreamId)
         }
@@ -1878,7 +1798,6 @@ internal class SrapServerConnection(
             sid = sessionId
             fp = peerFingerprint
             ownedStreamLeases.clear()
-            incomingData.clear()
             pcmInputs.values.forEach(SrapPcmInput::close)
             pcmInputs.clear()
             pcAudioStreams.clear()
@@ -1893,9 +1812,7 @@ internal class SrapServerConnection(
         nearby?.close()
         capture.close()
         display.close()
-        fileRequests.close()
         mediaRequests.close()
-        clipboardRequests.close()
         if (sid != null) {
             aliases?.cancel(sid, reason = ProtocolError.STALE_SESSION)
             runCatching { bridge.cleanupSessionResources(sid) }
@@ -1903,5 +1820,3 @@ internal class SrapServerConnection(
         onClosed(sid, fp)
     }
 }
-
-private val CLIPBOARD_OPERATIONS = setOf("clipboard.watch", "clipboard.unwatch", "clipboard.get", "clipboard.set")

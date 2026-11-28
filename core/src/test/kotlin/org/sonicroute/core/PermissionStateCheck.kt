@@ -114,7 +114,7 @@ private fun checkCapabilityLeasesAndRevisions() {
     val snap0 = state.snapshot()
     check(snap0.entry(Capability.AUDIO_DEVICES).status == CapabilityStatus.AVAILABLE)
     check(snap0.entry(Capability.ROUTE_OTHER_APPS).status == CapabilityStatus.UNSUPPORTED)
-    check(snap0.entry(Capability.FILE_TRANSFER).status == CapabilityStatus.NOT_IMPLEMENTED)
+    check(Capability.entries.none { it.wireId in setOf("files.transfer", "clipboard.sync") })
 
     // Scope enforcement: system_media cannot authorize owned_track or other_app.
     val wrongScope = snap0.acquireLease(Capability.PHONE_VOLUME, "owned_track", snap0.capabilityRevision)

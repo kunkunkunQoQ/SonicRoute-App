@@ -19,12 +19,16 @@ import android.widget.TextView
 import android.widget.Toast
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
+import org.sonicroute.core.NotificationPeer
 
 internal fun chooseProjectionPeer(page: Activity, runtime: SonicRouteRuntime, snap: SonicRouteRuntimeSnapshot,
-    title: Int, guide: Int, selected: (String, String) -> Unit): AlertDialog? {
-    val peers = snap.lan.connectedPeers.distinctBy { it.fingerprintSha256 }
+    title: Int, guide: Int, selected: (String, String) -> Unit, allowed: List<NotificationPeer>? = null,
+    alwaysChoose: Boolean = false): AlertDialog? {
+    val peers = snap.lan.connectedPeers.distinctBy { it.fingerprintSha256 }.filter { peer ->
+        allowed == null || allowed.any { it.fingerprint == peer.fingerprintSha256 && runtime.captureSessionForPeer(it.fingerprint) == it.session }
+    }
     if (peers.isEmpty()) return null
-    peers.singleOrNull()?.let {
+    peers.singleOrNull()?.takeUnless { alwaysChoose }?.let {
         val pin = it.fingerprintSha256
         val sid = runtime.captureSessionForPeer(pin)
         if (sid == null) Toast.makeText(page, R.string.capture_expired, Toast.LENGTH_LONG).show() else selected(pin, sid)

@@ -9,7 +9,6 @@ import android.text.BidiFormatter
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
-import android.text.format.Formatter
 import android.text.style.TextAppearanceSpan
 import android.text.style.TtsSpan
 import android.view.View
@@ -67,7 +66,7 @@ internal class ComputerPage(
 
     fun render(snap: SonicRouteRuntimeSnapshot) {
         val state = snap.lan
-        val pending = state.pendingPairing != null || state.approvedNearbyPairing != null || state.aliasBinding != null || snap.files.offer != null
+        val pending = state.pendingPairing != null || state.approvedNearbyPairing != null || state.aliasBinding != null
         renderConsent(snap, pending)
         val online = state.connectedPeers.distinctBy { it.fingerprintSha256 }
         show(R.id.pc_connection_summary, !pending)
@@ -156,17 +155,9 @@ internal class ComputerPage(
     private fun renderConsent(snap: SonicRouteRuntimeSnapshot, needed: Boolean) {
         val current: View? = activity.findViewById(R.id.pc_consent)
         val consent = current ?: if (needed) activity.findViewById<ViewStub>(R.id.pc_consent_stub).inflate() else return
-        val offer = snap.files.offer
         val approved = snap.lan.approvedNearbyPairing
         val request = snap.lan.pendingPairing ?: approved
         val alias = snap.lan.aliasBinding
-        consent.findViewById<View>(R.id.file_offer_box).visibility = if (offer != null) View.VISIBLE else View.GONE
-        if (offer != null) {
-            setText(R.id.file_offer_text, activity.getString(R.string.incoming_file, offer.peer, offer.name,
-                Formatter.formatFileSize(activity, offer.size), offer.folder, offer.fingerprint))
-            button(R.id.file_offer_accept).setOnClickListener { runtime.decideFileOffer(offer.id, true) }
-            button(R.id.file_offer_reject).setOnClickListener { runtime.decideFileOffer(offer.id, false) }
-        }
         show(R.id.lan_pending_box, request != null)
         val codeView = activity.findViewById<TextView>(R.id.lan_verification_code)
         if (request != null) {

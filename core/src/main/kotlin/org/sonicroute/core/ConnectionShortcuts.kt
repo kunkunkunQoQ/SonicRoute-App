@@ -1,0 +1,56 @@
+package org.sonicroute.core
+
+import java.util.UUID
+
+enum class ConnectionAction { LISTEN, STOP_LISTEN, SCREEN, STOP_SCREEN, PHONE_AUDIO, STOP_PHONE_AUDIO, OPEN_PC, STOP_LAN }
+
+data class NotificationPeer(val fingerprint: String, val session: String)
+data class NotificationShare(val target: NotificationPeer, val grant: String)
+data class ConnectionShortcut(val action: ConnectionAction, val targets: List<NotificationPeer> = emptyList(),
+    val request: String? = null, val choosePeer: Boolean = false, val replaces: NotificationShare? = null) {
+    val runsInService get() = when (action) {
+        ConnectionAction.STOP_LISTEN, ConnectionAction.STOP_SCREEN, ConnectionAction.STOP_PHONE_AUDIO, ConnectionAction.STOP_LAN -> true
+        else -> false
+    }
+}
+
+/** Each action states one direction. Replaying a start never interprets it as a stop. */
+fun connectionShortcuts(connected: List<NotificationPeer>, multiplePeers: Boolean, listening: PcListeningState,
+    pcmAvailable: Boolean, screen: NotificationShare?, playback: NotificationShare?, awaitingConsent: Boolean): List<ConnectionShortcut> {
+    val peers = connected.sortedBy { it.fingerprint }
+    if (peers.isEmpty()) return listOf(ConnectionShortcut(ConnectionAction.OPEN_PC), ConnectionShortcut(ConnectionAction.STOP_LAN))
+    val actions = mutableListOf<ConnectionShortcut>()
+    val selection = listening.selection
+    if (selection?.request != null) {
+        val source = NotificationPeer(selection.source.peer, selection.source.session)
+        if (source in peers) actions += ConnectionShortcut(ConnectionAction.STOP_LISTEN, listOf(source), selection.request)
+    } else if (pcmAvailable) {
+        val offers = listening.sources.filter { it.offer == PcAudioOffer.AVAILABLE || it.offer == PcAudioOffer.NEEDS_AUTHORIZATION }
+        val targets = peers.filter { target -> offers.any { it.peer == target.fingerprint && it.session == target.session } }
+        if (targets.isNotEmpty()) actions += ConnectionShortcut(ConnectionAction.LISTEN, targets, choosePeer = multiplePeers)
+    }
+    if (playback != null) actions += ConnectionShortcut(ConnectionAction.STOP_PHONE_AUDIO, listOf(playback.target), playback.grant)
+    else if (!awaitingConsent) actions += ConnectionShortcut(ConnectionAction.PHONE_AUDIO, peers, choosePeer = multiplePeers, replaces = screen)
+    if (screen != null) actions += ConnectionShortcut(ConnectionAction.STOP_SCREEN, listOf(screen.target), screen.grant)
+    else if (!awaitingConsent) actions += ConnectionShortcut(ConnectionAction.SCREEN, peers, choosePeer = multiplePeers, replaces = playback)
+    if (awaitingConsent && actions.size < 3) actions += ConnectionShortcut(ConnectionAction.OPEN_PC)
+    return actions
+}
+
+/** Opaque one-use IDs are the only data placed into each immutable PendingIntent. */
+class ConnectionActionTickets {
+    private val tickets = mutableMapOf<ConnectionShortcut, String>()
+
+    @Synchronized fun publish(actions: List<ConnectionShortcut>): Map<ConnectionShortcut, String> {
+        tickets.keys.retainAll(actions.toSet())
+        for (action in actions) tickets.getOrPut(action) { UUID.randomUUID().toString() }
+        return tickets.toMap()
+    }
+
+    @Synchronized fun take(id: String, current: List<ConnectionShortcut>, service: Boolean, foregroundUnlocked: Boolean): ConnectionShortcut? {
+        val action = tickets.entries.firstOrNull { it.value == id }?.key ?: return null
+        if (action.runsInService != service || !service && !foregroundUnlocked || action !in current) return null
+        tickets.remove(action)
+        return action
+    }
+}

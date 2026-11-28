@@ -30,9 +30,7 @@
     <string name="settings_playback">声音播放</string>
     <string name="settings_sharing">电脑共享</string>
     <string name="focus_mix_summary">试听音和电脑传来的声音会与其他音频混合播放。</string>
-    <string name="clipboard_scope">仅在此窗口处于前台并获得焦点时同步纯文本。</string>
     <string name="manage_media_access">管理通知使用权</string>
-    <string name="change_shared_folder">更换共享文件夹</string>
     <string name="access_method">权限方式</string>
     <string name="backend_current">当前采用 · %1$s</string>
     <string name="backend_active">%1$s · 当前采用\n%2$s</string>
