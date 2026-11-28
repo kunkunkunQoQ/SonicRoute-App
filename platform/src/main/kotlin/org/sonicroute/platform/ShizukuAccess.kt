@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /** One Binder carries either the Shell or the Root backend. Their UID and readiness are independent. */
 internal class ShizukuAccess(
     private val canShowRequest: () -> Boolean,
-    private val onChange: (shell: BackendReading, root: BackendReading, selected: Backend?) -> Unit
+    private val onChange: (shell: BackendReading, root: BackendReading) -> Unit
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -160,7 +160,7 @@ internal class ShizukuAccess(
             result.copy(status = BackendStatus.DENIED)
         } else result
         if (reading.status == BackendStatus.READY) deniedFor = null
-        publish(reading, selected.takeIf { intended && reading.status == BackendStatus.READY })
+        publish(reading)
     }
 
     private fun requestPermission(candidate: IBinder, reading: BackendReading) {
@@ -199,13 +199,13 @@ internal class ShizukuAccess(
         main.removeCallbacks(expiry)
     }
 
-    private fun publish(reading: BackendReading, selected: Backend? = null) {
+    private fun publish(reading: BackendReading) {
         observed = reading
         fun forBackend(backend: Backend): BackendReading =
             if (reading.uid == null || reading.uid == expectedUid(backend)) reading
             else BackendReading(BackendStatus.UNAVAILABLE)
 
-        onChange(forBackend(Backend.SHIZUKU_SHELL), forBackend(Backend.SHIZUKU_ROOT), selected)
+        onChange(forBackend(Backend.SHIZUKU_SHELL), forBackend(Backend.SHIZUKU_ROOT))
     }
 
     override fun close() {

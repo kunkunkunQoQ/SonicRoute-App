@@ -2,11 +2,70 @@ package org.sonicroute.core
 
 fun main() {
     checkPermissionState()
+    checkBackendPreference()
     checkCapabilityLeasesAndRevisions()
     checkAudioSinkNormalizer()
     checkSystemVolumeMath()
     checkLauncherCatalog()
     println("All core checks passed")
+}
+
+private fun checkBackendPreference() {
+    var stored: String? = null
+    var recheckDirect = false
+    fun load() = BackendPreference(stored, recheckDirect) { mode, allow ->
+        stored = mode.wireId
+        recheckDirect = allow
+    }
+    check(load().mode == Backend.STANDARD)
+    stored = "unknown.mode"
+    var choice = load()
+    check(choice.mode == Backend.STANDARD)
+
+    val shell = BackendReading(BackendStatus.READY, 2000)
+    val root = BackendReading(BackendStatus.READY, 0)
+    val missing = BackendReading(BackendStatus.UNAVAILABLE)
+    val state = PermissionState(10123)
+    choice.choose(Backend.SHIZUKU_SHELL)
+    choice = load()
+    choice.observeShizuku(state, shell, missing, foreground = false)
+    check(state.snapshot().active == Backend.STANDARD)
+    choice.observeShizuku(state, missing, root, foreground = true)
+    check(state.snapshot().active == Backend.STANDARD && choice.mode == Backend.SHIZUKU_SHELL)
+    choice.observeShizuku(state, shell, missing, foreground = true)
+    check(state.snapshot().active == Backend.SHIZUKU_SHELL)
+    choice.observeShizuku(state, BackendReading(BackendStatus.NEEDS_AUTHORIZATION, 2000), missing, foreground = false)
+    check(state.snapshot().active == Backend.STANDARD && load().mode == Backend.SHIZUKU_SHELL)
+
+    choice.choose(Backend.SHIZUKU_ROOT)
+    choice = load()
+    choice.observeShizuku(state, missing, root, foreground = true)
+    check(state.snapshot().active == Backend.SHIZUKU_ROOT)
+    choice.observeShizuku(state, missing, missing, foreground = true)
+    check(state.snapshot().active == Backend.STANDARD && load().mode == Backend.SHIZUKU_ROOT)
+    choice.choose(Backend.STANDARD)
+    choice = load()
+    choice.observeShizuku(state, missing, root, foreground = true)
+    check(choice.mode == Backend.STANDARD && state.snapshot().active == Backend.STANDARD)
+
+    choice.choose(Backend.DIRECT_ROOT)
+    check(load().mode == Backend.DIRECT_ROOT && !choice.startDirectCheck(true, false, 1))
+    check(choice.startDirectCheck(false, false, 2))
+    choice.directResult(root)
+    check(recheckDirect)
+    check(!choice.startDirectCheck(true, true, 3)) // Rapid return to the same live identity.
+    check(choice.startDirectCheck(true, false, 4)) // Immediate reopen after the old session closed.
+    check(!load().startDirectCheck(true, false, 5)) // Killed while su was in flight.
+    choice.directResult(root)
+    choice = load()
+    check(choice.startDirectCheck(true, false, 1))
+    choice.directResult(BackendReading(BackendStatus.DENIED))
+    check(load().mode == Backend.DIRECT_ROOT && !load().startDirectCheck(true, false, 60_000))
+    check(choice.startDirectCheck(false, false, 60_001))
+    choice.choose(Backend.STANDARD)
+    choice.directResult(root) // A callback for a choice the user has since abandoned.
+    check(load().mode == Backend.STANDARD && !recheckDirect)
+    println("Saved access modes, foreground-only identity, revocation, direct su retry and rapid reopen passed.")
 }
 
 private fun checkLauncherCatalog() {

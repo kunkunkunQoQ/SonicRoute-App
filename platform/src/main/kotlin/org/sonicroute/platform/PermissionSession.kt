@@ -143,13 +143,9 @@ class PermissionSession(
         main.removeCallbacks(expireReturn)
     }
 
-    private fun onShizukuChanged(shell: BackendReading, root: BackendReading, selected: Backend?) {
+    private fun onShizukuChanged(shell: BackendReading, root: BackendReading) {
         if (closed) return
-        state.observe(Backend.SHIZUKU_SHELL, shell)
-        state.observe(Backend.SHIZUKU_ROOT, root)
-        val preferred = preference.mode
-        if (foreground && (preferred == Backend.SHIZUKU_SHELL || preferred == Backend.SHIZUKU_ROOT) &&
-            (selected == null || selected == preferred)) state.activate(preferred)
+        preference.observeShizuku(state, shell, root, foreground)
         publish()
     }
 

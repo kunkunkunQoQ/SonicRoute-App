@@ -75,6 +75,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     private val stateFile = File(appContext.filesDir, "lan_runtime_state.json")
     private val listeners = CopyOnWriteArraySet<(SonicRouteRuntimeSnapshot) -> Unit>()
     private val finishRecreation = Runnable { if (listeners.isEmpty()) finishUiDetach() }
+    private val releaseAuthorization = Runnable { if (listeners.isEmpty()) reconcileResources() }
     private val initialWords = AppAppearance.forStrings(appContext)
     private var localeTags = initialWords.resources.configuration.locales.toLanguageTags()
 
@@ -847,7 +848,11 @@ class SonicRouteRuntime private constructor(context: Context) {
         if (lastPermissionSnapshot !== snapshot) return
         lanController.onPermissionSnapshotChanged(snapshot)
         publish()
-        if (listeners.isEmpty() && !lifecycleMachine.snapshot().uiAttached) reconcileResources()
+        if (listeners.isEmpty() && !lifecycleMachine.snapshot().shouldHoldPermissionListeners &&
+            !nativeAppRouting.state.active && !nativeRouteRules.active && permissionSession?.awaitingAuthorization == false) {
+            main.removeCallbacks(releaseAuthorization)
+            main.post(releaseAuthorization)
+        }
     }
 
     private fun onLocalCapabilitiesObserved(updates: Map<Capability, CapabilityEntry>) {

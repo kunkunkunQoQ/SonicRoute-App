@@ -18,6 +18,12 @@ class BackendPreference(
         save(mode, false)
     }
 
+    fun observeShizuku(state: PermissionState, shell: BackendReading, root: BackendReading, foreground: Boolean) {
+        state.observe(Backend.SHIZUKU_SHELL, shell)
+        state.observe(Backend.SHIZUKU_ROOT, root)
+        if (foreground && (mode == Backend.SHIZUKU_SHELL || mode == Backend.SHIZUKU_ROOT)) state.activate(mode)
+    }
+
     fun startDirectCheck(automatic: Boolean, alreadyActive: Boolean, nowMs: Long): Boolean {
         if (mode != Backend.DIRECT_ROOT) return false
         val last = lastDirectCheckMs
