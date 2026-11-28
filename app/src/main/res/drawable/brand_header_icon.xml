@@ -1,3 +1,5 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:width="27dp" android:height="27dp" android:drawable="@drawable/brand_mark" />
+    <item android:width="27dp" android:height="27dp">
+        <bitmap android:src="@drawable/brand_mark" android:tint="@color/sonic_accent" android:gravity="fill" android:filter="true" />
+    </item>
 </layer-list>
