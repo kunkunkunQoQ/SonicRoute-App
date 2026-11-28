@@ -117,7 +117,7 @@ class MainActivity : Activity() {
         trackGainSlider = findViewById(R.id.track_gain_slider)
         clearPreviousInvite = previousInvitationCleanup(applicationContext)
         computerPage = ComputerPage(this, runtime, savedInstanceState, ::maybeRequestNotificationPermission)
-        accessMode = HomeAccessMode(this, runtime::selectBackend)
+        accessMode = HomeAccessMode(this, runtime::selectBackend, runtime::keepBackend)
         rulesPage = VolumeRulesPage(this, runtime)
         mediaPage = MediaPlayersPage(this, runtime)
         capturePage = PlaybackSharingPage(this, runtime, savedInstanceState)
@@ -473,9 +473,12 @@ class MainActivity : Activity() {
             R.id.open_rules -> rulesPage.render(snap.volumeRules)
             R.id.nav_settings -> {
                 findViewById<Switch>(R.id.owned_audio_focus).isChecked = snap.audio.focusEnabled
-                findViewById<TextView>(R.id.owned_focus_status).text = if (snap.audio.focusEnabled) {
-                    getString(R.string.owned_focus_tracks, focusLabel(snap.audio.localPlayback.focus), focusLabel(snap.audio.playback.focus))
-                } else getString(R.string.focus_mix_summary)
+                findViewById<TextView>(R.id.owned_focus_status).text = when {
+                    !snap.audio.focusEnabled -> getString(R.string.focus_mix_summary)
+                    snap.audio.localPlayback.focus == OwnedFocusPhase.INACTIVE && snap.audio.playback.focus == OwnedFocusPhase.INACTIVE ->
+                        getString(R.string.focus_priority_summary)
+                    else -> getString(R.string.owned_focus_tracks, focusLabel(snap.audio.localPlayback.focus), focusLabel(snap.audio.playback.focus))
+                }
                 findViewById<Switch>(R.id.media_share).isChecked = snap.publishedMediaEnabled
                 findViewById<Button>(R.id.settings_media_access).apply {
                     visibility = if (snap.publishedMediaEnabled) View.VISIBLE else View.GONE

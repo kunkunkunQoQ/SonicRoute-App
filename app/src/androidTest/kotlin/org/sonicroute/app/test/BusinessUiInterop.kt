@@ -129,8 +129,8 @@ internal class BusinessUiInterop(private val instrument: Instrumentation, privat
                     "app_output_controls_enabled_without_routing_access"
                 }
                 tap(accessEntry)
-                await("sound_permission_selector_did_not_open") { find(appId("route_app_search")) == null &&
-                    instrument.onMain { soundAccessVisible(page, originalRoute.permissions.active) &&
+                await("sound_permission_selector_did_not_open") { find(appId("route_permissions")) == null &&
+                    instrument.onMain { page.hasWindowFocus() && soundAccessVisible(page, originalRoute.permissions.active) &&
                         runtime.currentSnapshot().permissions.generation == originalRoute.permissions.generation } }
                 gallery?.save("route-permission-entry")
                 receipt.putString("route_permissions", "returned to the four Sound permission modes without switching backend")

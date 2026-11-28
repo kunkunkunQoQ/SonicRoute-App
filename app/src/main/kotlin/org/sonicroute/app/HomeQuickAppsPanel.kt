@@ -1,15 +1,17 @@
 package org.sonicroute.app
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Rect
 import android.media.AudioDeviceInfo
 import android.os.Build
+import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.TextAppearanceSpan
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -34,6 +36,8 @@ internal data class HomeQuickAppRow(
     val choosingCopyOutput: Boolean = false
 )
 
+/** Instantiated by the Sound page with its action handlers and shared icon loader. */
+@SuppressLint("ViewConstructor")
 internal class HomeQuickAppsPanel(
     private val activity: Activity,
     private val icons: InstalledAppIcons,
@@ -119,6 +123,8 @@ internal class HomeQuickAppsPanel(
         }
     }
 
+    fun refreshIcons() = bindVisibleIcons()
+
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
         if (watchingScroll == isVisible) return
@@ -145,7 +151,7 @@ internal class HomeQuickAppsPanel(
         for (i in start until list.childCount) {
             val child = list.getChildAt(i)
             if (child.top >= viewport.bottom) break
-            items[child.tag]?.bindIcon()
+            items[child.tag as String]?.bindIcon()
         }
     }
 
@@ -167,8 +173,10 @@ internal class HomeQuickAppsPanel(
         private var model = HomeQuickAppRow(packageName, packageName)
         private var rendered = false
         private var boundIcon: AppCatalogEntry? = null
+        private var boundRevision = -1L
         private var shownChoices: List<Pair<NativeAppOutput, String>>? = null
         private var shownActions = emptyList<Int>()
+        private var actionAppLabel: String? = null
         private var displayedTitle: String? = null
         private var displayedSubtitle: String? = null
         private var touching = false
@@ -183,15 +191,25 @@ internal class HomeQuickAppsPanel(
             mute.setOnClickListener { if (gain != null && !model.volumePending) model.app?.let(onToggleMute) }
             remove.setOnClickListener { onRemove(packageName) }
             slider.setOnSeekBarChangeListener(this)
-            slider.setOnTouchListener { _, event ->
-                if (event.actionMasked == MotionEvent.ACTION_CANCEL) dragOwner = null
-                false
+            if (Build.VERSION.SDK_INT < 30) toggle.accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.addAction(if (toggle.tag == true) AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE
+                        else AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND)
+                }
+                override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+                    if (action == AccessibilityNodeInfo.ACTION_EXPAND && toggle.tag != true ||
+                        action == AccessibilityNodeInfo.ACTION_COLLAPSE && toggle.tag == true) return host.performClick()
+                    return super.performAccessibilityAction(host, action, args)
+                }
             }
         }
 
         fun bind(next: HomeQuickAppRow, devicesChanged: Boolean) {
             if (rendered && model == next && !devicesChanged) return
             rendered = true
+            val before = model
+            val previousGain = gain
             if (model.app != next.app || next.app == null && icon.compoundDrawablesRelative[0] == null) {
                 boundIcon = null
                 icon.setTag(R.id.app_picker_list, null)
@@ -201,12 +219,14 @@ internal class HomeQuickAppsPanel(
             model = next
             val title = next.label.ifBlank { next.packageName }
             val volumeName = next.volumeLabel ?: activity.getString(R.string.home_quick_copy_volume)
+            val currentOutput = if (next.verifiedOutputIds.isEmpty()) null else choices
+                .filter { it.first.id in next.verifiedOutputIds }.joinToString(" · ") { it.second }.ifEmpty { null }
+            val volumeNameChanged = previousGain == null || before.volumeLabel != next.volumeLabel || displayedTitle != title
             val subtitle = when {
                 next.app == null -> activity.getString(R.string.home_quick_app_unavailable)
-                gain != null && next.volumePending -> activity.getString(R.string.home_quick_setting_volume)
+                gain != null && currentOutput != null -> activity.getString(R.string.home_quick_volume_named, volumeName, currentOutput)
                 gain != null -> volumeName
-                next.verifiedOutputIds.isNotEmpty() -> choices.filter { it.first.id in next.verifiedOutputIds }
-                    .joinToString(" · ") { it.second }.ifEmpty { null }
+                currentOutput != null -> currentOutput
                 next.defaultSelected -> activity.getString(R.string.home_quick_system_default)
                 else -> null
             }
@@ -222,17 +242,21 @@ internal class HomeQuickAppsPanel(
                 remove.contentDescription = activity.getString(R.string.home_quick_remove_named, title)
             }
             val known = gain
-            if (known == null || model.volumePending || dragOwner != model.app) dragOwner = null
+            if (known == null || dragOwner != model.app) dragOwner = null
             volumeLine.visibility = if (known == null) GONE else VISIBLE
             mute.visibility = volumeLine.visibility
             mutedBadge.visibility = if (known == 0) VISIBLE else GONE
             if (known != null) {
-                slider.isEnabled = !model.volumePending
-                mute.isEnabled = slider.isEnabled
-                slider.contentDescription = activity.getString(R.string.home_quick_volume_named, title, volumeName)
-                mute.contentDescription = activity.getString(
-                    if (known == 0) R.string.home_quick_unmute_named else R.string.home_quick_mute_named, title, volumeName)
-                mute.tooltipText = mute.contentDescription
+                mute.isEnabled = !model.volumePending
+                if (volumeNameChanged) slider.contentDescription = activity.getString(R.string.home_quick_volume_named, title, volumeName)
+                if (Build.VERSION.SDK_INT >= 30 && (previousGain == null || before.volumePending != next.volumePending)) {
+                    slider.stateDescription = if (model.volumePending) activity.getString(R.string.home_quick_setting_volume) else null
+                }
+                if (volumeNameChanged || (known == 0) != (previousGain == 0)) {
+                    mute.contentDescription = activity.getString(
+                        if (known == 0) R.string.home_quick_unmute_named else R.string.home_quick_mute_named, title, volumeName)
+                    mute.tooltipText = mute.contentDescription
+                }
                 if (dragOwner == null) showConfirmedGain()
             }
             showExpansion(expandedPackage == next.packageName)
@@ -240,8 +264,9 @@ internal class HomeQuickAppsPanel(
 
         fun bindIcon() {
             val app = model.app ?: return
-            if (app == boundIcon) return
+            if (app == boundIcon && boundRevision == icons.revision) return
             boundIcon = app
+            boundRevision = icons.revision
             icons.bind(icon, app)
         }
 
@@ -250,18 +275,6 @@ internal class HomeQuickAppsPanel(
                 toggle.tag = expanded
                 toggle.setDisclosureExpanded(details, expanded)
                 toggle.compoundDrawablesRelative[2]?.isAutoMirrored = true
-                if (Build.VERSION.SDK_INT < 30) toggle.accessibilityDelegate = object : View.AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        info.addAction(if (expanded) android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE
-                            else android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND)
-                    }
-                    override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
-                        if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_EXPAND && !expanded ||
-                            action == android.view.accessibility.AccessibilityNodeInfo.ACTION_COLLAPSE && expanded) return host.performClick()
-                        return super.performAccessibilityAction(host, action, args)
-                    }
-                }
             }
             if (!expanded) return
             val resolved = model.app != null
@@ -276,7 +289,7 @@ internal class HomeQuickAppsPanel(
             status.visibility = if (message == null) GONE else VISIBLE
             if (message != null && status.text.toString() != message) status.text = message
             val requested = if (resolved) model.actions else emptyList()
-            if (shownActions != requested) {
+            if (shownActions != requested || actionAppLabel != displayedTitle) {
                 while (actions.childCount > 1) actions.removeViewAt(0)
                 requested.forEachIndexed { index, label ->
                     val button = activity.rowButton(R.style.SonicRoute_ActionButton).apply {
@@ -288,11 +301,15 @@ internal class HomeQuickAppsPanel(
                     actions.addView(button, index)
                 }
                 shownActions = requested
+                actionAppLabel = displayedTitle
             }
         }
 
         private fun bindOutputs() {
-            heading.setText(if (model.choosingCopyOutput) R.string.native_copy_choose_output else R.string.native_route_output)
+            if (heading.tag != model.choosingCopyOutput) {
+                heading.tag = model.choosingCopyOutput
+                heading.setText(if (model.choosingCopyOutput) R.string.native_copy_choose_output else R.string.native_route_output)
+            }
             if (shownChoices !== choices) {
                 outputs.removeAllViews()
                 addChip(null, activity.getString(R.string.home_quick_system_default))
@@ -340,32 +357,29 @@ internal class HomeQuickAppsPanel(
         private fun showConfirmedGain() {
             val actual = gain ?: return
             if (slider.progress != actual) slider.progress = actual
-            percent.text = activity.getString(R.string.volume_percent, actual)
+            val value = activity.getString(R.string.volume_percent, actual)
+            percent.text = if (model.volumePending) activity.getString(R.string.home_quick_pending_percent, value) else value
         }
 
         override fun onStartTrackingTouch(seekBar: SeekBar) {
             touching = true
-            dragOwner = model.app.takeIf { gain != null && !model.volumePending }
+            dragOwner = model.app.takeIf { gain != null }
         }
 
         override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-            if (!fromUser || gain == null || model.volumePending) return
+            val owner = model.app ?: return
+            if (!fromUser || gain == null || !isShown || touching && dragOwner != owner) return
             if (touching) {
-                if (dragOwner != null) percent.text = activity.getString(R.string.volume_percent, progress)
-            } else {
-                // Keyboard and accessibility adjustments do not start a touch gesture.
-                if (progress != gain) model.app?.let { onSetVolume(it, progress) }
-                showConfirmedGain()
+                percent.text = activity.getString(R.string.volume_percent, progress)
             }
+            // The active copy coalesces fast moves while its previous command awaits real playback.
+            onSetVolume(owner, progress)
+            if (!touching) showConfirmedGain()
         }
 
         override fun onStopTrackingTouch(seekBar: SeekBar) {
-            val owner = dragOwner
             dragOwner = null
             touching = false
-            if (owner != null && owner == model.app && gain != null && !model.volumePending && isShown && seekBar.progress != gain) {
-                onSetVolume(owner, seekBar.progress)
-            }
             showConfirmedGain()
         }
     }

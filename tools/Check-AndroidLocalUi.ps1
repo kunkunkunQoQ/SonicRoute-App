@@ -13,7 +13,7 @@ if ($Mode -eq 'saf-restore' -and $Phase -notin 'record','cold','updated') { thro
 if ($Phase -and $Mode -ne 'saf-restore' -and !($Mode -eq 'quick-apps' -and $Phase -in 'seed','verify')) { throw 'Unexpected phase for this mode.' }
 if (($Mode -eq 'quick-apps' -and [bool]$Phase) -ne [bool]$QuickRun) { throw 'Use the same QuickRun token for the seed and verify phases.' }
 if (($Mode -eq 'home-output') -ne [bool]$RouteBackend) { throw 'Choose the route backend for the home-output device test.' }
-if ($ScreenshotDirectory -and ($Mode -notin 'appearance','business-ui','media-session','navigation-ui','quick-apps' -or
+if ($ScreenshotDirectory -and ($Mode -notin 'appearance','business-ui','media-session','navigation-ui','quick-apps','home-output' -or
         $Phase -eq 'verify' -or (Test-Path -LiteralPath $ScreenshotDirectory))) {
     throw 'Phone screenshots require a supported mode and a new directory.'
 }
@@ -47,7 +47,7 @@ try {
             $null = & $Adb -t $Transport shell am start -W --windowingMode 1 -n org.sonicroute.app/.MainActivity
             if ($LASTEXITCODE -ne 0) { throw 'The product activity did not launch.' }
         }
-        if ($ScreenshotDirectory -and $line -match '^INSTRUMENTATION_STATUS: image=((?:(?:(?:dark|light-en|landscape-en)-)?nav_(?:audio|devices|pc|rules|settings)|home-quick-(?:search|pinned|expanded)|route-(?:dialog|app-list|app-filtered|search-mt|search-package|search-empty|output-options|permission-entry)|rule-(?:editor|saved|menu)|owned-wav-(?:playing|paused))\.png)$') {
+        if ($ScreenshotDirectory -and $line -match '^INSTRUMENTATION_STATUS: image=((?:(?:(?:dark|light-en|landscape-en)-)?nav_(?:audio|devices|pc|rules|settings)|home-quick-(?:search|pinned|expanded|output)|route-(?:dialog|app-list|app-filtered|search-mt|search-package|search-empty|output-options|permission-entry)|rule-(?:editor|saved|menu)|owned-wav-(?:playing|paused))\.png)$') {
             $name = $Matches[1]
             if (!$images.Add($name)) { throw 'Duplicate screenshot.' }
             $image = Join-Path $ScreenshotDirectory $name
@@ -62,7 +62,7 @@ try {
         throw "Phone UI check failed ($Mode $Phase)."
     }
     if ($ScreenshotDirectory) {
-        $expected=if ($Mode -eq 'navigation-ui') {5} elseif ($Mode -eq 'quick-apps') {3} elseif ($Mode -eq 'media-session') {2} elseif ($Mode -eq 'appearance') {
+        $expected=if ($Mode -eq 'navigation-ui') {5} elseif ($Mode -eq 'quick-apps') {3} elseif ($Mode -eq 'home-output') {1} elseif ($Mode -eq 'media-session') {2} elseif ($Mode -eq 'appearance') {
             if ($images.Contains('dark-nav_devices.png')) {15} else {9}
         } elseif ($images.Contains('route-permission-entry.png')) {10} else {9}
         if ($images.Count -ne $expected) { throw "Expected $expected phone screenshots, received $($images.Count)." }

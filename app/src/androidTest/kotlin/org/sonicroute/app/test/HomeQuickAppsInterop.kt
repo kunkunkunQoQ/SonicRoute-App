@@ -103,10 +103,7 @@ internal class HomeQuickAppsInterop(private val instrument: Instrumentation, pri
         } finally {
             try {
                 if (!passed && added.isNotEmpty() && pages.current != null) {
-                    if (instrument.onMain { picker() != null }) click {
-                        picker()?.findViewById<View>(R.id.app_picker_cancel_inline)?.takeIf { it.isShown }
-                            ?: picker()?.findViewById(android.R.id.button2)
-                    }
+                    if (instrument.onMain { picker() != null }) cancelPicker()
                     click { page.findViewById(R.id.nav_audio) }
                     added.toList().asReversed().forEach { if (instrument.onMain { row(it) != null }) remove(it) }
                 }
@@ -144,6 +141,14 @@ internal class HomeQuickAppsScreen(private val instrument: Instrumentation, priv
     fun openPicker() {
         click { page.findViewById(R.id.home_quick_add) }
         awaitUi("searchable app picker missing") { picker() != null }
+    }
+
+    fun cancelPicker() {
+        click {
+            picker()?.findViewById<View>(R.id.app_picker_cancel_inline)?.takeIf { it.isShown }
+                ?: picker()?.findViewById(android.R.id.button2)
+        }
+        awaitUi("app picker did not close") { picker() == null && page.hasWindowFocus() }
     }
 
     fun picker(): View? = WindowInspector.getGlobalWindowViews().firstOrNull {

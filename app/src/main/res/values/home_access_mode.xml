@@ -15,7 +15,7 @@
         <item name="android:saveEnabled">false</item>
     </style>
     <string name="home_access_stopped">Start Shizuku to use %1$s.</string>
-    <string name="home_access_other">%1$s is available with the current Shizuku service.</string>
+    <string name="home_access_other">The running service uses %1$s.</string>
     <string name="home_access_incompatible">This Shizuku service must support API 11 or later and run as Shell or Root.</string>
     <string name="home_access_unknown">Waiting for Shizuku to report its availability.</string>
     <string name="home_access_detail">%1$s · %2$s</string>

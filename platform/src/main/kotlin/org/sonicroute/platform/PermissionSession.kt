@@ -71,6 +71,16 @@ class PermissionSession(private val onChange: (PermissionSnapshot) -> Unit) : Au
         publish()
     }
 
+    /** A tap on the checked segment cancels any different choice still waiting for authorization. */
+    fun keep(backend: Backend) {
+        if (closed) return
+        if (backend != state.snapshot().active) { select(backend); return }
+        val probing = rootProbe != null
+        if (probing) cancelRoot()
+        shizuku.cancelSelection()
+        if (probing) publish()
+    }
+
     private fun cancelRoot() {
         val hadProbe = rootProbe != null
         rootProbe?.close()

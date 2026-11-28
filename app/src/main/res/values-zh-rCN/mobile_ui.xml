@@ -27,13 +27,9 @@
     <string name="pc_error_network">请重新连接 Wi-Fi，然后重启接收。</string>
     <string name="pc_error_receiver">请检查局域网连接，然后重启接收。</string>
     <string name="pc_details_value">设备公钥 · %1$s\n局域网端点 · %2$s\n局域网发现 · %3$s\n连接服务 · %4$s</string>
-    <string name="settings_playback">声音播放</string>
-    <string name="settings_sharing">电脑共享</string>
     <string name="focus_mix_summary">试听音和电脑传来的声音会与其他音频混合播放。</string>
     <string name="manage_media_access">管理通知使用权</string>
     <string name="access_method">权限方式</string>
-    <string name="backend_current">当前采用 · %1$s</string>
-    <string name="backend_active">%1$s · 当前采用\n%2$s</string>
     <string name="pc_named_device">%1$s（%2$s）</string>
     <string name="rule_runtime_hint">SonicRoute 运行时自动执行规则。</string>
     <string name="screen_peer">选择接收画面的电脑</string>

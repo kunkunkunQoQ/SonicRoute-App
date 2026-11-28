@@ -75,7 +75,11 @@ internal class AccessSegments(context: Context, attrs: AttributeSet) : ViewGroup
     }
 }
 
-internal class HomeAccessMode(private val activity: Activity, private val select: (Backend) -> Unit) {
+internal class HomeAccessMode(
+    private val activity: Activity,
+    private val select: (Backend) -> Unit,
+    private val keep: (Backend) -> Unit
+) {
     private val modes = mapOf(
         Backend.STANDARD to activity.findViewById<AccessSegment>(R.id.backend_standard),
         Backend.SHIZUKU_SHELL to activity.findViewById<AccessSegment>(R.id.backend_shizuku_shell),
@@ -90,10 +94,10 @@ internal class HomeAccessMode(private val activity: Activity, private val select
     init {
         for ((mode, segment) in modes) segment.setOnClickListener {
             val snapshot = state ?: return@setOnClickListener
-            val cancelRequest = mode == Backend.STANDARD && inspected != null
             inspected = mode.takeUnless { it == snapshot.active }
             showGuide = false
-            if (canSelect(mode, snapshot) && (mode != snapshot.active || cancelRequest)) select(mode)
+            if (mode == snapshot.active) keep(mode)
+            else if (canSelect(mode, snapshot)) select(mode)
             showStatus()
         }
     }
@@ -101,7 +105,7 @@ internal class HomeAccessMode(private val activity: Activity, private val select
     fun render(snapshot: PermissionSnapshot) {
         val previous = state
         state = snapshot
-        if (previous?.active == snapshot.active && previous.backends == snapshot.backends) return
+        if (previous != null && previous.active == snapshot.active && previous.backends == snapshot.backends) return
         if (inspected == null && previous != null && previous.active != Backend.STANDARD && previous.active != snapshot.active &&
             snapshot.backends.getValue(previous.active).status != BackendStatus.READY) inspected = previous.active
         if (snapshot.active == inspected) { inspected = null; showGuide = false }
@@ -115,7 +119,10 @@ internal class HomeAccessMode(private val activity: Activity, private val select
                 canSelect(mode, snapshot) -> R.color.sonic_ink
                 else -> R.color.sonic_secondary
             }))
-            segment.contentDescription = if (active) segment.text else detail(mode, snapshot)
+            val name = segment.text.toString()
+            val description = if (active) name else detail(mode, snapshot)
+            segment.contentDescription = if (name in description) description
+                else activity.getString(R.string.home_access_detail, name, description)
         }
         showStatus()
     }

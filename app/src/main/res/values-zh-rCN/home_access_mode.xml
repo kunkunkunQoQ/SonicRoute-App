@@ -1,6 +1,6 @@
 <resources>
-    <string name="home_access_stopped">请先启动 Shizuku，再使用%1$s。</string>
-    <string name="home_access_other">当前 Shizuku 服务可使用%1$s。</string>
+    <string name="home_access_stopped">请先启动 Shizuku，再使用「%1$s」。</string>
+    <string name="home_access_other">当前服务以「%1$s」方式运行。</string>
     <string name="home_access_incompatible">需要支持 API 11 或更高版本、以 Shell 或 Root 身份运行的 Shizuku 服务。</string>
     <string name="home_access_unknown">正在等候 Shizuku 报告服务状态。</string>
     <string name="home_access_detail">%1$s · %2$s</string>

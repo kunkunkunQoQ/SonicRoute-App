@@ -62,6 +62,18 @@
 | 拔下耳机后自动调低音量 | 在「设置 → 自动化」添加规则，例如为「有线耳机断开」设置 20% 媒体音量。SonicRoute 在手机上运行时就能执行这条规则。 |
 
 <details>
+<summary>查看声音首页和设置</summary>
+
+<p>
+  <a href="docs/images/home-quick-apps.png"><img src="docs/images/home-quick-apps.png" width="230" align="top" alt="声音首页顶部的四种权限方式，已固定的测试音源实际使用手机扬声器"></a>
+  <a href="docs/images/settings.png"><img src="docs/images/settings.png" width="230" align="top" alt="设置页直接提供主题、语言、自动化和播放开关"></a>
+</p>
+
+两图来自 Android 10 模拟器。左图中，独立测试应用正在播放，Shizuku Root 已确认它使用扬声器。
+
+</details>
+
+<details>
 <summary>查看手机上的音频设备与自动化规则</summary>
 
 <p>

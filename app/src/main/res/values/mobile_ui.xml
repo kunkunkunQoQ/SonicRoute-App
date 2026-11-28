@@ -27,13 +27,9 @@
     <string name="pc_error_network">Reconnect to Wi-Fi and restart the receiver.</string>
     <string name="pc_error_receiver">Check the local network, then restart the receiver.</string>
     <string name="pc_details_value">Device key · %1$s\nNetwork endpoint · %2$s\nDiscovery · %3$s\nConnection service · %4$s</string>
-    <string name="settings_playback">Audio playback</string>
-    <string name="settings_sharing">Computer sharing</string>
     <string name="focus_mix_summary">Test tones and audio from your computer mix with other audio.</string>
     <string name="manage_media_access">Manage notification access</string>
     <string name="access_method">Permission method</string>
-    <string name="backend_current">In use · %1$s</string>
-    <string name="backend_active">%1$s · In use\n%2$s</string>
     <string name="pc_named_device">%1$s (%2$s)</string>
     <string name="rule_runtime_hint">Rules run while SonicRoute is running.</string>
     <string name="screen_peer">Which computer may receive your screen?</string>

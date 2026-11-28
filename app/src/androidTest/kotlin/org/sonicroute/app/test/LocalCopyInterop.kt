@@ -26,7 +26,8 @@ import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Optional device test. The test APK owns the source track. The product UID owns the competing tone. */
-internal class LocalCopyInterop(private val instrument: Instrumentation, private val runtime: SonicRouteRuntime, private val page: MainActivity) {
+internal class LocalCopyInterop(private val instrument: Instrumentation, private val runtime: SonicRouteRuntime,
+    private val page: MainActivity, private val evidence: PhoneUiEvidence?) {
     private fun view(id: Int): View? = WindowInspector.getGlobalWindowViews().asSequence()
         .mapNotNull { it.findViewById<View>(id) }.firstOrNull { it.isShown }
 
@@ -291,10 +292,14 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
             screen.choose(instrument.onMain { screen.choices().single { it.packageName == pkg && it.uid == uid } })
             screen.expand(pkg)
             fun chip() = screen.row(pkg)?.findViewWithTag<View>(target)
-            screen.awaitUi("current device was not read back on the home row", 15000) {
+            fun observed(): Boolean {
                 val read = runtime.currentSnapshot().nativeAppRoute
-                read.phase == "observed" && read.packageName == pkg && read.actualDeviceIds == listOf(target.id) && chip()?.isSelected == true
+                return read.phase == "observed" && read.packageName == pkg && read.actualDeviceIds == listOf(target.id) && chip()?.isSelected == true
             }
+            screen.awaitUi("current device was not read back on the home row", 15000, ::observed)
+            screen.openPicker()
+            screen.cancelPicker()
+            screen.awaitUi("canceling Add lost the verified output", 15000) { screen.expanded(pkg) && observed() }
             screen.click { chip() }
             screen.awaitUi("same-output selection was not confirmed", 15000) {
                 val state = runtime.currentSnapshot().nativeAppRoute
@@ -307,6 +312,7 @@ internal class LocalCopyInterop(private val instrument: Instrumentation, private
                     row.findViewById<View>(R.id.home_quick_mute)?.isShown != true && !runtime.setLocalCopyGain(pkg, 39)
             }) { "native physical output exposed copy gain" }
             check(audio.getStreamVolume(AudioManager.STREAM_MUSIC) == originalVolume) { "system media volume changed" }
+            evidence?.saveActivity("home-quick-output", page, ::chip)
         } finally {
             if (pkg in screen.added && instrument.onMain { screen.row(pkg) != null }) screen.remove(pkg)
         }

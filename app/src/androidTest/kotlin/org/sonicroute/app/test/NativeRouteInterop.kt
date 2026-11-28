@@ -93,7 +93,8 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
             }
             if (copy) {
                 stage = "local-copy"
-                LocalCopyInterop(instrument, runtime, activity).run(scenario, pkg, targetId, result)
+                val evidence = args.getString("evidence")?.takeIf { scenario == "home_output" }?.let { PhoneUiEvidence(instrument, it) }
+                LocalCopyInterop(instrument, runtime, activity, evidence).run(scenario, pkg, targetId, result)
                 result.putString("interop", "passed")
                 return
             }

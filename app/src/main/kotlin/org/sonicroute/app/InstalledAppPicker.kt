@@ -47,6 +47,7 @@ internal class InstalledAppIcons(activity: Activity) : AutoCloseable {
     private var draining = false
     @Volatile private var closed = false
     @Volatile private var generation = 0L
+    val revision get() = generation
 
     fun bind(row: TextView, app: AppCatalogEntry) {
         row.setTag(R.id.app_picker_list, app)
@@ -130,7 +131,8 @@ internal class InstalledAppPicker(private val activity: Activity, title: Int, in
         }
     }.create()
     val query get() = search.text.toString()
-    val position get() = list.firstVisiblePosition
+    private var pendingPosition = 0
+    val position get() = if (pendingPosition > 0) pendingPosition else list.firstVisiblePosition
 
     init {
         if (compact) {
@@ -152,7 +154,7 @@ internal class InstalledAppPicker(private val activity: Activity, title: Int, in
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) { refresh(); list.setSelection(0) }
+            override fun afterTextChanged(s: Editable?) { pendingPosition = 0; refresh(); list.setSelection(0) }
         })
         search.setOnEditorActionListener { _, action, _ ->
             if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
@@ -182,11 +184,12 @@ internal class InstalledAppPicker(private val activity: Activity, title: Int, in
         adapter.notifyDataSetChanged()
     }
 
-    fun update(entries: List<AppCatalogEntry>) {
+    fun update(entries: List<AppCatalogEntry>, invalidateIcons: Boolean = true) {
         if (entries === all) return
         all = entries
-        icons.invalidate()
+        if (invalidateIcons) icons.invalidate()
         refresh()
+        restorePosition()
     }
 
     fun setEmptyCatalogMessage(message: Int) {
@@ -207,6 +210,13 @@ internal class InstalledAppPicker(private val activity: Activity, title: Int, in
             val width = (resources.configuration.screenWidthDp.coerceAtMost(560) * density).roundToInt()
             window.setLayout(width - 2 * resources.getDimensionPixelSize(R.dimen.screen_padding), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        if (position > 0 && matches.isNotEmpty()) list.setSelection(position.coerceAtMost(matches.lastIndex))
+        pendingPosition = position
+        restorePosition()
+    }
+
+    private fun restorePosition() {
+        if (pendingPosition <= 0 || matches.isEmpty()) return
+        list.setSelection(pendingPosition.coerceAtMost(matches.lastIndex))
+        pendingPosition = 0
     }
 }

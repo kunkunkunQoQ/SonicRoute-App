@@ -96,7 +96,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     private val expireSharingRequest = Runnable { clearSharingRequest() }
     private var audioPageVisible = true
     private var diagnosticsVisible = false
-    private var appPickerOpen = false
+    private val appPickerOwners = mutableSetOf<Any>()
     private val sharingSettings = appContext.getSharedPreferences("media_sharing", Context.MODE_PRIVATE)
     private val keyguard = appContext.getSystemService(android.app.KeyguardManager::class.java)
     private var sharingWindow: java.lang.ref.WeakReference<android.view.View>? = null
@@ -290,7 +290,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         feasibilityRunner = null
 
         lifecycleMachine.onUiDetached()
-        appPickerOpen = false
+        appPickerOwners.clear()
         sharingWindow = null
         lanController.closePairingWindow()
         lanController.cancelAliasBinding()
@@ -333,11 +333,11 @@ class SonicRouteRuntime private constructor(context: Context) {
         if (diagnostics) audioController.retryCatalogIfFailed()
     }
 
-    fun setAppPickerOpen(open: Boolean) {
-        appPickerOpen = open && lifecycleMachine.snapshot().uiAttached
-        if (!appPickerOpen) nativeAppRouting.cancelRead()
+    fun setAppPickerOpen(owner: Any, open: Boolean) {
+        val changed = if (open && lifecycleMachine.snapshot().uiAttached) appPickerOwners.add(owner) else appPickerOwners.remove(owner)
+        if (!changed) return
         reconcileResources()
-        if (appPickerOpen) audioController.retryCatalogIfFailed()
+        if (open) audioController.retryCatalogIfFailed()
     }
 
     fun retryAppCatalogIfFailed() {
@@ -502,6 +502,10 @@ class SonicRouteRuntime private constructor(context: Context) {
         permissionSession?.select(backend)
     }
 
+    fun keepBackend(backend: Backend) {
+        if (lifecycleMachine.snapshot().uiAttached) permissionSession?.keep(backend)
+    }
+
     fun runFeasibilityProbe() {
         val snap = lastPermissionSnapshot
         if (feasibilityRunner == null) {
@@ -664,7 +668,7 @@ class SonicRouteRuntime private constructor(context: Context) {
             // Audio / volume / Bluetooth observers: active ONLY while UI is visible OR a trusted PC is connected.
             audioController.setObserversActive(lc.activeSessionCount > 0 || lc.uiAttached && (audioPageVisible || devicesPageVisible || diagnosticsVisible))
             audioController.setCatalogNeeded(org.sonicroute.core.LocalAppCatalog.isNeeded(
-                lc.activeSessionCount, lc.uiAttached, appPickerOpen, diagnosticsVisible))
+                lc.activeSessionCount, lc.uiAttached, appPickerOwners.isNotEmpty(), diagnosticsVisible))
             mediaSessions.setNeeded(lc.uiAttached && audioPageVisible || lc.activeSessionCount > 0 && publishedMediaEnabled)
 
             // Update FGS notification & mediaPlayback FGS type in-place without background startForegroundService.

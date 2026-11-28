@@ -5,8 +5,6 @@
     <string name="backend_shizuku_shell">Shizuku Shell</string>
     <string name="backend_shizuku_root">Shizuku Root</string>
     <string name="backend_direct_root">Direct Root</string>
-    <string name="backend_row">%1$s\n%2$s</string>
-    <string name="status_with_uid">%1$s · UID %2$d</string>
     <string name="state_unchecked">Tap to check</string>
     <string name="state_unavailable">Unavailable</string>
     <string name="state_incompatible">Unsupported service</string>
@@ -17,7 +15,6 @@
     <string name="state_lost">Service disconnected</string>
     <string name="state_failed">Check failed</string>
     <string name="state_timed_out">Check timed out</string>
-    <string name="permission_hint">Shizuku modes require the Shizuku service. Direct Root requests verification when you select it.</string>
 
     <string name="lan_fgs_active">FGS active</string>
     <string name="lan_fgs_off">FGS off</string>
@@ -68,7 +65,8 @@
     <string name="nav_settings">Settings</string>
     <string name="system_volume_title">Phone media volume</string>
     <string name="media_truncated">Showing the first 16 active players.</string>
-    <string name="owned_audio_focus">Request audio focus</string>
+    <string name="owned_audio_focus">Prioritize SonicRoute playback</string>
+    <string name="focus_priority_summary">When previewing audio or listening to your PC, ask other players to yield audio focus.</string>
     <string name="owned_focus_tracks">Local preview · %1$s\nComputer playback · %2$s</string>
     <string name="owned_focus_mix">Mix with other audio</string>
     <string name="owned_focus_idle">Idle</string>

@@ -11,7 +11,8 @@
     <string name="home_quick_app_unavailable">App unavailable</string>
     <string name="home_quick_copy_volume">Additional output volume</string>
     <string name="home_quick_setting_volume">Updating volume…</string>
+    <string name="home_quick_pending_percent">%1$s…</string>
     <string name="home_quick_volume_named">%1$s · %2$s</string>
-    <string name="home_quick_mute_named">Mute %1$s · %2$s</string>
-    <string name="home_quick_unmute_named">Unmute %1$s · %2$s</string>
+    <string name="home_quick_mute_named">Mute %2$s for %1$s</string>
+    <string name="home_quick_unmute_named">Unmute %2$s for %1$s</string>
 </resources>

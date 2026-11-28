@@ -4,8 +4,6 @@
     <string name="backend_shizuku_shell">Shizuku Shell</string>
     <string name="backend_shizuku_root">Shizuku Root</string>
     <string name="backend_direct_root">直接 Root</string>
-    <string name="backend_row">%1$s\n%2$s</string>
-    <string name="status_with_uid">%1$s · UID %2$d</string>
     <string name="state_unchecked">点击检查</string>
     <string name="state_unavailable">不可用</string>
     <string name="state_incompatible">服务不兼容</string>
@@ -16,7 +14,6 @@
     <string name="state_lost">服务已断开</string>
     <string name="state_failed">检查失败</string>
     <string name="state_timed_out">检查超时</string>
-    <string name="permission_hint">使用 Shizuku 方式前需先启动 Shizuku 服务。选择直接 Root 后会请求身份验证。</string>
 
     <string name="lan_fgs_active">前台服务运行中</string>
     <string name="lan_fgs_off">前台服务未运行</string>
@@ -67,7 +64,8 @@
     <string name="nav_settings">设置</string>
     <string name="system_volume_title">手机媒体音量</string>
     <string name="media_truncated">当前显示前 16 个活动播放器。</string>
-    <string name="owned_audio_focus">播放时请求音频焦点</string>
+    <string name="owned_audio_focus">优先播放 SonicRoute 的声音</string>
+    <string name="focus_priority_summary">试听或收听电脑声音时，会请求其他播放器暂时让出声音。</string>
     <string name="owned_focus_tracks">本机试听 · %1$s\n电脑音频 · %2$s</string>
     <string name="owned_focus_mix">与其他声音混音</string>
     <string name="owned_focus_idle">空闲</string>

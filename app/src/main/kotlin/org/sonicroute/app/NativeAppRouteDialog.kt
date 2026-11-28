@@ -178,7 +178,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
         window.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (runtime.currentSnapshot().nativeAppRoute.active) runtime.restoreLocalAppRoute()
         }
-        runtime.setAppPickerOpen(true)
+        runtime.setAppPickerOpen(this, true)
         render(runtime.currentSnapshot())
     }
 
@@ -239,7 +239,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
         runtime.cancelNativeAppOutputRead()
         search.dismiss()
         icons.close()
-        runtime.setAppPickerOpen(false)
+        runtime.setAppPickerOpen(this, false)
         closed()
     }
 

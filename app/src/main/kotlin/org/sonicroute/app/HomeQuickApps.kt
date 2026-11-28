@@ -81,7 +81,11 @@ internal class HomeQuickApps(
             loadVersion++
             switching = null
             choosingCopy = null
-            picker?.dialog?.dismiss()
+            val dialog = picker
+            if (dialog != null) {
+                closePicker(dialog)
+                dialog.dialog.dismiss()
+            }
             outputsFor = null
             read = null
             if (!routeDialogOpen) runtime.cancelNativeAppOutputRead()
@@ -131,19 +135,30 @@ internal class HomeQuickApps(
 
     private fun openPicker(query: String, position: Int) {
         if (!visible || picker != null || routeDialogOpen) return
-        val window = InstalledAppPicker(activity, R.string.home_quick_add_app, emptyList(), query, icons,
+        lateinit var window: InstalledAppPicker
+        window = InstalledAppPicker(activity, R.string.home_quick_add_app, emptyList(), query, icons,
             selected = { app -> editPins(app.packageName, adding = true) { store.add(app) } },
-            dismissed = {
-                picker = null
-                pickerCatalog = null
-                pickerLoaded = false
-                runtime.setAppPickerOpen(false)
-            })
+            dismissed = { closePicker(window) })
         picker = window
+        read = null
+        runtime.cancelNativeAppOutputRead()
         window.setEmptyCatalogMessage(R.string.app_catalog_loading)
         window.show(position)
-        runtime.setAppPickerOpen(true)
+        runtime.setAppPickerOpen(window, true)
         updatePicker(runtime.currentSnapshot())
+    }
+
+    private fun closePicker(window: InstalledAppPicker) {
+        if (picker !== window) return
+        picker = null
+        pickerCatalog = null
+        pickerLoaded = false
+        read = null
+        runtime.setAppPickerOpen(window, false)
+        if (visible && !closed) {
+            panel.refreshIcons()
+            render(runtime.currentSnapshot())
+        }
     }
 
     private fun updatePicker(snapshot: SonicRouteRuntimeSnapshot) {
@@ -158,7 +173,8 @@ internal class HomeQuickApps(
         if (pickerCatalog === audio.appCatalog && pickerLoaded == loaded) return
         pickerCatalog = audio.appCatalog
         pickerLoaded = loaded
-        window.update(if (loaded) audio.appCatalog.entries.filterNot { it.isSelf || it.packageName in pinnedNames } else emptyList())
+        window.update(if (loaded) audio.appCatalog.entries.filterNot { it.isSelf || it.packageName in pinnedNames } else emptyList(),
+            invalidateIcons = false)
     }
 
     private fun editPins(name: String, adding: Boolean, edit: () -> Boolean) {
@@ -193,15 +209,16 @@ internal class HomeQuickApps(
             packagesRevision = snapshot.audio.installedAppsRevision
             read = null
             icons.invalidate()
+            panel.refreshIcons()
             reload()
         }
         updatePicker(snapshot)
         val expanded = entries.firstOrNull { it.pin.packageName == panel.expandedPackage }
-        if (expanded != null && outputsFor != snapshot.audio.outputs) {
+        val route = snapshot.nativeAppRoute
+        if ((expanded != null || route.active && route.packageName in pinnedNames) && outputsFor !== snapshot.audio.outputs) {
             outputsFor = snapshot.audio.outputs
             outputs = runtime.nativeAppOutputs()
         }
-        val route = snapshot.nativeAppRoute
         rememberGain(route)
         val next = switching
         if (next != null && !route.active) {
@@ -213,16 +230,18 @@ internal class HomeQuickApps(
             }
         }
         panel.render(entries.map { row(it, snapshot) }, outputs)
+        if (!snapshot.nativeRouteReady()) read = null
         if (expanded?.app == null || !expanded.routable || route.active || !snapshot.nativeRouteReady() ||
             routeDialogOpen || picker != null) return
         val request = Read(expanded, snapshot.permissions.generation, outputs)
         if (request == read) return
         read = request
         main.post {
-            if (visible && !closed && read === request && panel.expandedPackage == expanded.pin.packageName &&
-                !routeDialogOpen && picker == null && runtime.currentSnapshot().nativeAppRoute === route) {
-                runtime.readPinnedAppOutput(expanded.pin, expanded.app)
-            }
+            if (!visible || closed || read !== request || panel.expandedPackage != expanded.pin.packageName) return@post
+            if (routeDialogOpen || picker != null || runtime.currentSnapshot().nativeAppRoute !== route) {
+                read = null
+                render(runtime.currentSnapshot())
+            } else if (!runtime.readPinnedAppOutput(expanded.pin, expanded.app)) read = null
         }
     }
 
@@ -234,19 +253,20 @@ internal class HomeQuickApps(
         val route = snap.nativeAppRoute
         val own = route.takeIf { it.packageName == pkg }
         val gain = own?.takeIf { it.phase == "copy_verified" }?.copyGainPercent
-        val base = HomeQuickAppRow(pkg, label, app, outputsEnabled = false, volumePercent = gain,
-            volumePending = own?.copyGainPending == true, volumeLabel = if (gain == null) null else activity.getString(R.string.home_quick_copy_volume))
-        if (panel.expandedPackage != pkg) return base
         val ready = snap.nativeRouteReady()
         val otherActive = route.active && own == null
         val copyMode = choosingCopy == pkg && !route.active
-        val defaultConfirmed = own?.phase == "restored"
+        val defaultConfirmed = ready && own?.phase == "restored"
         val verified = when {
-            own == null || copyMode || defaultConfirmed -> emptySet()
+            !ready || own == null || copyMode || defaultConfirmed -> emptySet()
             own.phase == "copy_verified" -> setOf(own.targetId)
             !own.isLocalCopy && own.phase in setOf("observed", "verified", "released", "error") -> own.actualDeviceIds.toSet()
             else -> emptySet()
         }
+        val base = HomeQuickAppRow(pkg, label, app, verifiedOutputIds = verified, defaultSelected = defaultConfirmed,
+            outputsEnabled = false, volumePercent = gain, volumePending = own?.copyGainPending == true,
+            volumeLabel = if (gain == null) null else activity.getString(R.string.home_quick_copy_volume))
+        if (panel.expandedPackage != pkg) return base
         val status = when {
             !entry.routable -> activity.getString(R.string.quick_shared_identity)
             otherActive -> activity.getString(R.string.quick_other_route)
@@ -267,8 +287,8 @@ internal class HomeQuickApps(
             if (hasVendorAppVolumeSettings()) add(R.string.native_route_vendor_volume)
             add(R.string.quick_launch_app)
         }
-        return base.copy(verifiedOutputIds = verified, outputsEnabled = entry.routable && ready && (!route.active || own?.phase == "verified"),
-            defaultEnabled = own?.active == true && own.phase != "restoring", defaultSelected = defaultConfirmed,
+        return base.copy(outputsEnabled = entry.routable && ready && (!route.active || own?.phase == "verified"),
+            defaultEnabled = own?.active == true && own.phase != "restoring",
             status = status, actions = actions, choosingCopyOutput = copyMode)
     }
 
@@ -284,7 +304,11 @@ internal class HomeQuickApps(
             if (route.active && route.phase != "restoring") runtime.restoreLocalAppRoute()
             return
         }
-        if (!snap.nativeRouteReady() || output !in runtime.nativeAppOutputs()) { render(snap); return }
+        if (!snap.nativeRouteReady() || output !in runtime.nativeAppOutputs()) {
+            outputsFor = null
+            render(snap)
+            return
+        }
         if (route.active) {
             if (route.phase == "verified" && route.targetId != output.id) {
                 switching = Switch(entry, output, snap.permissions.generation)
@@ -311,12 +335,14 @@ internal class HomeQuickApps(
             }
             R.string.quick_launch_app -> {
                 val pin = entries.singleOrNull { it.app == app }?.pin ?: return
+                val revision = packagesRevision
                 worker.execute {
                     val launch = store.resolve(pin)?.takeIf { it.uid == app.uid }?.let {
                         activity.packageManager.getLaunchIntentForPackage(it.packageName)
                     }
                     main.post {
-                        if (!visible || closed || panel.expandedPackage != app.packageName) return@post
+                        if (!visible || closed || picker != null || routeDialogOpen || revision != packagesRevision ||
+                            panel.expandedPackage != app.packageName || entries.none { it.pin == pin && it.app == app }) return@post
                         if (launch == null || runCatching { activity.startActivity(launch) }.isFailure) {
                             toast(R.string.quick_app_unavailable)
                             reload()
