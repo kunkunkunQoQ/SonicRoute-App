@@ -8,7 +8,19 @@ $package='org.sonicroute.app'
 $null=& $Adb -t $Transport shell am start -W --windowingMode 1 -n "$package/.MainActivity"
 function Read-Navigation {
     $tree=(& $Adb -t $Transport exec-out uiautomator dump /dev/tty 2>$null) -join ''
-    if ($tree -notmatch '(?s)(<\?xml.*?</hierarchy>)') {throw 'Navigation not available.'}
+    if ($tree -notmatch '(?s)(<\?xml.*?</hierarchy>)') {
+        $tmp='/data/local/tmp/sonicroute-navigation-'+[guid]::NewGuid().ToString('N')+'.xml'
+        try {
+            $focus=(& $Adb -t $Transport shell dumpsys window | Select-String 'mCurrentFocus=' | Select-Object -First 1).Line
+            if ($focus -notmatch 'org\.sonicroute\.app/') {throw 'The product window is not in focus.'}
+            $null=& $Adb -t $Transport shell uiautomator dump --compressed $tmp
+            if($LASTEXITCODE) {throw 'Android could not export the active navigation controls.'}
+            $focus=(& $Adb -t $Transport shell dumpsys window | Select-String 'mCurrentFocus=' | Select-Object -First 1).Line
+            if ($focus -notmatch 'org\.sonicroute\.app/') {throw 'The product window changed while reading its controls.'}
+            $tree=(& $Adb -t $Transport exec-out cat $tmp) -join ''
+            if ($tree -notmatch '(?s)(<\?xml.*?</hierarchy>)') {throw 'Navigation not available.'}
+        } finally { $null=& $Adb -t $Transport shell rm -f $tmp }
+    }
     return [xml]$Matches[1]
 }
 $pages=@('nav_pc','nav_settings','nav_audio')

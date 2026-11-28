@@ -1,6 +1,7 @@
 #requires -Version 7.4
 param([Parameter(Mandatory)][int]$Transport, [Parameter(Mandatory)][string]$DeviceCode,
     [Parameter(Mandatory)][string]$Report, [ValidateRange(5,60)][int]$Seconds = 12,
+    [switch]$WarmActivity,
     [string]$Adb = (Join-Path $env:LOCALAPPDATA 'Android/Sdk/platform-tools/adb.exe'))
 $ErrorActionPreference = 'Stop'
 if (Test-Path -LiteralPath $Report) { throw 'Choose a new report path.' }
@@ -28,9 +29,15 @@ function Measure-Scene([int]$AppPid) {
         CpuPercentOfOneCore = 100 * ($end-$start) / $ticksPerSecond / $timer.Elapsed.TotalSeconds;
         PssKiB = [int]$Matches[1].Replace(',',''); RssKiB = [int]$Matches[2].Replace(',','') }
 }
-$launch = (& $Adb -t $Transport shell am start -W --windowingMode 1 -n org.sonicroute.app/.MainActivity) -join "`n"
+$launchOptions = @('-W')
+if ($WarmActivity) {
+    if ((& $Adb -t $Transport shell pidof org.sonicroute.app) -notmatch '^\d+$') {throw 'The product process must already be warm.'}
+    $launchOptions += @('-f','0x10008000')
+}
+$launch = (& $Adb -t $Transport shell am start @launchOptions --windowingMode 1 -n org.sonicroute.app/.MainActivity) -join "`n"
 if ($launch -notmatch '(?m)^LaunchState:\s*(\w+)') { throw 'Launch state unavailable.' }
 $launchState = $Matches[1]
+if ($WarmActivity -and $launchState -cne 'WARM') {throw "Expected a warm Activity start, Android reported $launchState."}
 if ($launch -notmatch '(?m)^TotalTime:\s*(\d+)') { throw 'AM launch time unavailable.' }
 $launchMs = [int]$Matches[1]
 $appPid = [int]((& $Adb -t $Transport shell pidof org.sonicroute.app) -join '')
