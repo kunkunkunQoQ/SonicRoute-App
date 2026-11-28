@@ -45,10 +45,6 @@
     <string name="action_unmute_track">取消试听静音</string>
     <string name="routed_starting">正在确认 %1$s 的实际输出…</string>
     <string name="routed_stopping">正在停止试听…</string>
-    <string name="routed_error">播放异常 [%1$s]：%2$s</string>
-    <string name="routed_playing">已选输出 · %1$s\n实际播放设备 · %2$s\n%3$s</string>
-    <string name="verdict_verified">已确认一致</string>
-    <string name="verdict_mismatch">路由未匹配</string>
     <string name="system_volume_fixed">此设备使用固定媒体音量。</string>
     <string name="system_volume_dnd">%1$d%% · 系统限制了上次音量调整</string>
     <string name="track_gain_label">试听音量 · %1$d%%</string>
@@ -59,7 +55,6 @@
     <string name="app_catalog_failed">无法加载应用，请关闭列表并重新打开。</string>
     <string name="app_catalog_empty">没有可选的应用。</string>
     <string name="nav_audio">声音</string>
-    <string name="nav_rules">自动化</string>
     <string name="nav_pc">电脑</string>
     <string name="nav_settings">设置</string>
     <string name="system_volume_title">手机媒体音量</string>
@@ -88,14 +83,8 @@
     <string name="media_permission_title">媒体播放控制</string>
     <string name="settings_unavailable">系统未能打开此设置。</string>
     <string name="rule_add">添加规则</string>
-    <string name="rule_edit">编辑规则</string>
     <string name="rule_remove">删除规则</string>
     <string name="rule_save">保存</string>
-    <string name="rule_enable">启用</string>
-    <string name="rule_disable">暂停</string>
-    <string name="rule_enabled">已启用</string>
-    <string name="rule_paused">已暂停</string>
-    <string name="rule_summary">%1$s · %2$d%% · %3$s</string>
     <string name="rule_history">%1$s · %2$s</string>
     <string name="rule_event">触发条件</string>
     <string name="rule_level">将手机媒体音量设为 %1$d%%</string>

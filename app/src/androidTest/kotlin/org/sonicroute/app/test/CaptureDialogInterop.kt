@@ -9,6 +9,8 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inspector.WindowInspector
+import android.widget.Button
 import org.sonicroute.app.R
 import org.sonicroute.platform.SonicRouteRuntime
 import java.util.concurrent.CountDownLatch
@@ -54,8 +56,20 @@ internal class CaptureDialogInterop(private val instrument: Instrumentation) {
         } finally { automation.setOnAccessibilityEventListener(null) }
     }
 
-    fun selectPeer(pin: String, current: () -> Boolean) = select(pin, false, current) {
-        it.lines().lastOrNull() == pin
+    fun selectPeer(pin: String, current: () -> Boolean): Boolean {
+        val owner = instrument.targetContext.packageName
+        val deadline = SystemClock.elapsedRealtime() + 14000
+        do {
+            if (!current()) return false
+            val selected = instrument.onMain {
+                val dialog = WindowInspector.getGlobalWindowViews().singleOrNull { it.hasWindowFocus() && it.context.packageName == owner }
+                val row = dialog?.findViewWithTag<Button>(pin)
+                row != null && row.isShown && row.isEnabled && row.performClick()
+            }
+            if (selected) return true
+            SystemClock.sleep(120)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        return false
     }
 
     private fun saveDialog(root: AccessibilityNodeInfo, owner: String, run: String, kind: String,

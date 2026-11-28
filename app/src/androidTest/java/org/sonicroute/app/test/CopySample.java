@@ -34,11 +34,15 @@ public final class CopySample extends ContentProvider {
     }
 
     static AudioTrack play(boolean silence, int policy) {
+        return playTone(silence ? 0 : 440, policy);
+    }
+
+    static AudioTrack playTone(int frequency, int policy) {
         int rate = 48000;
         short[] pcm = new short[4800];
-        if (!silence) {
+        if (frequency > 0) {
             for (int i = 0; i < pcm.length; i++) {
-                pcm[i] = (short) (1000 * Math.sin(2 * Math.PI * 440 * i / rate));
+                pcm[i] = (short) (1000 * Math.sin(2 * Math.PI * frequency * i / rate));
             }
         }
         AudioTrack track = new AudioTrack.Builder()

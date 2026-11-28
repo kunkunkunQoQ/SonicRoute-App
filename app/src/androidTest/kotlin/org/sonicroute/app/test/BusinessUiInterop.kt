@@ -157,28 +157,25 @@ internal class BusinessUiInterop(private val instrument: Instrumentation, privat
             fun rule() = instrument.onMain { runtime.currentSnapshot().volumeRules.firstOrNull { it.event == unused } }
             await("new_rule_not_saved") { rule()?.let { it.percent == percent && it.enabled } == true }
             gallery?.save("rule-saved")
-            fun ruleLabel() = instrument.onMain { page.findViewById<android.widget.LinearLayout>(R.id.rule_list).let { rows ->
-                val eventLabel = page.getString(when (unused) {
+            val eventLabel = page.getString(when (unused) {
                     OutputEvent.BLUETOOTH_CONNECTED -> R.string.rule_bluetooth_on
                     OutputEvent.BLUETOOTH_DISCONNECTED -> R.string.rule_bluetooth_off
                     OutputEvent.WIRED_CONNECTED -> R.string.rule_wired_on
                     OutputEvent.WIRED_DISCONNECTED -> R.string.rule_wired_off
                     OutputEvent.USB_CONNECTED -> R.string.rule_usb_on
                     OutputEvent.USB_DISCONNECTED -> R.string.rule_usb_off
-                })
-                (0 until rows.childCount).mapNotNull { (rows.getChildAt(it) as? android.widget.Button)?.text?.toString() }.single { it.contains(eventLabel) }
-            } }
-            stage = "open-saved-rule"
-            await("saved_rule_not_visible") { textLabel(ruleLabel()) != null }
-            tap(textLabel(ruleLabel()))
-            await("rule_menu_missing") { textLabel(page.getString(R.string.rule_disable)) != null }
-            gallery?.save("rule-menu")
+            })
+            fun rowSwitch() = root?.findAccessibilityNodeInfosByViewId(appId("enable_volume_rule"))
+                ?.singleOrNull { it.contentDescription?.toString() == eventLabel }
             stage = "pause-rule"
-            tap(textLabel(page.getString(R.string.rule_disable)))
+            await("saved_rule_not_visible") { rowSwitch()?.isChecked == true }
+            tap(rowSwitch())
             await("pause_not_saved") { rule()?.enabled == false }
             stage = "open-paused-rule"
-            await("paused_rule_not_visible") { textLabel(ruleLabel()) != null }
-            tap(textLabel(ruleLabel()))
+            await("paused_rule_not_visible") { rowSwitch()?.isChecked == false }
+            gallery?.save("rule-paused")
+            tap(root?.findAccessibilityNodeInfosByViewId(appId("edit_volume_rule"))
+                ?.singleOrNull { it.text?.toString()?.startsWith(eventLabel + "\n") == true })
             stage = "delete-rule"
             await("delete_action_missing") { textLabel(page.getString(R.string.rule_remove)) != null }
             tap(textLabel(page.getString(R.string.rule_remove)))

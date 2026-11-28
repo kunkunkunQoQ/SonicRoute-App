@@ -7,6 +7,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 interface PlaybackCapture : Closeable {
+    val sendVolume: CaptureSendVolume? get() = null
     /** Stereo PCM16 little endian, complete stereo frames. Closing unblocks a pending read. */
     fun read(buffer: ByteArray, offset: Int, count: Int): Int
 }
@@ -95,6 +96,8 @@ internal class SrapCapture(
                 val buffer = ByteArray(SrapPcmInput.HEADER + 3840)
                 val size = a.input.read(buffer, SrapPcmInput.HEADER, 3840)
                 if (size !in 4..3840 || size % 4 != 0) { stop(a.id, ProtocolError.IO_FAILURE); return }
+                val volume = a.input.sendVolume
+                val percent = volume?.applyTo(buffer, SrapPcmInput.HEADER, size)
                 synchronized(lock) {
                     if (active !== a) return
                     ByteBuffer.wrap(buffer).putInt(a.sent.toInt()).putLong(a.position)
@@ -104,6 +107,7 @@ internal class SrapCapture(
                 if (!authorized(a) || !send(a.id, if (size == 3840) buffer else buffer.copyOf(SrapPcmInput.HEADER + size))) {
                     stop(a.id, ProtocolError.PERMISSION_LOST); return
                 }
+                if (percent != null) volume.sent(percent)
             }
         } catch (_: Exception) { stop(a.id, ProtocolError.IO_FAILURE) }
     }

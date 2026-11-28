@@ -10,6 +10,7 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.Looper
 import android.os.Process
+import org.sonicroute.core.NativeMediaMixRule
 import java.lang.reflect.InvocationTargetException
 
 internal class AppRouteDenied(val reason: String, cause: Throwable? = null) : Exception(reason, cause)
@@ -90,11 +91,14 @@ internal class LocalAppAudioPolicy private constructor(
         fun pcmFormat(): AudioFormat = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
 
+        fun nativeDeviceType(device: AudioDeviceInfo): Int {
+            val port = requireNotNull(AudioDeviceInfo::class.java.getMethod("getPort").invoke(device))
+            return port.javaClass.getMethod("type").invoke(port) as Int
+        }
+
         fun render(ctx: Context, audio: AudioManager, looper: Looper, uid: Int, device: AudioDeviceInfo,
-                   criteria: Map<Int, Set<Int>>): LocalAppAudioPolicy =
-            register(ctx, audio, looper, uid, device, criteria.entries.groupBy { it.value }.map { (sessions, matches) ->
-                matches.map { it.key }.toSet() to sessions
-            })
+                   address: String, rule: NativeMediaMixRule): LocalAppAudioPolicy =
+            register(ctx, audio, looper, uid, device, address, rule.usages, rule.sessions)
 
         fun copy(ctx: Context, audio: AudioManager, looper: Looper, uid: Int, usages: Set<Int>, sessions: Set<Int>): LocalAppAudioPolicy {
             require(sessions.isNotEmpty() && sessions.all { it > 0 })
@@ -103,13 +107,14 @@ internal class LocalAppAudioPolicy private constructor(
             // Only UNKNOWN needs an additional match on the positively identified music sessions.
             val legacy = AudioAttributes.USAGE_UNKNOWN in usages
             val allowed = setOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME) + usages
-            return register(ctx, audio, looper, uid, null, listOf(allowed to if (legacy) sessions else emptySet()))
+            return register(ctx, audio, looper, uid, null, "", allowed, if (legacy) sessions else emptySet())
         }
 
         private fun register(ctx: Context, audio: AudioManager, looper: Looper, uid: Int, target: AudioDeviceInfo?,
-                             criteria: List<Pair<Set<Int>, Set<Int>>>): LocalAppAudioPolicy {
-            require(uid % 100000 in Process.FIRST_APPLICATION_UID..Process.LAST_APPLICATION_UID &&
-                uid != Process.myUid() && criteria.isNotEmpty())
+                             address: String, usages: Set<Int>, sessions: Set<Int>): LocalAppAudioPolicy {
+            require(uid % 100000 in Process.FIRST_APPLICATION_UID..Process.LAST_APPLICATION_UID && uid != Process.myUid())
+            require(usages.isNotEmpty() && usages.all { it == AudioAttributes.USAGE_MEDIA || it == AudioAttributes.USAGE_GAME ||
+                it == AudioAttributes.USAGE_UNKNOWN && sessions.isNotEmpty() } && sessions.all { it > 0 })
             val ruleType = Class.forName("android.media.audiopolicy.AudioMixingRule")
             val mixType = Class.forName("android.media.audiopolicy.AudioMix")
             val pb = Class.forName("android.media.audiopolicy.AudioPolicy\$Builder").getConstructor(Context::class.java).newInstance(ctx)
@@ -118,30 +123,31 @@ internal class LocalAppAudioPolicy private constructor(
             // AOSP enforces both playback-capture opt-out flags on secondary LOOP_BACK|RENDER
             // mixes. A plain LOOP_BACK is a primary mix and lacks those protections.
             val flags = if (target == null) render or mixType.getField("ROUTE_FLAG_LOOP_BACK").getInt(null) else render
-            var copyMix: Any? = null
-            for ((usages, sessions) in criteria) {
-                require(usages.isNotEmpty() && usages.all { it == AudioAttributes.USAGE_MEDIA || it == AudioAttributes.USAGE_GAME ||
-                    it == AudioAttributes.USAGE_UNKNOWN && sessions.isNotEmpty() } && sessions.all { it > 0 })
-                val rb = Class.forName("android.media.audiopolicy.AudioMixingRule\$Builder").getConstructor().newInstance()
-                val add = rb.javaClass.getMethod("addMixRule", Int::class.javaPrimitiveType, Any::class.java)
-                add.invoke(rb, ruleType.getField("RULE_MATCH_UID").getInt(null), uid)
-                val matchUsage = ruleType.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null)
-                for (usage in usages) add.invoke(rb, matchUsage, AudioAttributes.Builder().setUsage(usage).build())
-                if (sessions.isNotEmpty()) {
-                    val matchSession = ruleType.getField("RULE_MATCH_AUDIO_SESSION_ID").getInt(null)
-                    for (id in sessions) add.invoke(rb, matchSession, id)
-                }
-                val mb = Class.forName("android.media.audiopolicy.AudioMix\$Builder").getConstructor(ruleType)
-                    .newInstance(rb.javaClass.getMethod("build").invoke(rb))
-                mb.javaClass.getMethod("setRouteFlags", Int::class.javaPrimitiveType).invoke(mb, flags)
-                if (target != null) mb.javaClass.getMethod("setDevice", AudioDeviceInfo::class.java).invoke(mb, target)
-                mb.javaClass.getMethod("setFormat", AudioFormat::class.java).invoke(mb, pcmFormat())
-                val mix = mb.javaClass.getMethod("build").invoke(mb)
-                pb.javaClass.getMethod("addMix", mixType).invoke(pb, mix)
-                if (target == null) copyMix = mix
+            val rb = Class.forName("android.media.audiopolicy.AudioMixingRule\$Builder").getConstructor().newInstance()
+            val add = rb.javaClass.getMethod("addMixRule", Int::class.javaPrimitiveType, Any::class.java)
+            add.invoke(rb, ruleType.getField("RULE_MATCH_UID").getInt(null), uid)
+            val matchUsage = ruleType.getField("RULE_MATCH_ATTRIBUTE_USAGE").getInt(null)
+            for (usage in usages) add.invoke(rb, matchUsage, AudioAttributes.Builder().setUsage(usage).build())
+            if (sessions.isNotEmpty()) {
+                val matchSession = try { ruleType.getField("RULE_MATCH_AUDIO_SESSION_ID").getInt(null) }
+                    catch (_: NoSuchFieldException) { throw AppRouteDenied("media_session_rule_unavailable") }
+                for (id in sessions) add.invoke(rb, matchSession, id)
             }
-            val obj = pb.javaClass.getMethod("build").invoke(pb)
-            val result = LocalAppAudioPolicy(audio, obj, copyMix, criteria.flatMap { it.first }.toSet(), criteria.flatMap { it.second }.toSet())
+            val mb = Class.forName("android.media.audiopolicy.AudioMix\$Builder").getConstructor(ruleType)
+                .newInstance(rb.javaClass.getMethod("build").invoke(rb))
+            mb.javaClass.getMethod("setRouteFlags", Int::class.javaPrimitiveType).invoke(mb, flags)
+            if (target != null && (target.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || target.address != address)) {
+                // setDevice(AudioDeviceInfo) converts through the public type, collapsing A2DP
+                // headphones and speakers to generic A2DP. Use the selected port's native type.
+                val setDevice = mb.javaClass.getDeclaredMethod("setDevice", Int::class.javaPrimitiveType, String::class.java)
+                setDevice.isAccessible = true
+                setDevice.invoke(mb, nativeDeviceType(target), address)
+            } else if (target != null) mb.javaClass.getMethod("setDevice", AudioDeviceInfo::class.java).invoke(mb, target)
+            mb.javaClass.getMethod("setFormat", AudioFormat::class.java).invoke(mb, pcmFormat())
+            val mix = requireNotNull(mb.javaClass.getMethod("build").invoke(mb))
+            pb.javaClass.getMethod("addMix", mixType).invoke(pb, mix)
+            val obj = requireNotNull(pb.javaClass.getMethod("build").invoke(pb))
+            val result = LocalAppAudioPolicy(audio, obj, mix.takeIf { target == null }, usages, sessions)
             // Resolve cleanup before a register call can cross Binder.
             AudioManager::class.java.getMethod("unregisterAudioPolicy", obj.javaClass)
             val register = AudioManager::class.java.getMethod("registerAudioPolicy", obj.javaClass)

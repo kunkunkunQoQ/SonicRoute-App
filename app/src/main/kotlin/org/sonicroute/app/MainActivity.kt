@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private var activePage = R.id.nav_audio
     private var offsets = Bundle()
     private lateinit var computerPage: ComputerPage
+    private val peerNames = PairedComputerNames(this)
     private lateinit var accessMode: HomeAccessMode
     private lateinit var quickApps: HomeQuickApps
     private var stoppedQuickApps: Bundle? = null
@@ -116,13 +117,13 @@ class MainActivity : Activity() {
         trackGainLabel = findViewById(R.id.track_gain_label)
         trackGainSlider = findViewById(R.id.track_gain_slider)
         clearPreviousInvite = previousInvitationCleanup(applicationContext)
-        computerPage = ComputerPage(this, runtime, savedInstanceState, ::maybeRequestNotificationPermission)
+        computerPage = ComputerPage(this, runtime, savedInstanceState, peerNames, ::maybeRequestNotificationPermission)
         accessMode = HomeAccessMode(this, runtime::selectBackend, runtime::keepBackend)
         rulesPage = VolumeRulesPage(this, runtime)
         mediaPage = MediaPlayersPage(this, runtime)
-        capturePage = PlaybackSharingPage(this, runtime, savedInstanceState)
-        pcListeningPage = PcAudioListeningPage(this, runtime)
-        screenPage = ScreenSharingPage(this, runtime, savedInstanceState)
+        capturePage = PlaybackSharingPage(this, runtime, savedInstanceState, peerNames)
+        pcListeningPage = PcAudioListeningPage(this, runtime, peerNames)
+        screenPage = ScreenSharingPage(this, runtime, savedInstanceState, peerNames)
         appearancePage = AppearancePage(this, runtime::refreshAppearance)
         runtime.refreshAppearance()
         quickApps = HomeQuickApps(this, runtime, savedInstanceState?.getBundle("quickApps"), ::showAccessMode) { nativeRouteDialog.show() }
@@ -161,11 +162,11 @@ class MainActivity : Activity() {
             else -> R.id.nav_audio
         }
         openPage(restored)
-        findViewById<Switch>(R.id.owned_audio_focus).setOnClickListener {
-            runtime.setOwnedFocusEnabled((it as Switch).isChecked)
+        findViewById<Switch>(R.id.owned_audio_focus).setOnCheckedChangeListener { _, enabled ->
+            if (runtime.currentSnapshot().audio.focusEnabled != enabled) runtime.setOwnedFocusEnabled(enabled)
         }
-        findViewById<Switch>(R.id.media_share).setOnClickListener {
-            runtime.setPublishedMediaEnabled((it as Switch).isChecked)
+        findViewById<Switch>(R.id.media_share).setOnCheckedChangeListener { _, enabled ->
+            if (runtime.publishedMediaEnabled != enabled) runtime.setPublishedMediaEnabled(enabled)
         }
         findViewById<Button>(R.id.settings_media_access).setOnClickListener { mediaPage.openSettings() }
 
@@ -377,7 +378,7 @@ class MainActivity : Activity() {
         findViewById<TextView>(R.id.page_title).apply {
             setText(when (id) {
                 R.id.open_devices -> R.string.device_page_title
-                R.id.open_rules -> R.string.nav_rules
+                R.id.open_rules -> R.string.volume_automation
                 R.id.nav_pc -> R.string.nav_pc
                 R.id.nav_settings -> R.string.nav_settings
                 else -> R.string.app_name
@@ -559,7 +560,7 @@ class MainActivity : Activity() {
                 else -> Unit
             }
         }
-        notificationPicker = chooseProjectionPeer(this, runtime, snapshot, title, guide, ::choose, shortcut.targets, shortcut.choosePeer)
+        notificationPicker = chooseProjectionPeer(this, runtime, snapshot, peerNames, title, guide, ::choose, shortcut.targets, shortcut.choosePeer)
         notificationPicker?.setOnDismissListener { if (notificationPicker === it) notificationPicker = null }
     }
 
@@ -665,11 +666,11 @@ class MainActivity : Activity() {
             }
             OwnedPlaybackState.STARTING -> getString(R.string.routed_starting, targetName)
             OwnedPlaybackState.STOPPING -> getString(R.string.routed_stopping)
-            OwnedPlaybackState.ERROR -> getString(
-                R.string.routed_error,
-                pb.error?.wireId ?: "error",
-                pb.errorDetail ?: ""
-            )
+            OwnedPlaybackState.ERROR -> when {
+                pb.focus == OwnedFocusPhase.LOST || pb.focus == OwnedFocusPhase.DENIED -> focusLabel(pb.focus)
+                target == null -> getString(R.string.output_offline)
+                else -> getString(R.string.preview_failed)
+            }
             OwnedPlaybackState.PLAYING -> {
                 val rb = pb.readback
                 if (rb == null) {
@@ -677,8 +678,8 @@ class MainActivity : Activity() {
                 } else {
                     val actualText = rb.actualSink?.name
                         ?: getString(R.string.none_label)
-                    val verdict = if (rb.verified) getString(R.string.verdict_verified) else getString(R.string.verdict_mismatch)
-                    getString(R.string.routed_playing, targetName, actualText, verdict)
+                    if (rb.verified) getString(R.string.preview_output_playing, actualText)
+                    else getString(R.string.preview_output_mismatch, targetName, actualText)
                 }
             }
         }

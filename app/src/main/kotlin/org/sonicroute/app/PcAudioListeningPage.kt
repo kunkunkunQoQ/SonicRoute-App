@@ -2,7 +2,6 @@ package org.sonicroute.app
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.text.BidiFormatter
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
@@ -16,7 +15,8 @@ import org.sonicroute.core.SrapPcmInput
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 
-internal class PcAudioListeningPage(private val page: Activity, private val runtime: SonicRouteRuntime) {
+internal class PcAudioListeningPage(private val page: Activity, private val runtime: SonicRouteRuntime,
+                                   private val peerNames: PairedComputerNames) {
     private val button = page.findViewById<Button>(R.id.listen_pc_audio)
     private val status = page.findViewById<TextView>(R.id.listen_pc_audio_status)
     private var picker: AlertDialog? = null
@@ -59,12 +59,12 @@ internal class PcAudioListeningPage(private val page: Activity, private val runt
                 PcListenPhase.NO_AUDIO -> R.string.pc_listen_silent
                 PcListenPhase.APPROVAL_TIMED_OUT -> R.string.pc_listen_permission_timeout
             }
-            page.getString(label, name(snap, it.source))
+            page.getString(label, peerNames.label(snap.lan, it.source.peer))
         }
         if (button.isActivated != active) {
             button.isActivated = active
             button.setText(if (active) R.string.pc_listen_stop else R.string.pc_listen_action)
-            button.setCompoundDrawablesRelativeWithIntrinsicBounds(if (active) R.drawable.ic_clear else R.drawable.ic_music,
+            button.setCompoundDrawablesRelativeWithIntrinsicBounds(if (active) R.drawable.ic_clear else R.drawable.ic_headphones,
                 0, if (active) 0 else R.drawable.ic_next, 0)
         }
         button.isEnabled = active || unavailable == null
@@ -85,20 +85,13 @@ internal class PcAudioListeningPage(private val page: Activity, private val runt
         }
         dismiss()
         picker = AlertDialog.Builder(page).setTitle(R.string.pc_listen_choose)
-            .setItems(sources.map { name(snap, it) }.toTypedArray()) { _, index -> select(sources[index]) }
+            .setItems(sources.map { peerNames.label(snap.lan, it.peer) }.toTypedArray()) { _, index -> select(sources[index]) }
             .setNegativeButton(android.R.string.cancel, null).show()
         picker?.setOnDismissListener { picker = null }
     }
 
     private fun available(sources: List<PcAudioSource>) = sources.groupBy { it.peer }.values
         .mapNotNull { it.singleOrNull() }.filter { it.offer == PcAudioOffer.AVAILABLE || it.offer == PcAudioOffer.NEEDS_AUTHORIZATION }
-
-    private fun name(snap: SonicRouteRuntimeSnapshot, source: PcAudioSource): String {
-        val peers = snap.lan.connectedPeers.distinctBy { it.fingerprintSha256 }
-        val name = peers.firstOrNull { it.fingerprintSha256 == source.peer }?.displayName ?: source.peer.take(12)
-        val label = if (peers.count { it.displayName == name } > 1) "$name · ${source.peer.take(12)}" else name
-        return BidiFormatter.getInstance().unicodeWrap(label)
-    }
 
     private fun changed() = Toast.makeText(page, R.string.pc_listen_changed, Toast.LENGTH_SHORT).show()
     fun dismiss() { picker?.dismiss(); picker = null }

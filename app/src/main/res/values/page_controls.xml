@@ -1,0 +1,8 @@
+<resources>
+    <string name="volume_automation">Volume rules</string>
+    <string name="rule_output_volume">Media volume %1$d%%</string>
+    <string name="pc_no_paired_computer">No paired computer</string>
+    <string name="preview_output_playing">Playing on %1$s</string>
+    <string name="preview_output_mismatch">Selected %1$s. Android reports %2$s.</string>
+    <string name="preview_failed">Couldn’t play the test sound. Check the output and try again.</string>
+</resources>

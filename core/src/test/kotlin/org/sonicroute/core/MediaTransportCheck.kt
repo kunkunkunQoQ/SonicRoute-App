@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 
 fun main(args: Array<String>) {
     checkOwnedTrackFocus()
+    checkCaptureSendVolume()
     val work = ArrayDeque<Runnable>()
     val executor = Executor { work.add(it) }
     val credits = mutableListOf<Long>()
@@ -52,9 +53,13 @@ fun main(args: Array<String>) {
     var openedScope: String? = null
     var catalogReads = 0
     var packageReads = 0
+    val sentLevels = mutableListOf<Int>()
+    lateinit var volume: CaptureSendVolume
     fun reader(scope: String): OperationResult<PlaybackCapture> {
         openedScope = scope
+        volume = CaptureSendVolume { sentLevels += volume.sentPercent!! }
         return OperationResult.Done(object : PlaybackCapture {
+            override val sendVolume = volume
             override fun read(buffer: ByteArray, offset: Int, count: Int): Int { buffer[offset] = 7; return 4 }
             override fun close() { captureClosed++ }
         })
@@ -149,9 +154,16 @@ fun main(args: Array<String>) {
         val header = ByteBuffer.wrap(bytes)
         header.int == i && header.long == i.toLong() && bytes[12] == 7.toByte()
     })
-    check(credit(5) is OperationResult.Failure && credit(2) is OperationResult.Done)
+    check(sentLevels == listOf(100))
+    volume.request(50)
+    check(volume.sentPercent == 100 && credit(5) is OperationResult.Failure && credit(2) is OperationResult.Done)
     work.removeFirst().run()
-    check(received.size == 6)
+    check(received.size == 6 && received.takeLast(2).all { it[12] == 3.toByte() })
+    volume.request(0)
+    check(credit(6) is OperationResult.Done)
+    work.removeFirst().run()
+    check(received.size == 10 && received.takeLast(4).all { bytes -> bytes.drop(12).all { it == 0.toByte() } })
+    check(sentLevels == listOf(100, 50, 0))
     snapshot = initial
     capture.revalidate()
     check(captureClosed == 1 && credit(2) is OperationResult.Failure)
@@ -184,6 +196,7 @@ fun main(args: Array<String>) {
         check(openedScope == null)
         val response = (capture.open("session", "peer", revision, request) as OperationResult.Done).value
         check(response == StrictJson.parse(row[4]) && openedScope == scope)
+        check(volume.requestedPercent == 100 && volume.sentPercent == null)
         snapshot = snapshot.copy(capabilityEntries = ungranted)
         capture.revalidate()
         check(captureClosed == index + 2 && credit(0) is OperationResult.Failure)
@@ -191,4 +204,17 @@ fun main(args: Array<String>) {
     media.close()
     capture.close()
     println("PASS owned-track focus, PCM, isolated app/device capture grants and revocation, media commands, 16-player boundary and package-state vectors")
+}
+
+private fun checkCaptureSendVolume() {
+    val volume = CaptureSendVolume { error("Packing a block must not confirm transmission") }
+    val full = byteArrayOf(9, 0, -128, -1, 127, -1, -1, 1, 0, 8)
+    check(volume.applyTo(full, 1, 8) == 100 && volume.sentPercent == null)
+    volume.request(50)
+    check(volume.applyTo(full, 1, 8) == 50)
+    check(full.contentEquals(byteArrayOf(9, 0, -64, -1, 63, 0, 0, 0, 0, 8)))
+    volume.request(0)
+    check(volume.applyTo(full, 1, 4) == 0 && full.contentEquals(byteArrayOf(9, 0, 0, 0, 0, 0, 0, 0, 0, 8)))
+    check(runCatching { volume.request(101) }.isFailure && runCatching { volume.request(-1) }.isFailure)
+    check(runCatching { volume.applyTo(full, 1, 3) }.isFailure && runCatching { volume.applyTo(full, 8, 4) }.isFailure)
 }

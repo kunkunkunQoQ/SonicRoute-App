@@ -14,14 +14,20 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserHandle
 import org.sonicroute.core.LegacyPolicyPlayback
 import org.sonicroute.core.LocalCopyGain
 import org.sonicroute.core.NativeAppRouteEvidence
 import org.sonicroute.core.NativeAppRoutingPipe
+import org.sonicroute.core.NativeAudioSession
+import org.sonicroute.core.NativeBluetoothPort
 import org.sonicroute.core.NativeFlingerTrack
+import org.sonicroute.core.NativeMediaMixRule
 import org.sonicroute.core.NativePolicyTrack
 import org.sonicroute.core.NativePlaybackContinuity
+import org.sonicroute.core.NativeRouteIsolation
+import org.sonicroute.core.OtherMediaPlayer
 import java.io.File
 import java.lang.reflect.Proxy
 import java.util.concurrent.TimeUnit
@@ -36,9 +42,13 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
     internal val callbackLooper: Looper get() = thread.looper
     internal fun expireDirectLease() { finish("released", "direct_lease_expired") }
     private var route: Route? = null
-    private class Route(val pkg: String, val uid: Int, val target: AudioDeviceInfo, val audio: AudioManager,
-        val observer: INativeAppRouteObserver, var evidence: NativeAppRouteEvidence?, originalSessions: Set<Int>,
-        val nativeSessions: Set<Int>, var rules: Map<Int, Set<Int>>, val copy: Boolean, val caller: Int, val signer: String) {
+    private class Route(val pkg: String, val uid: Int, val target: AudioDeviceInfo, val address: String, val audio: AudioManager,
+        val observer: INativeAppRouteObserver, val copy: Boolean, val caller: Int, val signer: String) {
+        var evidence: NativeAppRouteEvidence? = null
+        var isolation: NativeRouteIsolation? = null
+        var continuity: NativePlaybackContinuity? = null
+        var nativeSessions = emptySet<NativeAudioSession>()
+        var rule: NativeMediaMixRule? = null
         var unregister: (() -> Unit)? = null
         var unregisterPatches: (() -> Unit)? = null
         var ownerDeath: IBinder.DeathRecipient? = null
@@ -50,16 +60,14 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
         var restoring = false
         var waiting = false
         var adapted = false
-        val continuity = NativePlaybackContinuity(evidence?.original?.keys.orEmpty(), originalSessions)
+        var readbackDue = 0L
         var lastPlayers: Map<Int, Player>? = null
         val original get() = evidence?.original.orEmpty()
     }
     private val timeout = Runnable { checkRoute(deadline = true) }
-    private val waitForPlayback = Runnable {
-        checkRoute(sampleNative = true)
-        route?.takeUnless { it.verified || it.restoring || it.waiting }?.let(::markWaiting)
-    }
+    private val waitForPlayback = Runnable { checkRoute(sampleNative = true) }
     private val resumeCheck = Runnable { checkRoute(sampleNative = true) }
+    private val retryReadback = Runnable { checkRoute(sampleNative = true) }
     private fun markWaiting(r: Route) {
         r.waiting = true
         notify(r.observer, "waiting_playback", if (r.copy) "waiting_copy_audio" else "resume_selected_app", r.original)
@@ -96,7 +104,7 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
             try {
                 val (_, audio) = routingAccess(caller, packageName, expectedAppUid, expectedSigner)
                 val ports = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter(::physical)
-                val actual = physicalTracks(tracks(audio, expectedAppUid, verifyNativeUsage = true).filterNot { it.mixerInactive }, ports)
+                val actual = physicalTracks(tracks(ports, candidates(audio, expectedAppUid), expectedAppUid).filterNot { it.mixerInactive }, ports)
                 notify(observer, "observed", "current_output_verified", actual = actual)
             } catch (e: Exception) {
                 notify(observer, "error", (e as? AppRouteDenied)?.reason ?: "device_readback_unavailable")
@@ -141,41 +149,22 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
             if (route != null) { notify(observer, "error", "route_busy"); return@post }
             try {
                 val uid = expectedAppUid
-                val (ctx, audio) = routingAccess(caller, packageName, uid, expectedSigner)
+                val (_, audio) = routingAccess(caller, packageName, uid, expectedSigner)
                 val ports = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter(::physical)
                 val target = target(ports, expectedType, expectedAddress, targetDeviceId) ?: throw AppRouteDenied("target_disconnected")
-                val players = tracks(audio, uid, verifyNativeUsage = true)
-                val live = players.filterNot { it.mixerInactive }
-                val before = when {
-                    live.isEmpty() -> emptyMap()
-                    copy -> knownPhysicalTracks(live, ports)
-                    else -> physicalTracks(live, ports)
-                }
-                val evidence = before.takeIf { it.isNotEmpty() }?.let { NativeAppRouteEvidence(it, target.id) }
-                if (!copy && evidence?.isOnTarget(before) == true) { notify(observer, "released", "already_on_output", before, before); return@post }
-                if (copy && live.any { it.captureAllowed && target.id in before[it.id].orEmpty() }) {
-                    notify(observer, "released", "copy_same_output", before)
-                    return@post
-                }
-                val rules = renderRules(players)
-                val current = Route(packageName, uid, target, audio, observer, evidence,
-                    players.map { it.session }.filter { it > 0 }.toSet(), players.filter { it.nativeOutput || it.mixerInactive }.map { it.session }.toSet(),
-                    rules, copy, caller, expectedSigner)
+                val current = Route(packageName, uid, target, expectedAddress, audio, observer, copy, caller, expectedSigner)
                 route = current
                 val death = IBinder.DeathRecipient { handler.post { if (route === current) finish("released", "owner_closed") } }
                 current.ownerDeath = death
                 observer.asBinder().linkToDeath(death, 0)
                 audio.registerAudioPlaybackCallback(playback, handler)
                 audio.registerAudioDeviceCallback(devices, handler)
-                if (Build.VERSION.SDK_INT < 31) current.unregisterPatches = observeLegacyPatches(current)
-                if (!copy) current.unregister = registerPhysicalRender(ctx, audio, uid, target, rules)
-                if (copy || live.isEmpty()) markWaiting(current)
-                // Video apps may suspend their native track underneath a still-started Java player
-                // while the user is in our picker. Give their next foreground playback the same mix.
+                if (!copy || Build.VERSION.SDK_INT < 31) current.unregisterPatches = observePatches(current)
+                if (copy) markWaiting(current)
                 handler.postDelayed(waitForPlayback, 2500)
                 handler.postDelayed(resumeCheck, 8000)
                 handler.postDelayed(timeout, NativeAppRoutingPipe.PLAYBACK_WAIT_MS)
-                if (copy) checkCopy(current, live, ports, deadline = false) else checkRoute()
+                checkRoute()
             } catch (e: Exception) {
                 val reason = (e as? AppRouteDenied)?.reason ?: if (copy) "capture_policy_unavailable" else "platform_route_unavailable"
                 if (route == null) notify(observer, "error", reason) else finish("error", reason)
@@ -232,15 +221,18 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
     }.getOrDefault(false)
 
     private fun target(ports: List<AudioDeviceInfo>, type: Int, address: String, id: Int): AudioDeviceInfo? {
-        // AudioMix retains type and address. Two live ports with that pair cannot be selected independently.
+        // A selected anonymized address must resolve unambiguously in the privileged port list.
         return ports.singleOrNull {
-            it.type == type && it.address.orEmpty() == address
+            it.type == type && (if (bluetooth(type)) NativeBluetoothPort.matches(address, it.address) else address == it.address)
         }?.takeIf { it.id == id }
     }
 
-    private fun observeLegacyPatches(r: Route): () -> Unit {
-        // Android 10/11 playback configs have no device field. Moving an existing player
-        // between already-connected ports changes the system patch without adding/removing a device.
+    private fun bluetooth(type: Int) = type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+        type == AudioDeviceInfo.TYPE_BLE_SPEAKER || type == AudioDeviceInfo.TYPE_HEARING_AID
+
+    private fun observePatches(r: Route): () -> Unit {
+        // A change of physical patch can move a shared output thread without changing any Java
+        // player's state or adding a device. Listen only for the lifetime of this operation.
         val listener = Class.forName("android.media.AudioManager\$OnAudioPortUpdateListener")
         val pending = AtomicBoolean()
         val check = Runnable { pending.set(false); if (route === r) checkRoute(sampleNative = true) }
@@ -265,46 +257,107 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
         try {
             if (context?.packageManager?.getPackagesForUid(r.uid)?.singleOrNull() != r.pkg) { finish("released", "app_removed"); return }
             val ports = r.audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter(::physical)
-            if (target(ports, r.target.type, r.target.address.orEmpty(), r.target.id) == null) {
+            val endpoint = target(ports, r.target.type, r.address, r.target.id)
+            if (endpoint == null || bluetooth(r.target.type) && !NativeBluetoothPort.matches(r.target.address, endpoint.address)) {
                 finish("released", "target_disconnected"); return
             }
             if (r.copy && r.audio.mode != AudioManager.MODE_NORMAL) { finish("released", "copy_audio_interrupted"); return }
-            val framework = tracks(r.audio, r.uid, frameworkOnly = true).associateBy { it.id }
-            if (!deadline && !sampleNative && framework == r.lastPlayers && framework.values.none { it.session <= 0 }) return
+            val candidates = candidates(r.audio, if (r.copy) r.uid else null)
+            val framework = candidates.associate { it.first.id to it.first }
+            if (!deadline && !sampleNative && framework == r.lastPlayers) return
             r.lastPlayers = framework
-            val live = tracks(r.audio, r.uid, verifyNativeUsage = true, requireNative = r.nativeSessions).filterNot { it.mixerInactive }
-            if (r.copy) { checkCopy(r, live, ports, deadline); return }
+            if (!r.copy && r.rule == null && framework.values.none { it.uid == r.uid }) {
+                waitForMedia(r, deadline)
+                return
+            }
+            val all = tracks(ports, candidates, r.uid, r.nativeSessions).filterNot { it.mixerInactive }
+            val live = all.filter { it.uid == r.uid }
+            if (r.copy) {
+                if (r.evidence == null) r.nativeSessions = live.filter { it.nativeOutput }.map { it.key }.toSet()
+                checkCopy(r, live, ports, deadline)
+                return
+            }
+            val currentSessions = framework.values.map { it.key }.toSet()
+            r.nativeSessions = r.nativeSessions.intersect(currentSessions) + all.filter { it.nativeOutput }.map { it.key }
+            val ids = ports.map { it.id }.toSet()
+            val others = all.filter { it.uid != r.uid }.map {
+                OtherMediaPlayer(it.uid, it.id, it.session, it.outputs.takeIf(ids::containsAll).orEmpty())
+            }
+            if (r.rule == null) {
+                if (live.isEmpty()) waitForMedia(r, deadline) else beginRender(r, live, others, ports)
+                return
+            }
+            if (!r.restoring) checkNotNull(r.isolation).check(others)?.let { throw AppRouteDenied(it) }
             val now = live.associate { it.id to it.outputs }
             val onTarget = now.isNotEmpty() && now.values.all { it == setOf(r.target.id) }
-            val samePlayback = r.continuity.matches(live.associate { it.id to (it.session to it.nativeOutput) })
+            val samePlayback = r.continuity?.matches(live.associate { it.id to (it.session to it.nativeOutput) }) == true
+            val covered = live.all { r.rule?.covers(it.usage, it.session) == true }
+            if (r.verified && !r.restoring && now.values.any { it.isEmpty() }) throw AppRouteDenied("device_readback_unavailable")
+            clearReadbackRetry(r)
             when {
                 r.restoring && r.evidence?.isRestored(now) == true -> finish("restored", "original_output_verified", now)
                 r.restoring && (deadline || r.evidence == null) -> finish("released", "policy_released_readback_changed", now)
                 r.restoring -> Unit
-                onTarget && samePlayback -> if (!r.verified) {
+                onTarget && samePlayback && covered -> if (!r.verified) {
                     handler.removeCallbacks(timeout)
                     handler.removeCallbacks(waitForPlayback)
                     handler.removeCallbacks(resumeCheck)
                     r.verified = true
-                    r.continuity.verified(now.keys)
+                    r.continuity?.verified(now.keys)
                     notify(r.observer, "verified", "physical_output_verified", r.original, now)
                 } else Unit
                 r.verified && live.isEmpty() -> finish("released", "playback_ended")
-                !r.verified && !deadline && !r.adapted && live.any { it.nativeOutput && !ruleCovers(r.rules, it) } -> {
-                    // The first real track can use a legacy native usage different from the
-                    // provisional MEDIA rule. Replace it once with those observed UID/media rules.
-                    val rules = renderRules(live)
+                !r.verified && !deadline && !r.adapted && !covered && live.any { it.nativeOutput } -> {
                     r.adapted = true
                     r.unregister?.invoke()
                     r.unregister = null
-                    r.unregister = registerPhysicalRender(context ?: throw AppRouteDenied("backend_context_unavailable"), r.audio, r.uid, r.target, rules)
-                    r.rules = rules
+                    installRender(r, live)
                 }
                 deadline && live.isEmpty() -> finish("released", "no_active_media", now)
-                r.verified || deadline -> finish("error", "target_readback_failed", now)
+                r.verified || deadline -> finish("error", "target_readback_failed")
                 else -> Unit
             }
-        } catch (e: Exception) { finish("error", (e as? AppRouteDenied)?.reason ?: "device_readback_unavailable") }
+        } catch (e: Exception) {
+            val reason = (e as? AppRouteDenied)?.reason ?: "device_readback_unavailable"
+            // A STARTED or patch callback can precede the new mixer's first physical device.
+            // Give that event one bounded readback before releasing an otherwise healthy route.
+            if (!r.copy && !deadline && reason in setOf("other_output_unverified", "device_readback_unavailable")) {
+                val now = SystemClock.uptimeMillis()
+                if (r.readbackDue == 0L) {
+                    r.readbackDue = now + 650
+                    handler.postAtTime(retryReadback, r.readbackDue)
+                }
+                if (now < r.readbackDue) return
+            }
+            finish("error", reason)
+        }
+    }
+
+    private fun clearReadbackRetry(r: Route) {
+        if (r.readbackDue == 0L) return
+        r.readbackDue = 0L
+        handler.removeCallbacks(retryReadback)
+    }
+
+    private fun waitForMedia(r: Route, deadline: Boolean) {
+        clearReadbackRetry(r)
+        if (deadline) finish("released", "no_active_media") else if (!r.waiting) markWaiting(r)
+    }
+
+    private fun beginRender(r: Route, live: List<Player>, others: List<OtherMediaPlayer>, ports: List<AudioDeviceInfo>) {
+        val before = physicalTracks(live, ports)
+        val evidence = NativeAppRouteEvidence(before, r.target.id)
+        r.evidence = evidence
+        if (evidence.isOnTarget(before)) { finish("released", "already_on_output", before); return }
+        if (others.any { it.outputs.isEmpty() }) throw AppRouteDenied("other_output_unverified")
+        val defaults = if (Build.VERSION.SDK_INT >= 33) runCatching {
+            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+            r.audio.getAudioDevicesForAttributes(attrs).map { it.id }.toSet().takeIf { ids -> ports.map { it.id }.containsAll(ids) }.orEmpty()
+        }.getOrDefault(emptySet()) else emptySet()
+        r.isolation = NativeRouteIsolation(others, r.target.id, defaults)
+        r.continuity = NativePlaybackContinuity(before.keys, live.map { it.session }.filter { it > 0 }.toSet())
+        clearReadbackRetry(r)
+        installRender(r, live)
     }
 
     private fun knownPhysicalTracks(players: List<Player>, ports: List<AudioDeviceInfo>): Map<Int, Set<Int>> {
@@ -326,11 +379,12 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
             if (deadline) finish("error", "device_readback_unavailable")
             return
         }
-        if (now.values.any { r.target.id in it }) { finish("released", "copy_same_output"); return }
-        val bySession = allowed.groupBy { it.session }.mapValues { (_, players) -> players.flatMap { it.outputs }.toSet() }
         if (r.copySessionOutputs.isEmpty()) {
             r.evidence = NativeAppRouteEvidence(now, r.target.id)
-        } else {
+        }
+        if (now.values.any { r.target.id in it }) { finish("released", "copy_same_output"); return }
+        val bySession = allowed.groupBy { it.session }.mapValues { (_, players) -> players.flatMap { it.outputs }.toSet() }
+        if (r.copySessionOutputs.isNotEmpty()) {
             val originalPorts = r.original.values.flatten().toSet()
             if (bySession.any { (session, ids) -> !originalPorts.containsAll(ids) || r.copySessionOutputs[session]?.let { it != ids } == true }) {
                 finish("released", "copy_source_changed"); return
@@ -399,6 +453,7 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
     private fun finish(phase: String, reason: String, now: Map<Int, Set<Int>> = emptyMap()) {
         val r = route ?: return
         route = null
+        clearReadbackRetry(r)
         handler.removeCallbacks(timeout)
         handler.removeCallbacks(waitForPlayback)
         handler.removeCallbacks(resumeCheck)
@@ -409,25 +464,29 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
         runCatching { r.audio.unregisterAudioDeviceCallback(devices) }
         runCatching { r.ownerDeath?.let { r.observer.asBinder().unlinkToDeath(it, 0) } }
         val releaseFailed = release.isFailure || copyRelease.isFailure
-        notify(r.observer, if (releaseFailed) "error" else phase, if (releaseFailed) "policy_release_failed" else reason, r.original, now)
+        notify(r.observer, if (releaseFailed) "error" else phase, if (releaseFailed) "policy_release_failed" else reason,
+            r.original, if (releaseFailed || phase == "error") emptyMap() else now)
     }
 
-    private data class Player(val id: Int, val session: Int, val usage: Int, val legacy: Boolean, val outputs: Set<Int>, val captureAllowed: Boolean,
-                              val nativeOutput: Boolean = false, val mixerInactive: Boolean = false)
+    private data class Player(val uid: Int, val id: Int, val session: Int, val usage: Int, val legacy: Boolean, val outputs: Set<Int>,
+                              val captureAllowed: Boolean, val nativeOutput: Boolean = false, val mixerInactive: Boolean = false) {
+        val key get() = NativeAudioSession(uid, session)
+    }
 
-    private fun tracks(audio: AudioManager, uid: Int, verifyNativeUsage: Boolean = false,
-                       requireNative: Set<Int> = emptySet(), frameworkOnly: Boolean = false): List<Player> {
+    private val getSession by lazy { runCatching { AudioPlaybackConfiguration::class.java.getMethod("getSessionId") }.getOrNull() }
+
+    private fun candidates(audio: AudioManager, selectedUid: Int?): List<Pair<Player, AudioAttributes>> {
         val cls = AudioPlaybackConfiguration::class.java
         val getUid = cls.getMethod("getClientUid")
         val getState = cls.getMethod("getPlayerState")
         val getId = cls.getMethod("getPlayerInterfaceId")
-        val getSession = try { cls.getMethod("getSessionId") } catch (_: NoSuchMethodException) { null }
         val outputs = runCatching { cls.getMethod("getAudioDeviceInfos") }.getOrNull()
         val single = if (outputs == null) runCatching { cls.getMethod("getAudioDeviceInfo") }.getOrNull() else null
         val active = cls.getField("PLAYER_STATE_STARTED").getInt(null)
-        val candidates = buildList {
+        return buildList {
             for (config in audio.activePlaybackConfigurations) {
-                if (getUid.invoke(config) != uid || getState.invoke(config) != active) continue
+                val uid = getUid.invoke(config) as Int
+                if (selectedUid != null && uid != selectedUid || getState.invoke(config) != active) continue
                 val usage = config.audioAttributes.usage
                 val session = getSession?.invoke(config) as? Int ?: 0
                 if (!mediaUsage(usage) || usage == AudioAttributes.USAGE_UNKNOWN && session <= 0 && getSession != null) continue
@@ -437,61 +496,76 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
                     if (outputs != null) (outputs.invoke(config) as List<*>).filterIsInstance<AudioDeviceInfo>().map { it.id }.toSet()
                     else listOfNotNull(single?.invoke(config) as? AudioDeviceInfo).map { it.id }.toSet()
                 }.getOrDefault(emptySet())
-                add(Player(id, session, usage, usage == AudioAttributes.USAGE_UNKNOWN, ids,
+                add(Player(uid, id, session, usage, usage == AudioAttributes.USAGE_UNKNOWN, ids,
                     config.audioAttributes.allowedCapturePolicy == AudioAttributes.ALLOW_CAPTURE_BY_ALL) to config.audioAttributes)
             }
         }
-        if (frameworkOnly) return candidates.map { it.first }
+    }
+
+    private fun tracks(ports: List<AudioDeviceInfo>, candidates: List<Pair<Player, AudioAttributes>>, selectedUid: Int,
+                       requireNative: Set<NativeAudioSession> = emptySet()): List<Player> {
         if (getSession == null && candidates.isNotEmpty()) {
             // AOSP 10/11 exposes player/UID but neither session nor device in the Java callback.
             // Only join a unique started player to one active UID/music client. Output descriptor
             // type AND address must resolve to an enumerated physical port.
-            val (player, _) = candidates.singleOrNull() ?: throw AppRouteDenied("device_readback_unavailable")
-            val rows = readDump("media.audio_policy") { LegacyPolicyPlayback.read(it, uid, includeInactive = true) }
-            val live = rows.values.filter { it.active }
-            if (live.isEmpty() && rows.isNotEmpty()) {
-                return listOf(player.copy(session = rows.values.singleOrNull()?.session ?: 0, mixerInactive = true))
-            }
-            val row = live.singleOrNull() ?: throw AppRouteDenied("device_readback_unavailable")
-            if (!player.legacy && row.usage != AudioAttributes.USAGE_UNKNOWN && row.usage != player.usage)
-                throw AppRouteDenied("device_readback_unavailable")
-            val livePorts = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter(::physical)
+            val byUid = candidates.groupBy { it.first.uid }
+            val policy = readDump("media.audio_policy") { LegacyPolicyPlayback.read(it, byUid.keys, includeInactive = true) }
             val toType = AudioDeviceInfo::class.java.getMethod("convertInternalDeviceToDeviceType", Int::class.javaPrimitiveType)
-            val ids = row.devices.map { device ->
-                val type = toType.invoke(null, device.type) as Int
-                livePorts.singleOrNull { it.type == type && it.address == device.address }?.id
+            return byUid.map { (uid, configs) ->
+                val denied = if (uid == selectedUid) "device_readback_unavailable" else "other_output_unverified"
+                val (player, _) = configs.singleOrNull() ?: throw AppRouteDenied(denied)
+                val rows = policy[uid].orEmpty().values
+                val live = rows.filter { it.active }
+                if (live.isEmpty() && rows.isNotEmpty()) {
+                    return@map player.copy(session = rows.singleOrNull()?.session ?: 0, mixerInactive = true)
+                }
+                val row = live.singleOrNull() ?: throw AppRouteDenied(denied)
+                if (!player.legacy && row.usage != AudioAttributes.USAGE_UNKNOWN && row.usage != player.usage) throw AppRouteDenied(denied)
+                val ids = row.devices.map { device ->
+                    val type = toType.invoke(null, device.type) as Int
+                    ports.singleOrNull {
+                        it.type == type && (if (bluetooth(type)) NativeBluetoothPort.matches(it.address, device.address)
+                            else it.address == device.address) && LocalAppAudioPolicy.nativeDeviceType(it) == device.type
+                    }?.id
+                }
+                if (ids.isEmpty() || ids.any { it == null }) throw AppRouteDenied(denied)
+                player.copy(session = row.session, usage = row.usage, nativeOutput = true,
+                    outputs = ids.filterNotNull().toSet(), captureAllowed = player.captureAllowed && row.captureAllowed)
             }
-            if (ids.isEmpty() || ids.any { it == null }) throw AppRouteDenied("device_readback_unavailable")
-            return listOf(player.copy(session = row.session, usage = row.usage, nativeOutput = true,
-                outputs = ids.filterNotNull().toSet(), captureAllowed = player.captureAllowed && row.captureAllowed))
         }
-        val need = candidates.map { it.first }.filter { it.outputs.isEmpty() || verifyNativeUsage || it.session in requireNative }
-            .map { it.session }.filter { it > 0 }.toSet()
+        val need = candidates.map { it.first.key }.filter { it.session > 0 }.toSet()
         val flinger = if (need.isEmpty()) emptyMap() else readDump("media.audio_flinger") {
-            NativeFlingerTrack.read(it, uid, need, includeInactive = true)
+            NativeFlingerTrack.read(it, need, includeInactive = true)
         }
         val policy by lazy(LazyThreadSafetyMode.NONE) {
-            readDump("media.audio_policy") { NativePolicyTrack.read(it, uid, need) }
+            readDump("media.audio_policy") { NativePolicyTrack.read(it, need) }
         }
-        val ports = if (flinger.isEmpty()) emptyList() else audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter(::physical)
         return candidates.mapNotNull { (player, attributes) ->
-            val reported = flinger[player.session].orEmpty()
+            val reported = flinger[player.key].orEmpty()
             val rows = reported.filter { it.active }
-            if (rows.any { it.streamType != AudioManager.STREAM_MUSIC || !mediaUsage(it.usage) } ||
-                (player.legacy && rows.isEmpty() && !legacyMusic(attributes))) return@mapNotNull null
+            val media = rows.filter { it.streamType == AudioManager.STREAM_MUSIC && mediaUsage(it.usage) }
+            if (rows.isNotEmpty() && media.isEmpty() || player.legacy && rows.isEmpty() && !legacyMusic(attributes)) return@mapNotNull null
+            // A mixed/ambiguous session is still present. Keep it unconfirmed so the other
+            // players in the UID cannot turn that incomplete sample into a success.
+            if (media.size != rows.size) return@mapNotNull player.copy(outputs = emptySet())
             // AudioPolicy evaluates the native attributes. A framework MEDIA player may use a
             // legacy MUSIC track underneath, and a legacy framework player can render as MEDIA.
-            val actualUsage = if (rows.isEmpty()) player.usage else rows.map { it.usage }.distinct().singleOrNull() ?: return@mapNotNull null
+            val actualUsage = if (rows.isEmpty()) player.usage else rows.map { it.usage }.distinct().singleOrNull()
+                ?: return@mapNotNull player.copy(outputs = emptySet())
             if (actualUsage == AudioAttributes.USAGE_UNKNOWN && player.session <= 0) return@mapNotNull null
             val nativeNames = rows.flatMap { it.physicalOutputs }.toSet()
             val matchedIds = nativeNames.map { type ->
                 val code = flingerType(type)
-                ports.singleOrNull { it.type == code }?.id
+                val matching = ports.filter { it.type == code }
+                matching.singleOrNull()?.id ?: if (matching.size > 1 && code == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+                    val nativeType = Class.forName("android.media.AudioSystem").getField(type.removePrefix("AUDIO_")).getInt(null)
+                    matching.singleOrNull { LocalAppAudioPolicy.nativeDeviceType(it) == nativeType }?.id
+                } else null
             }
             val nativeIds = if (matchedIds.isNotEmpty() && null !in matchedIds) matchedIds.filterNotNull().toSet() else emptySet()
             val disagreement = nativeIds.isNotEmpty() && player.outputs.isNotEmpty() && player.outputs != nativeIds
-            val corroborated = disagreement && rows.all { policy[player.session to it.port] == it.physicalOutputs }
-            val actual = NativeFlingerTrack.confirmOutputs(player.outputs, nativeIds, player.session in requireNative || rows.isNotEmpty(), corroborated)
+            val corroborated = disagreement && rows.all { policy[player.key to it.port] == it.physicalOutputs }
+            val actual = NativeFlingerTrack.confirmOutputs(player.outputs, nativeIds, player.key in requireNative || rows.isNotEmpty(), corroborated)
             player.copy(usage = actualUsage, outputs = actual, nativeOutput = nativeIds.isNotEmpty() && actual == nativeIds,
                 mixerInactive = reported.isNotEmpty() && rows.isEmpty())
         }
@@ -533,17 +607,27 @@ class NativeAppRoutingService(private val context: Context?) : INativeAppRouting
     private fun mediaUsage(usage: Int) = usage == AudioAttributes.USAGE_MEDIA || usage == AudioAttributes.USAGE_GAME ||
         usage == AudioAttributes.USAGE_UNKNOWN
 
-    private fun renderRules(players: List<Player>): Map<Int, Set<Int>> = players
-        .filter { it.usage != AudioAttributes.USAGE_UNKNOWN || it.session > 0 }.groupBy { it.usage }.mapValues { (usage, matching) ->
-        if (usage == AudioAttributes.USAGE_UNKNOWN) matching.map { it.session }.toSet() else emptySet()
-    }.ifEmpty { mapOf(AudioAttributes.USAGE_MEDIA to emptySet(), AudioAttributes.USAGE_GAME to emptySet()) }
-
-    private fun ruleCovers(rules: Map<Int, Set<Int>>, player: Player): Boolean =
-        rules[player.usage]?.let { it.isEmpty() || player.session in it } == true
-
-    private fun registerPhysicalRender(ctx: Context, audio: AudioManager, uid: Int, device: AudioDeviceInfo,
-                                       criteria: Map<Int, Set<Int>>): () -> Unit =
-        LocalAppAudioPolicy.render(ctx, audio, thread.looper, uid, device, criteria)::close
+    private fun installRender(r: Route, live: List<Player>) {
+        val (ctx, _) = routingAccess(r.caller, r.pkg, r.uid, r.signer)
+        val rule = NativeMediaMixRule.forPlayback(live.map { it.usage to it.session }) ?: throw AppRouteDenied("media_session_rule_unavailable")
+        val address = if (bluetooth(r.target.type)) {
+            NativeBluetoothPort.address(r.address, r.target.address) ?: throw AppRouteDenied("bluetooth_address_unavailable")
+        } else r.target.address
+        r.unregister = try {
+            LocalAppAudioPolicy.render(ctx, r.audio, thread.looper, r.uid, r.target, address, rule)::close
+        } catch (e: AppRouteDenied) { throw e }
+        catch (e: Exception) { throw AppRouteDenied("platform_route_unavailable", e) }
+        r.rule = rule
+        r.lastPlayers = null
+        // AudioPolicyManager reselects outputs for existing tracks. Allow a bounded settling
+        // interval even when the first playback arrives near the waiting deadline.
+        handler.removeCallbacks(waitForPlayback)
+        handler.removeCallbacks(resumeCheck)
+        handler.removeCallbacks(timeout)
+        handler.postDelayed(resumeCheck, 300)
+        handler.postDelayed(waitForPlayback, 1500)
+        handler.postDelayed(timeout, 4000)
+    }
 
     internal fun shutdown(after: () -> Unit) {
         handler.post { try { finish("released", "backend_closed") } finally { thread.quitSafely(); after() } }

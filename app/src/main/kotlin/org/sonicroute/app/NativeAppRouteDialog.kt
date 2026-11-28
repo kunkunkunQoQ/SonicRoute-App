@@ -19,6 +19,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -64,11 +65,15 @@ private class RouteDialogSession(private val activity: Activity, private val run
     private lateinit var appPicker: View
     private lateinit var targetPicker: View
     private lateinit var chosenApp: Button
+    private lateinit var outputChoices: View
     private lateinit var outputs: LinearLayout
-    private lateinit var outputHeading: TextView
     private lateinit var copyAction: Button
+    private lateinit var copyVolume: ConfirmedVolumeSlider<LocalCopyTarget>
+    private lateinit var copyVolumeLabel: TextView
+    private val additionalOutput = AdditionalOutputPicker(activity)
     private lateinit var status: TextView
     private lateinit var openPlayer: Button
+    private lateinit var recheck: Button
     private lateinit var observedDevices: TextView
     private lateinit var permissionsAction: Button
     private lateinit var more: Button
@@ -83,13 +88,18 @@ private class RouteDialogSession(private val activity: Activity, private val run
     private var selectedOutput: NativeAppOutput? = null
     private var devices = emptyList<NativeAppOutput>()
     private var observedOutputs: List<AudioOutputSink>? = null
+    private var observedPlayer: String? = null
+    private var observedGeneration = -1L
+    private var readRestoredApp = false
     private var observedCatalog: AppCatalogSnapshot? = null
     private var observedRoute: NativeAppRoutingState? = null
     private var ignoredOutcome: NativeAppRoutingState? = null
+    private var staleReadback: NativeAppRoutingState? = null
     private var selectedOutputRemoved = false
-    private var switchAfterRestore: NativeAppOutput? = null
+    private data class Switch(val app: AppCatalogEntry, val output: NativeAppOutput, val generation: Long)
+    private var switchAfterRestore: Switch? = null
     private var moreExpanded = false
-    private var chooseCopyOutput = false
+    private var restoreCopyFor: String? = null
     private var savedRules = emptyList<NativeSavedRoute>()
     private val hasVendorSettings = hasVendorAppVolumeSettings()
 
@@ -98,7 +108,9 @@ private class RouteDialogSession(private val activity: Activity, private val run
         val route = snapshot.nativeAppRoute
         observedRoute = route
         observedOutputs = snapshot.audio.outputs
-        devices = runtime.nativeAppOutputs()
+        observedGeneration = snapshot.permissions.generation
+        readRestoredApp = !route.active && saved?.getString("app") != null
+        devices = runtime.nativeAppOutputs().mediaFirst()
         appPackage = if (route.active) route.packageName else saved?.getString("app")
         appUid = saved?.takeIf { it.getString("app") == appPackage }?.getInt("uid", -1)?.takeIf { it >= 0 }
         val rememberedId = saved?.getInt("output", 0) ?: 0
@@ -118,7 +130,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
         if (selectedOutput == null && (restoreTarget || route.active)) selectedOutputRemoved = true
         ignoredOutcome = route.takeIf { !it.active && (saved == null || saved.getBoolean("ignoreOutcome")) }
         moreExpanded = saved?.getBoolean("more") == true
-        chooseCopyOutput = !route.active && saved?.getBoolean("chooseCopyOutput") == true
+        restoreCopyFor = saved?.takeIf { it.getBoolean("chooseCopyOutput") }?.getString("app")
 
         val view = activity.layoutInflater.inflate(R.layout.native_app_route_dialog, null)
         appPicker = view.findViewById(R.id.route_app_picker)
@@ -132,18 +144,21 @@ private class RouteDialogSession(private val activity: Activity, private val run
             if (current == null) Toast.makeText(activity, R.string.native_route_ident, Toast.LENGTH_SHORT).show()
             else changeApp(current)
         }
+        outputChoices = view.findViewById(R.id.route_output_choices)
         outputs = view.findViewById(R.id.route_output)
-        outputHeading = view.findViewById(R.id.route_output_heading)
         copyAction = view.findViewById<Button>(R.id.route_copy).apply {
             setOnClickListener {
-                if (runtime.currentSnapshot().nativeAppRoute.active) return@setOnClickListener
-                val device = selectedOutput
-                if (!chooseCopyOutput && device != null) startCopy(device)
-                else {
-                    chooseCopyOutput = !chooseCopyOutput
-                    moreExpanded = false
-                    render(runtime.currentSnapshot())
-                }
+                val options = tag as? AdditionalOutputs ?: return@setOnClickListener
+                chooseAdditionalOutput(options, restorePicker = false)
+            }
+        }
+        copyVolumeLabel = view.findViewById(R.id.route_copy_volume_label)
+        copyVolume = ConfirmedVolumeSlider(view.findViewById(R.id.route_copy_volume_line), view.findViewById<SeekBar>(R.id.route_copy_volume),
+            view.findViewById(R.id.route_copy_volume_value)) { owner, percent ->
+            val current = runtime.currentSnapshot().nativeAppRoute
+            if (dialog?.isShowing == true && current.confirmedCopyTarget() == owner && !runtime.setLocalCopyGain(owner.packageName, percent)) {
+                Toast.makeText(activity, R.string.quick_gain_unavailable, Toast.LENGTH_SHORT).show()
+                render(runtime.currentSnapshot())
             }
         }
         rebuildOutputs()
@@ -153,7 +168,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
             setOnClickListener {
                 val active = runtime.currentSnapshot().nativeAppRoute
                 val app = selectedApp ?: return@setOnClickListener
-                if (active.phase != "waiting_playback" || active.packageName != app.packageName) return@setOnClickListener
+                if (active.packageName != app.packageName || active.phase != "waiting_playback" && active.reason != "no_active_media") return@setOnClickListener
                 val launch = activity.packageManager.getLaunchIntentForPackage(app.packageName) ?: return@setOnClickListener
                 try { activity.startActivity(launch) }
                 catch (_: ActivityNotFoundException) { visibility = View.GONE }
@@ -165,6 +180,17 @@ private class RouteDialogSession(private val activity: Activity, private val run
                 val draft = saveState()
                 dismiss()
                 openPermissions(draft)
+            }
+        }
+        recheck = view.findViewById<Button>(R.id.route_recheck).apply {
+            setOnClickListener {
+                val app = selectedApp ?: return@setOnClickListener
+                val current = runtime.currentSnapshot()
+                if (current.nativeRouteReady() && current.nativeAppRoute.packageName == app.packageName &&
+                    current.nativeAppRoute.canRecheckAfterRelease()) {
+                    selectedOutputRemoved = false
+                    runtime.readNativeAppOutput(app)
+                }
             }
         }
         bindOptions(view)
@@ -238,6 +264,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
         switchAfterRestore = null
         runtime.cancelNativeAppOutputRead()
         search.dismiss()
+        additionalOutput.dismiss()
         icons.close()
         runtime.setAppPickerOpen(this, false)
         closed()
@@ -250,7 +277,7 @@ private class RouteDialogSession(private val activity: Activity, private val run
             putString("app", appPackage)
             putInt("uid", appUid ?: -1)
             putBoolean("more", moreExpanded)
-            putBoolean("chooseCopyOutput", chooseCopyOutput)
+            putBoolean("chooseCopyOutput", additionalOutput.showingPackage != null || restoreCopyFor != null)
             putBoolean("ignoreOutcome", ignoredOutcome === runtime.currentSnapshot().nativeAppRoute)
             putBoolean("outputRemoved", selectedOutputRemoved)
             selectedOutput?.let { putInt("output", it.id); putInt("type", it.type); putString("address", it.address) }
@@ -261,10 +288,11 @@ private class RouteDialogSession(private val activity: Activity, private val run
         val snapshot = runtime.currentSnapshot()
         if (snapshot.nativeAppRoute.active) return
         selectedApp = app
+        restoreCopyFor = null
+        readRestoredApp = false
         appPackage = app?.packageName
         appUid = app?.uid
         selectedOutput = null
-        chooseCopyOutput = false
         selectedOutputRemoved = false
         ignoredOutcome = snapshot.nativeAppRoute
         render(snapshot)
@@ -275,11 +303,13 @@ private class RouteDialogSession(private val activity: Activity, private val run
         val window = dialog?.takeIf { it.isShowing } ?: return
         val route = snapshot.nativeAppRoute
         val audio = snapshot.audio
+        val outputsChanged = observedOutputs !== audio.outputs && observedOutputs != audio.outputs
         val nextOutput = switchAfterRestore
         if (nextOutput != null && !route.active) {
             switchAfterRestore = null
-            if (route.phase == "restored" && route.packageName == appPackage) {
-                selectOutput(nextOutput)
+            if (route.phase == "restored" && route.packageName == appPackage && selectedApp == nextOutput.app &&
+                snapshot.permissions.generation == nextOutput.generation && snapshot.nativeRouteReady()) {
+                selectOutput(nextOutput.output)
                 return
             }
         }
@@ -329,27 +359,45 @@ private class RouteDialogSession(private val activity: Activity, private val run
             selectedApp?.let { icons.bind(chosenApp, it) }
         }
         val ready = snapshot.nativeRouteReady()
+        val playingSession = snapshot.media.players.firstOrNull { it.playing && it.packageName == appPackage }?.sessionKey
+        val observationChanged = outputsChanged || playingSession != observedPlayer || observedGeneration != snapshot.permissions.generation
+        observedPlayer = playingSession
+        observedGeneration = snapshot.permissions.generation
+        val app = selectedApp
+        if (app != null && ready && !route.active && route.phase != "reading" && (readRestoredApp || observationChanged) &&
+            !(route.packageName == app.packageName && route.canRecheckAfterRelease())) {
+            readRestoredApp = false
+            staleReadback = route
+            status.post {
+                val now = runtime.currentSnapshot()
+                if (dialog === window && window.isShowing && selectedApp == app && now.nativeAppRoute === route &&
+                    now.permissions.generation == snapshot.permissions.generation && now.nativeRouteReady()) runtime.readNativeAppOutput(app)
+            }
+        }
         val choices = selectedApp != null && selectedOutput != null
         val relevant = route.packageName == appPackage && route !== ignoredOutcome
-        val knownOutput = route.actualDeviceIds.distinct().singleOrNull().takeIf {
-            relevant && !route.isLocalCopy && !chooseCopyOutput && route.phase != "restoring" && route.phase != "applying"
+        val known = if (ready && relevant) route.confirmedAppOutputs() else emptyList()
+        val additional = additionalChoices(snapshot)
+        copyAction.bindAdditionalOutputs(additional)
+        additionalOutput.update(additional)
+        if (restoreCopyFor != null && audio.catalogState == LauncherCatalogState.READY) {
+            val restore = restoreCopyFor == appPackage
+            restoreCopyFor = null
+            if (restore && additional != null) chooseAdditionalOutput(additional, restorePicker = true)
         }
-        outputHeading.setText(if (chooseCopyOutput) R.string.native_copy_choose_output else R.string.native_route_output)
-        val canTryCopy = !route.active && selectedApp != null && ready
-        val routeDidNotSwitch = relevant && !route.isLocalCopy && route.phase in setOf("error", "released") &&
-            selectedOutput != null && route.reason in setOf("target_readback_failed", "device_readback_unavailable",
-                "policy_registration_refused", "platform_route_unavailable", "no_active_media")
-        copyAction.visibility = if (canTryCopy && (chooseCopyOutput || moreExpanded || routeDidNotSwitch)) View.VISIBLE else View.GONE
-        if (copyAction.visibility == View.VISIBLE) copyAction.text = when {
-            chooseCopyOutput -> activity.getString(R.string.native_copy_back)
-            selectedOutput == null -> activity.getString(R.string.native_copy_choose_action)
-            else -> activity.getString(R.string.native_copy_action, activity.nativeOutputName(checkNotNull(selectedOutput)))
-        }
+        val copy = route.confirmedCopyTarget()?.takeIf { ready && relevant && devices.any { device -> device.id == it.deviceId } }
+        val gain = route.copyGainPercent?.takeIf { copy != null }
+        outputChoices.visibility = if (gain == null) View.VISIBLE else View.GONE
+        val label = activity.getString(R.string.home_quick_copy_volume)
+        val outputName = copy?.let { current -> devices.singleOrNull { it.id == current.deviceId }?.let(activity::nativeOutputName) }
+        val volumeLabel = if (outputName == null) label else activity.getString(R.string.home_quick_volume_named, label, outputName)
+        if (copyVolumeLabel.text.toString() != volumeLabel) copyVolumeLabel.text = volumeLabel
+        copyVolume.bind(copy?.takeIf { gain != null }, volumeLabel, gain, pending = route.copyGainPending)
         for (i in 0 until outputs.childCount) {
             (outputs.getChildAt(i) as RadioButton).apply {
                 val device = tag as NativeAppOutput
                 isEnabled = ready && selectedApp != null && (!route.active || route.phase == "verified")
-                isChecked = device.id == knownOutput
+                isChecked = device.id in known
             }
         }
         observedDevices.visibility = if (relevant && !route.isLocalCopy && route.targetId != 0 && route.originalDeviceIds.isNotEmpty()) View.VISIBLE else View.GONE
@@ -357,20 +405,27 @@ private class RouteDialogSession(private val activity: Activity, private val run
             R.string.native_route_observed, route.targetId.toString(), route.originalDeviceIds.joinToString(),
             route.actualDeviceIds.joinToString().ifEmpty { "—" })
         permissionsAction.visibility = if (!ready && !route.active) View.VISIBLE else View.GONE
-        val waitingApp = selectedApp?.takeIf { relevant && route.phase == "waiting_playback" }
+        recheck.visibility = if (ready && relevant && selectedApp != null && route.canRecheckAfterRelease()) View.VISIBLE else View.GONE
+        val waitingApp = selectedApp?.takeIf { relevant && (route.phase == "waiting_playback" || route.reason == "no_active_media") }
         if (openPlayer.tag != waitingApp) {
             openPlayer.tag = waitingApp
             openPlayer.visibility = if (waitingApp == null ||
                 activity.packageManager.getLaunchIntentForPackage(waitingApp.packageName) == null) View.GONE else View.VISIBLE
             if (waitingApp != null) openPlayer.text = activity.getString(R.string.native_route_open_player, waitingApp.label)
         }
-        renderOptions(snapshot, ready, choices && !chooseCopyOutput && !(relevant && route.isLocalCopy))
+        renderOptions(snapshot, ready, choices && !(relevant && route.isLocalCopy))
         window.getButton(AlertDialog.BUTTON_POSITIVE).apply {
             visibility = if (route.active) View.VISIBLE else View.GONE
-            setText(if (route.isLocalCopy) R.string.native_copy_stop else R.string.native_route_restore)
+            setText(when {
+                route.isLocalCopy -> R.string.native_copy_stop
+                route.phase == "waiting_playback" || route.phase == "applying" -> R.string.native_route_cancel
+                else -> R.string.native_route_restore
+            })
             isEnabled = route.phase != "restoring"
         }
-        val message = message(snapshot, ready)
+        val message = message(snapshot, ready, copyVolumeVisible = gain != null).ifEmpty {
+            if (additional?.targets?.isEmpty() == true) activity.getString(R.string.native_copy_connect_output) else ""
+        }
         if (status.text.toString() != message) status.text = message
         status.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
     }
@@ -392,7 +447,8 @@ private class RouteDialogSession(private val activity: Activity, private val run
         useRule.setText(if (watching) R.string.native_rule_pause else R.string.native_rule_use)
         useRule.isEnabled = watching || ready && !snapshot.nativeAppRoute.active && selected != null
         saveRule.visibility = if (choices) View.VISIBLE else View.GONE
-        val hasOptions = selectedApp != null && ready || choices || appPackage != null && hasVendorSettings || savedRules.isNotEmpty() || observedDevices.visibility == View.VISIBLE
+        val hasOptions = choices || appPackage != null && hasVendorSettings ||
+            savedRules.isNotEmpty() || observedDevices.visibility == View.VISIBLE
         more.visibility = if (hasOptions) View.VISIBLE else View.GONE
         val expanded = hasOptions && moreExpanded
         if (more.tag != expanded) {
@@ -401,11 +457,13 @@ private class RouteDialogSession(private val activity: Activity, private val run
         }
     }
 
-    private fun message(snapshot: SonicRouteRuntimeSnapshot, ready: Boolean): String {
-        if (chooseCopyOutput) return activity.getString(R.string.native_copy_hint)
+    private fun message(snapshot: SonicRouteRuntimeSnapshot, ready: Boolean, copyVolumeVisible: Boolean): String {
         val route = snapshot.nativeAppRoute
+        switchAfterRestore?.takeIf { route.phase == "restoring" }?.let {
+            return activity.getString(R.string.native_route_switch_to, activity.nativeOutputName(it.output))
+        }
         val relevant = route.active || route.packageName == appPackage && route !== ignoredOutcome
-        val outcome = activity.nativeRouteStatus(route.takeIf { relevant }, snapshot.permissions.active, devices, selectedOutputRemoved)
+        val outcome = activity.nativeRouteStatus(route.takeIf { relevant }, snapshot.permissions.active, devices, selectedOutputRemoved, copyVolumeVisible)
         if (outcome != null) return outcome
         val hint = when {
             snapshot.nativeRouteRules.armed != null -> R.string.native_rule_waiting
@@ -420,12 +478,10 @@ private class RouteDialogSession(private val activity: Activity, private val run
 
     private fun rebuildOutputs() {
         outputs.removeAllViews()
-        val names = devices.map(activity::nativeOutputName)
-        val counts = names.groupingBy { it }.eachCount()
+        val names = activity.nativeOutputLabels(devices)
         devices.forEachIndexed { index, device ->
             outputs.addView(RadioButton(activity).apply {
-                val name = names[index]
-                text = if (counts[name] == 1) name else activity.getString(R.string.native_route_target, name, device.id)
+                text = names[index]
                 minimumHeight = resources.getDimensionPixelSize(R.dimen.touch_min_height)
                 tag = device
                 setOnClickListener { selectOutput(device) }
@@ -434,44 +490,65 @@ private class RouteDialogSession(private val activity: Activity, private val run
     }
 
     private fun selectOutput(device: NativeAppOutput) {
+        if (additionalOutput.showingPackage != null) return
         val app = selectedApp ?: return
         val snapshot = runtime.currentSnapshot()
         val route = snapshot.nativeAppRoute
-        if (route.active && route.phase != "verified") return
-        if (chooseCopyOutput) { startCopy(device); return }
+        if (!snapshot.nativeRouteReady() || route.active && (route.phase != "verified" || route.packageName != app.packageName)) {
+            render(snapshot)
+            return
+        }
         if (route.phase == "verified" && route.packageName == app.packageName && route.targetId == device.id) {
             render(snapshot)
             return
         }
         selectedOutput = device
         selectedOutputRemoved = false
-        if (outputForSubmission() == null) return
+        val target = outputForSubmission() ?: return
         if (route.phase == "verified") {
-            switchAfterRestore = device
+            switchAfterRestore = Switch(app, target, snapshot.permissions.generation)
             runtime.restoreLocalAppRoute()
-        } else if (!runtime.routeLocalApp(app.packageName, app.uid, device)) {
+        } else if (!runtime.routeLocalApp(app.packageName, app.uid, target)) {
             status.setText(R.string.native_route_ident)
             status.visibility = View.VISIBLE
         }
     }
 
-    private fun startCopy(device: NativeAppOutput) {
+    private fun additionalChoices(snapshot: SonicRouteRuntimeSnapshot): AdditionalOutputs? {
+        val session = snapshot.media.players.firstOrNull { it.playing && it.packageName == appPackage }?.sessionKey
+        return snapshot.additionalOutputs(selectedApp, devices, useReadback = snapshot.nativeAppRoute !== ignoredOutcome &&
+            snapshot.nativeAppRoute !== staleReadback && observedOutputs == snapshot.audio.outputs &&
+            observedGeneration == snapshot.permissions.generation && observedPlayer == session)
+    }
+
+    private fun chooseAdditionalOutput(displayed: AdditionalOutputs, restorePicker: Boolean) {
         val app = selectedApp ?: return
-        if (runtime.currentSnapshot().nativeAppRoute.active) return
-        selectedOutput = device
-        selectedOutputRemoved = false
-        if (outputForSubmission() == null) return
-        chooseCopyOutput = false
-        moreExpanded = false
-        if (!runtime.copyLocalAppAudio(app.packageName, app.uid, device)) {
-            render(runtime.currentSnapshot())
-            Toast.makeText(activity, R.string.native_copy_failed, Toast.LENGTH_SHORT).show()
+        val snapshot = runtime.currentSnapshot()
+        val options = additionalChoices(snapshot) ?: return
+        if (options != displayed) { render(snapshot); return }
+        additionalOutput.choose(options, restorePicker) { device, shortcut ->
+            if (dialog?.isShowing != true || selectedApp != app) return@choose
+            refreshOutputs()
+            val now = runtime.currentSnapshot()
+            if (additionalChoices(now)?.stillAllows(device, options, shortcut) != true) {
+                render(now)
+                if (device !in devices) Toast.makeText(activity, R.string.native_route_no_target, Toast.LENGTH_SHORT).show()
+                return@choose
+            }
+            selectedOutput = device
+            selectedOutputRemoved = false
+            moreExpanded = false
+            if (!runtime.copyLocalAppAudio(app.packageName, app.uid, device)) {
+                render(runtime.currentSnapshot())
+                Toast.makeText(activity, R.string.native_copy_failed, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
     private fun refreshOutputs() {
-        val current = runtime.nativeAppOutputs()
+        val current = runtime.nativeAppOutputs().mediaFirst()
         if (devices == current) return
+        staleReadback = runtime.currentSnapshot().nativeAppRoute
         selectedOutput?.let { old ->
             selectedOutput = current.firstOrNull { it.id == old.id && it.type == old.type && it.address == old.address }
             if (selectedOutput == null) selectedOutputRemoved = true
@@ -483,8 +560,10 @@ private class RouteDialogSession(private val activity: Activity, private val run
     private fun outputForSubmission(): NativeAppOutput? {
         val chosen = selectedOutput ?: return null
         refreshOutputs()
+        selectedOutput = devices.singleOrNull { it.id == chosen.id && it.type == chosen.type && it.address == chosen.address }
+        selectedOutputRemoved = selectedOutput == null
         render(runtime.currentSnapshot())
-        return selectedOutput?.takeIf { it.id == chosen.id && it.type == chosen.type && it.address == chosen.address }
+        return selectedOutput
     }
 
 

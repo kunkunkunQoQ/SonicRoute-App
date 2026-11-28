@@ -15,13 +15,14 @@ object LegacyPolicyPlayback {
     private val nextDevice = Regex(""";(?=type:0x)""")
     private val device = Regex("""type:0x([0-9a-fA-F]+),@:([^{}]{0,256})""")
 
-    fun read(reader: Reader, uid: Int, includeInactive: Boolean = false): Map<Int, Track> = NativeFlingerTrack.bounded(reader, emptyMap()) { lines ->
-        val result = mutableMapOf<Int, Track>()
+    fun read(reader: Reader, uids: Set<Int>, includeInactive: Boolean = false): Map<Int, Map<Int, Track>> = NativeFlingerTrack.bounded(reader, emptyMap()) { lines ->
+        val result = mutableMapOf<Int, MutableMap<Int, Track>>()
         var inOutputs = false
         var inOutput = false
         var clients = false
         var ports = emptySet<Device>()
         var port = 0
+        var uid = -1
         var session = 0
         var sourceUsage: String? = null
         var attributes: Int? = null
@@ -31,7 +32,7 @@ object LegacyPolicyPlayback {
             when {
                 line == "Outputs dump:" -> inOutputs = true
                 !inOutputs -> Unit
-                line == "Inputs dump:" || line == "Audio Patches:" -> break
+                line == "Inputs dump:" || line == "Audio Patches:" -> inOutputs = false
                 output.matches(line) -> { inOutput = true; clients = false; ports = emptySet(); port = 0 }
                 !inOutput -> Unit
                 line.startsWith("Devices:") -> ports = deviceSet(line.substringAfter(':').trim())
@@ -40,7 +41,8 @@ object LegacyPolicyPlayback {
                 client.matches(line) -> { port = 0; session = 0; sourceUsage = null; attributes = null; active = false }
                 line.startsWith("- Port Id:") -> {
                     val ids = identity.matchEntire(line)?.groupValues
-                    port = if (ids?.get(3)?.toIntOrNull() == uid) ids[1].toIntOrNull() ?: 0 else 0
+                    uid = ids?.get(3)?.toIntOrNull() ?: -1
+                    port = if (uid in uids) ids?.get(1)?.toIntOrNull() ?: 0 else 0
                     session = ids?.get(2)?.toIntOrNull() ?: 0
                 }
                 port <= 0 -> Unit
@@ -57,16 +59,17 @@ object LegacyPolicyPlayback {
                         val code = when (sourceUsage) { "MEDIA" -> 1; "GAME" -> 14; "UNKNOWN" -> 0; else -> null }
                         if (code != null) {
                             val bits = attributes ?: return@bounded emptyMap()
-                            val previous = result[port]?.takeIf { it.active == active }
+                            val tracks = result.getOrPut(uid) { mutableMapOf() }
+                            val previous = tracks[port]?.takeIf { it.active == active }
                             if (previous != null && (previous.session != session || previous.usage != code)) return@bounded emptyMap()
                             val captureAllowed = bits and (0x400 or 0x1000) == 0 && previous?.captureAllowed != false
-                            if (active || result[port]?.active != true) {
+                            if (active || tracks[port]?.active != true) {
                                 val devices = when {
                                     previous == null -> ports
                                     ports.isEmpty() || previous.devices.isEmpty() -> emptySet()
                                     else -> previous.devices + ports
                                 }
-                                result[port] = Track(session, code, devices, captureAllowed, active)
+                                tracks[port] = Track(session, code, devices, captureAllowed, active)
                             }
                         }
                     }

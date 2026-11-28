@@ -35,18 +35,71 @@ internal fun Context.nativeOutputName(device: NativeAppOutput): String = when (d
     else -> device.name.ifBlank { getString(R.string.native_route_external) }
 }
 
+internal fun List<NativeAppOutput>.mediaFirst() = sortedBy { device ->
+    when (device.type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID -> 0
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 2
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> 3
+        else -> 1
+    }
+}
+
+internal fun Context.nativeOutputLabels(devices: List<NativeAppOutput>): List<String> {
+    val names = devices.map(::nativeOutputName)
+    val counts = names.groupingBy { it }.eachCount()
+    return names.mapIndexed { index, name ->
+        if (counts[name] == 1) name else getString(R.string.native_route_target, name, devices[index].id)
+    }
+}
+
+internal fun NativeAppRoutingState.confirmedAppOutputs(): List<Int> = when {
+    isLocalCopy -> emptyList()
+    phase == "observed" || phase == "verified" || phase == "restored" ||
+        phase == "released" && reason == "already_on_output" -> actualDeviceIds
+    else -> emptyList()
+}
+
+internal data class LocalCopyTarget(val packageName: String, val deviceId: Int)
+
+internal fun NativeAppRoutingState.canRecheckAfterRelease(): Boolean = !isLocalCopy && !active && targetId > 0 && when (reason) {
+    "target_readback_failed", "device_readback_unavailable", "other_output_changed", "other_output_unverified",
+    "policy_released_readback_changed", "release_readback_unavailable", "policy_release_failed",
+    "platform_route_unavailable", "policy_registration_refused", "target_disconnected" -> true
+    else -> false
+}
+
+internal fun NativeAppRoutingState.confirmedCopyTarget(): LocalCopyTarget? =
+    if (isLocalCopy && phase == "copy_verified" && actualDeviceIds.singleOrNull() == targetId)
+        LocalCopyTarget(packageName, targetId) else null
+
 internal fun Context.nativeRouteStatus(
-    outcome: NativeAppRoutingState?, backend: Backend, devices: List<NativeAppOutput>, selectedOutputRemoved: Boolean = false
+    outcome: NativeAppRoutingState?, backend: Backend, devices: List<NativeAppOutput>, selectedOutputRemoved: Boolean = false,
+    copyVolumeVisible: Boolean = false
 ): String? {
     val route = outcome ?: return if (selectedOutputRemoved) getString(R.string.route_choose_replacement) else null
     val reason = route.reason
     val phase = route.phase
+    val target = devices.singleOrNull { it.id == route.targetId }?.let(::nativeOutputName)
     if (phase == "copy_verified") {
-        val output = devices.singleOrNull { it.id == route.targetId }?.let(::nativeOutputName)
-        if (output == null) return getString(R.string.native_route_no_target)
-        val playing = getString(R.string.native_copy_playing, output)
+        if (target == null) return getString(R.string.native_route_no_target)
+        val playing = if (copyVolumeVisible) {
+            val sourceIds = route.originalDeviceIds.distinct()
+            val labels = nativeOutputLabels(devices)
+            val sources = devices.mapIndexedNotNull { index, device -> labels[index].takeIf { device.id in sourceIds } }
+            if (sources.isNotEmpty() && sources.size == sourceIds.size)
+                getString(R.string.native_copy_source_playing, sources.joinToString(" · "))
+            else getString(R.string.native_copy_original_playing)
+        } else getString(R.string.native_copy_playing, target)
         return if (backend == Backend.DIRECT_ROOT)
             playing + "\n" + getString(R.string.native_copy_root_lease) else playing
+    }
+    if (phase == "applying" && target != null) return getString(R.string.native_route_switch_to, target)
+    if (phase == "waiting_playback" && !route.isLocalCopy && target != null)
+        return getString(R.string.native_route_wait_for_target, target)
+    if (phase == "restored") {
+        val actual = route.confirmedAppOutputs().distinct().singleOrNull()
+        devices.singleOrNull { it.id == actual }?.let { return getString(R.string.native_route_back_on, nativeOutputName(it)) }
     }
     if (reason == "target_readback_failed") {
         val actual = route.actualDeviceIds.distinct().singleOrNull()
@@ -79,6 +132,14 @@ internal fun Context.nativeRouteStatus(
         reason in setOf("ambiguous_app_identity", "app_removed") -> R.string.native_route_ident
         reason in setOf("unverified_caller", "direct_peer_identity_unverified", "backend_connection_timed_out") -> R.string.native_route_root_identity
         reason == "target_disconnected" -> R.string.native_route_no_target
+        reason == "bluetooth_address_unavailable" -> R.string.native_route_bluetooth_identity
+        reason == "media_session_rule_unavailable" -> R.string.native_route_session_unsupported
+        reason == "other_output_changed" -> R.string.native_route_other_changed
+        reason == "other_output_unverified" -> R.string.native_route_other_unknown
+        reason == "operation_canceled" -> R.string.native_route_canceled
+        reason == "playback_ended" -> R.string.native_route_playback_ended
+        reason == "backend_closed" -> R.string.native_route_backend_lost
+        reason == "policy_registration_refused" || reason == "platform_route_unavailable" -> R.string.native_route_split_unavailable
         reason == "policy_release_failed" -> R.string.native_route_release_failed
         reason == "direct_lease_expired" -> R.string.native_route_root_expired
         reason == "platform_routing_permission_denied" -> if (backend == Backend.SHIZUKU_SHELL)

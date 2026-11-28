@@ -7,9 +7,6 @@ import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.TextAppearanceSpan
 import android.util.DisplayMetrics
 import android.view.View
 import android.widget.Button
@@ -21,7 +18,7 @@ import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 import org.sonicroute.core.NotificationPeer
 
-internal fun chooseProjectionPeer(page: Activity, runtime: SonicRouteRuntime, snap: SonicRouteRuntimeSnapshot,
+internal fun chooseProjectionPeer(page: Activity, runtime: SonicRouteRuntime, snap: SonicRouteRuntimeSnapshot, names: PairedComputerNames,
     title: Int, guide: Int, selected: (String, String) -> Unit, allowed: List<NotificationPeer>? = null,
     alwaysChoose: Boolean = false): AlertDialog? {
     val peers = snap.lan.connectedPeers.distinctBy { it.fingerprintSha256 }.filter { peer ->
@@ -45,8 +42,8 @@ internal fun chooseProjectionPeer(page: Activity, runtime: SonicRouteRuntime, sn
         val pin = peer.fingerprintSha256
         val session = runtime.captureSessionForPeer(pin)
         body.addView(dialog.context.rowButton().apply {
-            text = SpannableStringBuilder(peer.displayName).append('\n').append(pin,
-                TextAppearanceSpan(context, R.style.SonicRoute_RowDetail), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text = names.label(snap.lan, pin)
+            tag = pin
             setOnClickListener {
                 dialog.dismiss()
                 if (session != null && runtime.captureSessionForPeer(pin) == session) selected(pin, session)
@@ -73,7 +70,8 @@ internal fun renderSharingAction(button: Button, status: TextView, available: Bo
     if (active && status.text != detail) status.text = detail
 }
 
-internal class ScreenSharingPage(private val page: Activity, private val runtime: SonicRouteRuntime, saved: Bundle?) {
+internal class ScreenSharingPage(private val page: Activity, private val runtime: SonicRouteRuntime, saved: Bundle?,
+                                private val peerNames: PairedComputerNames) {
     private var peer = saved?.getString("screenPeer")
     private var session = saved?.getString("screenSession")
     private var picker: AlertDialog? = null
@@ -91,7 +89,7 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
             }
             if (session != null || current.playbackSharing != null) return@setOnClickListener
             val guide = if (Build.VERSION.SDK_INT >= 34) R.string.screen_guide else R.string.screen_full_guide
-            picker = chooseProjectionPeer(page, runtime, current, R.string.screen_peer, guide, ::requestProjection)
+            picker = chooseProjectionPeer(page, runtime, current, peerNames, R.string.screen_peer, guide, ::requestProjection)
         }
     }
 
@@ -114,9 +112,9 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
     fun render(snap: SonicRouteRuntimeSnapshot) {
         val sharing = snap.screenSharing
         val detail = sharing?.let {
-            val target = snap.lan.trustedPeers.firstOrNull { peer -> peer.fingerprintSha256 == sharing.peer }?.displayName
+            val target = peerNames.label(snap.lan, sharing.peer)
             val content = page.getString(if (sharing.fullDisplayOnly) R.string.screen_scope_full else R.string.screen_scope_selection)
-            page.getString(if (sharing.connected) R.string.screen_sending else R.string.screen_waiting, target ?: sharing.peer.take(12), content)
+            page.getString(if (sharing.connected) R.string.screen_sending else R.string.screen_waiting, target, content)
         }
         renderSharingAction(button, status, snap.lan.connectedPeers.isNotEmpty() && snap.playbackSharing == null, detail,
             startLabel, R.string.screen_stop, R.drawable.ic_screen)

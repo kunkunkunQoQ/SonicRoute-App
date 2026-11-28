@@ -49,6 +49,8 @@ Windows 与已配对手机建立双向认证连接后，通过 `audio.listen.off
 
 逐包授权保存包名、唯一 UID、签名和更新时间，打开录音前复核，用 `addMatchingUid` 限定来源。整机媒体授权排除 SonicRoute 自身 UID。两条路径都受同一 Android 用户、音轨用途及来源应用捕获策略限制，手机继续播放。受保护的来源可能只产生静音数据。Windows 的本地输出选择、音量与电平属于接收端。[Android 播放捕获](https://developer.android.com/media/platform/av-capture)
 
+本次授权的声音来源确定后，手机「电脑」页显示「发送音量」。每次新授权从 100% 开始。滑块在 0–100% 内调节手机送出的双声道 PCM，0% 输出静音。手机在媒体包成功写入连接后确认显示值。结束共享后该设置随授权释放，旧操作无法更改下一次共享。源应用、手机系统和电脑的播放音量各自保留。SRAP 数据包格式与已有接收端兼容。
+
 手机将一项授权绑定到选定电脑的公钥和当前 mTLS 会话。其他电脑及同一电脑的新连接均需本机重新授权。可用项带 `limits.pcm=s16le-48000-stereo-v1`、`limits.mode=playback_capture` 和随授权更换的 `limits.grant`。手机主动请求 Windows 接收时还带 `limits.autoplay=pc_output_v1`。Windows 只为带有效授权代号的这次请求自动启动一次。缺少该标记的已授权源继续支持手动打开。新电脑仍可接收旧手机明确授权的应用声音。只支持逐包能力的旧电脑可使用新手机的逐包授权，遇到仅整机授权时没有可启动的逐包来源。电脑收到两项同时可用的矛盾声明时拒绝启动。[声音授权黄金样本](protocol-fixtures/srap-capture-v1.txt)
 
 * 两种启动请求均要求 `encoding=s16le-48000-stereo-v1` 和 `keepPhoneAudio=true`，并且只能带表中对应的一项来源字段。手机创建并启动 AudioRecord 后回复 `{streamId,encoding,credit:4}`，流号采用 Android 分配的偶数。

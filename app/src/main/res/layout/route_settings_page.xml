@@ -3,53 +3,50 @@
     style="@style/SonicRoute.Column"
     android:visibility="gone">
 
-    <Button
-        android:id="@+id/appearance_theme"
-        style="@style/SonicRoute.BackendButton"
-        android:drawableEnd="@drawable/ic_next"
-        android:saveEnabled="false" />
+    <LinearLayout style="@style/SonicRoute.ListGroup">
+        <Button
+            android:id="@+id/appearance_theme"
+            style="@style/SonicRoute.BackendButton"
+            android:drawableEnd="@drawable/ic_next"
+            android:saveEnabled="false" />
 
-    <Button
-        android:id="@+id/appearance_language"
-        style="@style/SonicRoute.BackendButton"
-        android:drawableEnd="@drawable/ic_next"
-        android:saveEnabled="false" />
+        <Button
+            android:id="@+id/appearance_language"
+            style="@style/SonicRoute.BackendButton"
+            android:drawableEnd="@drawable/ic_next"
+            android:saveEnabled="false" />
 
-    <Button
-        android:id="@+id/open_rules"
-        style="@style/SonicRoute.BackendButton"
-        android:drawableEnd="@drawable/ic_next"
-        android:text="@string/nav_rules" />
+        <Button
+            android:id="@+id/open_rules"
+            style="@style/SonicRoute.BackendButton"
+            android:drawableEnd="@drawable/ic_next"
+            android:text="@string/volume_automation" />
+    </LinearLayout>
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginVertical="8dp"
-        android:background="@color/sonic_line"
-        android:importantForAccessibility="no" />
+    <LinearLayout style="@style/SonicRoute.ListGroup" android:layout_marginTop="10dp">
+        <Switch
+            android:id="@+id/owned_audio_focus"
+            style="@style/SonicRoute.Switch"
+            android:layout_marginHorizontal="10dp"
+            android:saveEnabled="false"
+            android:text="@string/owned_audio_focus" />
 
-    <Switch
-        android:id="@+id/owned_audio_focus"
-        style="@style/SonicRoute.Switch"
-        android:layout_marginHorizontal="10dp"
-        android:saveEnabled="false"
-        android:text="@string/owned_audio_focus" />
+        <TextView
+            android:id="@+id/owned_focus_status"
+            style="@style/SonicRoute.Body"
+            android:layout_marginHorizontal="10dp"
+            android:layout_marginBottom="6dp" />
 
-    <TextView
-        android:id="@+id/owned_focus_status"
-        style="@style/SonicRoute.Body"
-        android:layout_marginHorizontal="10dp"
-        android:layout_marginBottom="6dp" />
+        <Switch
+            android:id="@+id/media_share"
+            style="@style/SonicRoute.Switch"
+            android:layout_marginHorizontal="10dp"
+            android:saveEnabled="false"
+            android:text="@string/media_share" />
 
-    <Switch
-        android:id="@+id/media_share"
-        style="@style/SonicRoute.Switch"
-        android:layout_marginHorizontal="10dp"
-        android:saveEnabled="false"
-        android:text="@string/media_share" />
-
-    <Button
-        android:id="@+id/settings_media_access"
-        style="@style/SonicRoute.ActionButton"
-        android:text="@string/media_grant" />
+        <Button
+            android:id="@+id/settings_media_access"
+            style="@style/SonicRoute.ActionButton"
+            android:text="@string/media_grant" />
+    </LinearLayout>
 </LinearLayout>

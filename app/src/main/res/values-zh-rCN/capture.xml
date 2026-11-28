@@ -14,7 +14,7 @@
     <string name="capture_device_action">共享所有可录制的媒体声音</string>
     <string name="capture_resolving">正在确认系统选择…</string>
     <string name="capture_waiting">正在连接 %2$s，准备播放%1$s的声音…</string>
-    <string name="capture_active">%1$s 的声音正在共享给 %2$s</string>
+    <string name="capture_active">正在向%2$s发送%1$s的声音</string>
     <string name="capture_expired">请选择只有一个活动连接的电脑，再试一次。</string>
     <string name="capture_refused">无法开始声音共享，请检查电脑连接及其他正在进行的投屏。</string>
     <string name="capture_permission">Android 需要录音权限才能共享应用播放的声音。</string>

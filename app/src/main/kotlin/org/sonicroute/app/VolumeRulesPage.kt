@@ -2,11 +2,14 @@ package org.sonicroute.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.TextAppearanceSpan
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.PopupMenu
+import android.widget.Switch
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
@@ -31,14 +34,21 @@ internal class VolumeRulesPage(private val activity: Activity, private val runti
         last = rules
         container.removeAllViews()
         empty.visibility = if (rules.isEmpty()) View.VISIBLE else View.GONE
+        container.visibility = if (rules.isEmpty()) View.GONE else View.VISIBLE
         scope.visibility = if (rules.isEmpty()) View.GONE else View.VISIBLE
         add.visibility = if (rules.size < OutputEvent.entries.size) View.VISIBLE else View.GONE
         for (rule in rules) {
-            val row = activity.rowButton().apply {
-                text = activity.getString(R.string.rule_summary, eventName(rule.event), rule.percent,
-                    activity.getString(if (rule.enabled) R.string.rule_enabled else R.string.rule_paused))
-                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_rules, 0, R.drawable.ic_more, 0)
-                setOnClickListener { showRuleMenu(this, rule) }
+            val row = activity.layoutInflater.inflate(R.layout.volume_rule_row, container, false)
+            val title = eventName(rule.event)
+            row.findViewById<Button>(R.id.edit_volume_rule).apply {
+                text = SpannableStringBuilder(title).append('\n').append(activity.getString(R.string.rule_output_volume, rule.percent),
+                    TextAppearanceSpan(activity, R.style.SonicRoute_RowDetail), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setOnClickListener { edit(rule) }
+            }
+            row.findViewById<Switch>(R.id.enable_volume_rule).apply {
+                contentDescription = title
+                isChecked = rule.enabled
+                setOnCheckedChangeListener { _, enabled -> runtime.saveVolumeRule(rule.copy(enabled = enabled)) }
             }
             container.addView(row)
             rule.lastResult?.let { result ->
@@ -48,25 +58,6 @@ internal class VolumeRulesPage(private val activity: Activity, private val runti
                         DateFormat.SHORT, DateFormat.SHORT, activity.resources.configuration.locales[0]).format(Date(rule.lastRunMillis)), activity.getString(resultLabel(result)))
                 })
             }
-        }
-    }
-
-    private fun showRuleMenu(anchor: View, rule: LocalVolumeRule) {
-        val toggle = if (rule.enabled) R.string.rule_disable else R.string.rule_enable
-        PopupMenu(activity, anchor).apply {
-            for (label in listOf(R.string.rule_edit, toggle, R.string.rule_remove)) menu.add(0, label, 0, label)
-            setOnMenuItemClickListener { option ->
-                when (option.itemId) {
-                    R.string.rule_edit -> edit(rule)
-                    toggle -> runtime.saveVolumeRule(rule.copy(enabled = !rule.enabled))
-                    R.string.rule_remove -> AlertDialog.Builder(activity)
-                        .setMessage(activity.getString(R.string.rule_delete_confirm, eventName(rule.event)))
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .setPositiveButton(R.string.rule_remove) { _, _ -> runtime.removeVolumeRule(rule.event) }.show()
-                }
-                true
-            }
-            show()
         }
     }
 
@@ -84,8 +75,11 @@ internal class VolumeRulesPage(private val activity: Activity, private val runti
             adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, events.map(::eventName))
             isEnabled = existing == null
         }
-        body.addView(TextView(activity).apply { setText(R.string.rule_event); labelFor = trigger.id })
-        body.addView(trigger)
+        if (existing == null) {
+            body.addView(TextView(activity).apply { setText(R.string.rule_event); labelFor = trigger.id })
+            trigger.minimumHeight = activity.resources.getDimensionPixelSize(R.dimen.touch_min_height)
+            body.addView(trigger)
+        }
         val label = TextView(activity)
         val gain = SeekBar(activity).apply {
             id = View.generateViewId()
@@ -104,11 +98,20 @@ internal class VolumeRulesPage(private val activity: Activity, private val runti
         }
         body.addView(label)
         body.addView(gain)
-        AlertDialog.Builder(activity).setTitle(if (existing == null) R.string.rule_add else R.string.rule_edit)
+        val dialog = AlertDialog.Builder(activity).setTitle(existing?.let { eventName(it.event) } ?: activity.getString(R.string.rule_add))
             .setView(ScrollView(activity).apply { addView(body) }).setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.rule_save) { _, _ ->
-                runtime.saveVolumeRule(existing?.copy(percent = gain.progress) ?: LocalVolumeRule(events[trigger.selectedItemPosition], gain.progress))
-            }.show()
+                val current = runtime.currentSnapshot().volumeRules
+                if (existing != null) current.find { it.event == existing.event }?.let { runtime.saveVolumeRule(it.copy(percent = gain.progress)) }
+                else events.getOrNull(trigger.selectedItemPosition)?.takeIf { event -> current.none { it.event == event } }
+                    ?.let { runtime.saveVolumeRule(LocalVolumeRule(it, gain.progress)) }
+            }
+        if (existing != null) dialog.setNeutralButton(R.string.rule_remove) { _, _ ->
+            AlertDialog.Builder(activity).setMessage(activity.getString(R.string.rule_delete_confirm, eventName(existing.event)))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.rule_remove) { _, _ -> runtime.removeVolumeRule(existing.event) }.show()
+        }
+        dialog.show()
     }
 
     private fun eventName(event: OutputEvent) = activity.getString(when (event) {

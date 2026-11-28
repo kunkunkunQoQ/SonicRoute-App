@@ -1,17 +1,31 @@
 package org.sonicroute.app.test
 
 import android.app.Activity
+import android.app.Dialog
 import android.app.Instrumentation
+import android.content.Context
 import android.graphics.Rect
+import android.media.AudioDeviceInfo
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.BidiFormatter
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.RadioButton
 import android.widget.RadioGroup
+import org.sonicroute.app.AdditionalOutputs
 import org.sonicroute.app.MainActivity
+import org.sonicroute.app.PairedComputerNames
 import org.sonicroute.app.R
+import org.sonicroute.app.bindAdditionalOutputs
+import org.sonicroute.core.AppCatalogEntry
 import org.sonicroute.core.Backend
+import org.sonicroute.core.TrustedPeer
+import org.sonicroute.platform.LanServerState
+import org.sonicroute.platform.NativeAppOutput
 import org.sonicroute.platform.SonicRouteRuntime
 
 internal fun soundBackendButton(backend: Backend): Int = when (backend) {
@@ -39,7 +53,11 @@ internal class NavigationUiInterop(private val instrument: Instrumentation, priv
         val receipt = Bundle()
         var code = Activity.RESULT_CANCELED
         try {
-            pages.launch()
+            val page = pages.launch()
+            checkPairedComputerNames(page)
+            receipt.putString("paired_computer_names", "local fixture passed for clean, colliding and offline labels")
+            checkAdditionalOutputGesture(instrument, page)
+            receipt.putString("additional_output_gesture", "rebound touch canceled, fresh touch and accessibility clicks accepted")
             val gallery = evidence?.let { PhoneUiEvidence(instrument, it) }
             photographNavigation(instrument, pages, gallery, "", verifyRestore = true)
             receipt.putString("navigation_ui", "three tabs, five real pages, toolbar and system Back, reselect and recreation passed")
@@ -52,6 +70,68 @@ internal class NavigationUiInterop(private val instrument: Instrumentation, priv
             instrument.finish(code, receipt)
         }
     }
+}
+
+private fun checkPairedComputerNames(context: Context) {
+    val first = TrustedPeer("1234ABCD" + "5".repeat(56), "  Stu\u0007dio\u202e  ", "", 0L)
+    val second = first.copy(fingerprintSha256 = "1234ABCD" + "E".repeat(56), displayName = "studio")
+    val names = PairedComputerNames(context)
+    val alone = LanServerState(trustedPeers = listOf(first), connectedPeers = listOf(first))
+    val clean = BidiFormatter.getInstance().unicodeWrap("Studio")
+    check(names.label(alone, first.fingerprintSha256) == clean) { "A unique peer should show its clean name" }
+
+    val paired = alone.copy(trustedPeers = listOf(first, second))
+    val firstLabel = context.getString(R.string.pc_named_device, clean, "1234 ABCD 5")
+    val secondLabel = context.getString(R.string.pc_named_device, BidiFormatter.getInstance().unicodeWrap("studio"), "1234 ABCD E")
+    for (state in listOf(paired, paired.copy(connectedPeers = listOf(second)), paired.copy(connectedPeers = emptyList()))) {
+        check(names.label(state, first.fingerprintSha256) == firstLabel &&
+            names.label(state, second.fingerprintSha256) == secondLabel) { "Same-name peers need distinct labels even while offline" }
+    }
+    check(names.label(alone, first.fingerprintSha256) == clean) { "Removing the duplicate should restore the clean name" }
+}
+
+private fun checkAdditionalOutputGesture(instrument: Instrumentation, page: Activity) {
+    val speaker = NativeAppOutput(1, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "", "Speaker")
+    val a = NativeAppOutput(2, AudioDeviceInfo.TYPE_USB_DEVICE, "test-a", "Output A")
+    val b = NativeAppOutput(3, AudioDeviceInfo.TYPE_USB_DEVICE, "test-b", "Output B")
+    val app = AppCatalogEntry("org.sonicroute.fixture.gesture", "Gesture fixture", 10_001)
+    val first = AdditionalOutputs(app, listOf(speaker, a), listOf(speaker.id), 1L)
+    val second = first.copy(devices = listOf(speaker, b))
+    val chosen = mutableListOf<NativeAppOutput>()
+    val button = instrument.onMain {
+        Button(page).apply {
+            bindAdditionalOutputs(first)
+            setOnClickListener { chosen += checkNotNull((tag as AdditionalOutputs).onlyTarget) }
+        }
+    }
+    val window = instrument.onMain { Dialog(page).apply { setContentView(button); show() } }
+    fun touch(action: Int, down: Long) {
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, button.width / 2f, button.height / 2f, 0)
+        try { check(button.dispatchTouchEvent(event)) } finally { event.recycle() }
+    }
+    try {
+        instrument.waitForIdleSync()
+        instrument.onMain {
+            check(button.isShown && button.width > 0 && button.height > 0)
+            val down = SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN, down)
+            button.bindAdditionalOutputs(second)
+            touch(MotionEvent.ACTION_UP, down)
+        }
+        instrument.waitForIdleSync()
+        instrument.onMain {
+            check(chosen.isEmpty()) { "Releasing the old press started a different output" }
+            val down = SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN, down)
+            touch(MotionEvent.ACTION_UP, down)
+        }
+        instrument.waitForIdleSync()
+        instrument.onMain {
+            check(chosen == listOf(b)) { "A fresh tap did not select the current output exactly once" }
+            check(button.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+            check(chosen == listOf(b, b)) { "The accessibility click did not select the current output exactly once" }
+        }
+    } finally { instrument.onMain { window.dismiss() } }
 }
 
 internal fun photographNavigation(

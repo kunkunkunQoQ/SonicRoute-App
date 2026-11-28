@@ -204,6 +204,9 @@ internal class HomeQuickAppsScreen(private val instrument: Instrumentation, priv
     }
     fun remove(pkg: String) {
         expand(pkg)
+        if (instrument.onMain { row(pkg)?.findViewById<View>(R.id.home_quick_remove)?.isShown != true }) {
+            click { row(pkg)?.findViewById(R.id.home_quick_more) }
+        }
         click { row(pkg)?.findViewById(R.id.home_quick_remove) }
         awaitUi("pin not removed") { row(pkg) == null }
         added.remove(pkg)
@@ -230,7 +233,10 @@ internal class HomeQuickAppsScreen(private val instrument: Instrumentation, priv
             click { page.findViewById(R.id.backend_shizuku_shell) }
             awaitUi("unavailable Shizuku lacks feedback or displaced Standard") {
                 val feedback = page.findViewById<TextView>(R.id.active_backend)
-                feedback.isShown && feedback.text.toString() == reason && soundAccessVisible(page, Backend.STANDARD) &&
+                val mode = page.findViewById<TextView>(R.id.backend_shizuku_shell).text
+                val message = feedback.text.toString()
+                feedback.isShown && message.isNotBlank() && reason in setOf(message, page.getString(R.string.home_access_detail, mode, message)) &&
+                    soundAccessVisible(page, Backend.STANDARD) &&
                     runtime.currentSnapshot().permissions.generation == permission.generation
             }
             result.putString("unavailable_shizuku", "manual tap explained availability and preserved Standard")

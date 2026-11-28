@@ -19,12 +19,14 @@ import org.sonicroute.core.*
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class SharedPlaybackState(val app: String?, val peer: String, val recording: Boolean,
-    val needsAudioScope: Boolean, val grantId: Long, val ready: Boolean)
+    val needsAudioScope: Boolean, val grantId: Long, val ready: Boolean, val requestedVolume: Int, val sentVolume: Int?)
 data class PlaybackCaptureSource(val app: String, val uid: Int, val signer: String, val updatedAt: Long)
 
 /** One local projection and one authenticated computer. Unknown video scope never enables an AudioRecord. */
-class SharedPlaybackCapture internal constructor(private val context: Context, private val changed: () -> Unit) {
-    private class Grant(val id: Long, val peer: String, val session: String, val token: MediaProjection) {
+class SharedPlaybackCapture internal constructor(private val context: Context, private val volumeChanged: () -> Unit,
+                                                private val changed: () -> Unit) {
+    private class Grant(val id: Long, val peer: String, val session: String, val token: MediaProjection,
+                        val volume: CaptureSendVolume) {
         var source: PlaybackCaptureSource? = null
         var deviceMedia = false
         var needsAudioScope = false
@@ -44,7 +46,15 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
     }
     private var listeningForPackage = false
     private val expire = Runnable { if (grant?.reader == null) stop() }
-    val state get() = grant?.let { SharedPlaybackState(it.app, it.peer, it.reader != null, it.needsAudioScope, it.id, it.ready) }
+    val state get() = grant?.let { SharedPlaybackState(it.app, it.peer, it.reader != null, it.needsAudioScope, it.id,
+        it.ready, it.volume.requestedPercent, it.volume.sentPercent) }
+
+    fun setVolume(id: Long, percent: Int): Boolean {
+        val g = grant?.takeIf { it.id == id && it.ready } ?: return false
+        if (percent !in 0..100) return false
+        g.volume.request(percent)
+        return true
+    }
     fun belongsTo(id: Long, session: String) = grant?.let { it.id == id && it.session == session } == true
     fun granted(session: String, peer: String) = grant?.let { it.ready && it.peer == peer && it.session == session } == true
     fun capability(deviceMedia: Boolean): CapabilityEntry = grant?.takeIf { it.ready && it.deviceMedia == deviceMedia }?.let {
@@ -73,7 +83,9 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
             val token = context.getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data)
                 ?: throw IllegalStateException("projection_refused")
             projection = token
-            val next = Grant(++generation, peer, session, token)
+            val id = ++generation
+            val volume = CaptureSendVolume { main.post { if (grant?.id == id) volumeChanged() } }
+            val next = Grant(id, peer, session, token, volume)
             next.callback = object : MediaProjection.Callback() {
                 override fun onStop() { if (grant === next) stop() }
             }
@@ -164,6 +176,7 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
             check(audio.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             val reader = object : PlaybackCapture {
                 private val closed = AtomicBoolean()
+                override val sendVolume = g.volume
                 override fun read(buffer: ByteArray, offset: Int, count: Int): Int =
                     if (closed.get()) -1 else audio.read(buffer, offset, count, AudioRecord.READ_BLOCKING)
                 override fun close() {

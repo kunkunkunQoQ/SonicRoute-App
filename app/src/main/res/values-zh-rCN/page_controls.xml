@@ -1,0 +1,8 @@
+<resources>
+    <string name="volume_automation">音量自动化</string>
+    <string name="rule_output_volume">媒体音量 %1$d%%</string>
+    <string name="pc_no_paired_computer">还没有配对电脑</string>
+    <string name="preview_output_playing">正在用%1$s试听</string>
+    <string name="preview_output_mismatch">选择了%1$s，实际从%2$s播放。</string>
+    <string name="preview_failed">试听失败，请检查输出设备后重试。</string>
+</resources>

@@ -2,7 +2,7 @@
 
 [![适用系统为 Android 10 及以上](https://img.shields.io/badge/Android-10%2B-337A4B?logo=android&logoColor=white)](#install) [![开源许可证为 GPL 第 3 版](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-GPL--3.0-326DA8)](LICENSE)
 
-**耳机连在电脑上，也能用它听手机里的音乐。** SonicRoute 还可以把电脑声音送到手机，或把手机画面投到电脑。离开电脑后，你仍可在手机上调节媒体音量，设置耳机接入或断开时的音量。
+**在声音首页点一下，就能让一个应用用蓝牙耳机，其他应用继续从原设备播放。** 单应用切换需要手机的音频路由权限。你也可以把手机音乐送到电脑、用手机听电脑声音，或把手机画面投到电脑。
 
 [安装安卓版](#install) · [第一次连接电脑](#pair) · [常见问题](#faq) · [SonicRoute 电脑版](https://github.com/kunkunkunQoQ/SonicRoute)
 
@@ -53,23 +53,35 @@
 
 | 想做什么 | 在哪里操作 |
 | --- | --- |
-| 用电脑耳机听手机音乐 | 手机「电脑 → 在电脑播放手机声音」。确认共享后，电脑自动沿用已选的可用输出，首次使用系统默认输出。想换耳机或音箱时再到 Windows 切换。手机会继续播放。 |
+| 用电脑耳机听手机音乐 | 点「电脑 → 在电脑播放手机声音」。确认共享后，电脑自动播放。手机上的「发送音量」可单独调节电脑收到的声音。 |
 | 用手机听电脑声音 | 配对后，在手机点「电脑 → 在手机播放电脑声音」就开始收听。只有一台电脑在线时会自动选中它，再点一次即可停止。 |
 | 把手机画面投到电脑 | 在手机「电脑」页点「共享应用画面或整个屏幕」，按系统提示选择内容。Android 10 至 13 的按钮叫「共享整个屏幕」。也可从 Windows 的手机设备行发起投屏。 |
 | 把常用应用放到首页 | 在「声音 → 快捷应用」点「添加」，按名称或包名搜索。点已添加的应用可展开输出选项，也可从该行打开应用或移除快捷入口。 |
-| 让一个应用单独用手机的蓝牙耳机或扬声器 | 在「声音」顶部选择已授权的 Shizuku 或直接 Root。展开快捷应用，点已连接的耳机或扬声器。手机读回实际输出后才点亮设备。临时使用的应用也可从「应用输出」进入。 |
-| 让同一个应用同时在两个设备播放 | 在应用输出的「更多选项」中点「同时播放到其他设备」，选择第二个输出。如果刚才的切换未生效，也可直接点「同时在…播放」。原设备会继续播放，点「停止同时播放」即可结束。需要应用允许捕获且系统支持。[本机输出说明](docs/native-app-routing.md) |
-| 拔下耳机后自动调低音量 | 在「设置 → 自动化」添加规则，例如为「有线耳机断开」设置 20% 媒体音量。SonicRoute 在手机上运行时就能执行这条规则。 |
+| 让一个应用单独用手机的蓝牙耳机或扬声器 | 在「声音」顶部选择有路由权限的 Shizuku 或直接 Root。展开正在播放的快捷应用，点耳机。勾选表示已经读回该应用的实际输出。想让其余应用走扬声器，先把系统媒体输出设为手机扬声器。 |
+| 让一个应用同时在两个设备播放 | 展开快捷应用，直接点「同时播放」。如果按钮已显示耳机名称，点一下就开始。有多个可选输出时再选设备。在原处就能调整「捕获音量」、静音或停止。临时使用的应用也可从「应用输出」操作。需要来源允许捕获且系统支持。[本机输出说明](docs/native-app-routing.md) |
+| 拔下耳机后自动调低音量 | 在「设置 → 音量自动化」添加规则，例如为「有线耳机断开」设置 20% 媒体音量。点规则可编辑，旁边的开关能暂停或恢复。 |
+
+<details>
+<summary>查看首页同时播放和音量调节</summary>
+
+<p>
+  <a href="docs/images/simultaneous-start.png"><img src="docs/images/simultaneous-start.png" width="230" align="top" alt="在应用的输出设备下直接点同时播放到已连接的蓝牙设备"></a>
+  <a href="docs/images/simultaneous-volume.png"><img src="docs/images/simultaneous-volume.png" width="230" align="top" alt="同一应用行内调整蓝牙端捕获音量，或停止同时播放"></a>
+</p>
+
+Android 15 模拟器连接独立 A2DP 接收端的实际界面。接收端验证了音量变化，原应用同时在扬声器播放。
+
+</details>
 
 <details>
 <summary>查看声音首页和设置</summary>
 
 <p>
-  <a href="docs/images/home-quick-apps.png"><img src="docs/images/home-quick-apps.png" width="230" align="top" alt="声音首页顶部的四种权限方式，已固定的测试音源实际使用手机扬声器"></a>
+  <a href="docs/images/home-quick-apps.png"><img src="docs/images/home-quick-apps.png" width="230" align="top" alt="声音首页，已固定的测试音源选择了蓝牙输出，手机媒体总输出为扬声器"></a>
   <a href="docs/images/settings.png"><img src="docs/images/settings.png" width="230" align="top" alt="设置页直接提供主题、语言、自动化和播放开关"></a>
 </p>
 
-两图来自 Android 10 模拟器。左图中，独立测试应用正在播放，Shizuku Root 已确认它使用扬声器。
+左图来自 Android 15 模拟器。已固定的独立音源正在从蓝牙耳机播放，系统媒体输出仍为扬声器。右图为 Android 10 模拟器的设置页。
 
 </details>
 
@@ -78,7 +90,7 @@
 
 <p>
   <a href="docs/images/audio-devices.png"><img src="docs/images/audio-devices.png" width="230" align="top" alt="音频设备页显示当前输出、可试听的手机扬声器以及蓝牙设备入口"></a>
-  <a href="docs/images/volume-rules.png"><img src="docs/images/volume-rules.png" width="230" align="top" alt="自动化页中，蓝牙音频设备断开时将媒体音量设为百分之二十的规则已启用"></a>
+  <a href="docs/images/volume-rules.png"><img src="docs/images/volume-rules.png" width="230" align="top" alt="音量自动化页中，蓝牙设备接入时设为百分之三十三媒体音量，右侧开关可暂停规则"></a>
 </p>
 
 </details>
@@ -93,7 +105,7 @@
 
 **为什么点「在电脑播放手机声音」会出现系统投屏窗口？** Android 的播放捕获使用系统投屏授权。Android 10 至 13 提供整屏选项，Android 14 及以上还可提供单应用选项。如果系统没有告诉 SonicRoute 你选中了哪个应用，手机会再让你指定声音来源，也可以选择共享所有可录制的媒体声音。部分播放器会禁止录制其声音。[声音共享说明](docs/media-transport.md)
 
-**可以单独调低某个手机应用的音量吗？** 首页上方的滑块调节手机媒体音量。应用同时播放到第二个设备并确认成功后，该应用行会显示专属滑块，可调节附加输出，点图标可以静音和恢复。原应用在手机或耳机上的音量可由支持「声音助手」的小米系统调节，快捷应用行提供系统设置入口。[应用输出与独立音量](docs/native-app-routing.md)
+**哪个音量滑块管哪一路声音？** 首页顶部调节手机媒体音量。「捕获音量」只调节该应用在第二个本地设备上的声音。「电脑」页的「发送音量」只调节共享给电脑的声音。单应用原生输出的独立音量取决于手机系统，支持「声音助手」的小米提供相应设置入口。[应用输出与独立音量](docs/native-app-routing.md)
 
 ## 📚 文档与反馈
 

@@ -40,6 +40,7 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
         try {
             val copy = args.getString("operation") == "local-copy"
             val scenario = args.getString("scenario") ?: "allow"
+            val homeRoute = scenario in homeRouteScenarios || scenario == "home_copy"
             val pkg = if (copy) instrument.context.packageName else requireNotNull(args.getString("player")).also {
                 require(it in setOf("bin.mt.plus", "cn.wenyu.bodian"))
             }
@@ -87,13 +88,13 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
             check(await(20_000) { ui { runtime.currentSnapshot().permissions.let { it.active == backend && it.backends[backend]?.status == BackendStatus.READY } } })
             stage = "catalog"
             check(ui { runtime.currentSnapshot().audio.catalogState == org.sonicroute.platform.LauncherCatalogState.IDLE })
-            if (!copy || scenario != "home_output") {
+            if (!copy || !homeRoute) {
                 ui { press(R.id.native_app_route) }
                 check(await(8000) { ui { runtime.currentSnapshot().audio.appCatalog.entries.any { it.packageName == pkg } } })
             }
             if (copy) {
                 stage = "local-copy"
-                val evidence = args.getString("evidence")?.takeIf { scenario == "home_output" }?.let { PhoneUiEvidence(instrument, it) }
+                val evidence = args.getString("evidence")?.takeIf { homeRoute || scenario == "allow" }?.let { PhoneUiEvidence(instrument, it) }
                 LocalCopyInterop(instrument, runtime, activity, evidence).run(scenario, pkg, targetId, result)
                 result.putString("interop", "passed")
                 return
@@ -120,7 +121,10 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
         } catch (e: Exception) {
             val problem = e.cause ?: e
             result.putString("interop", "failed-$stage-${problem.javaClass.simpleName}")
-            if (stage == "local-copy") result.putString("copyFailure", problem.message?.take(160))
+            if (stage == "local-copy") {
+                val origin = problem.stackTrace.firstOrNull { it.className.startsWith("org.sonicroute") }
+                result.putString("copyFailure", "${problem.message?.take(120)} at ${origin?.fileName}:${origin?.lineNumber}")
+            }
         } finally {
             runCatching { cleanup?.invoke() }.onFailure { result.putString("interop", "cleanup-failed") }
             page?.let { a -> ui { a.finish() } }

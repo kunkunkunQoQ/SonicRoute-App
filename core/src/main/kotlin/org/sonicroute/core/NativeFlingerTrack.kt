@@ -2,6 +2,8 @@ package org.sonicroute.core
 
 import java.io.Reader
 
+data class NativeAudioSession(val uid: Int, val session: Int)
+
 /** One platform track from a known playback-thread table. Other UIDs and unrelated sessions are dropped. */
 data class NativeFlingerTrack(val streamType: Int, val usage: Int, val physicalOutputs: Set<String>, val port: Int, val active: Boolean) {
     companion object {
@@ -42,11 +44,11 @@ data class NativeFlingerTrack(val streamType: Int, val usage: Int, val physicalO
             parse(lines)
         } catch (_: DumpLimit) { fallback }
 
-        fun read(reader: Reader, uid: Int, sessions: Set<Int>, includeInactive: Boolean = false): Map<Int, List<NativeFlingerTrack>> =
-            bounded(reader, emptyMap()) { lines -> read(lines, uid, sessions, includeInactive) }
+        fun read(reader: Reader, sessions: Set<NativeAudioSession>, includeInactive: Boolean = false): Map<NativeAudioSession, List<NativeFlingerTrack>> =
+            bounded(reader, emptyMap()) { lines -> read(lines, sessions, includeInactive) }
 
-        fun read(lines: Sequence<String>, uid: Int, sessions: Set<Int>, includeInactive: Boolean = false): Map<Int, List<NativeFlingerTrack>> {
-            val found = mutableMapOf<Int, MutableList<NativeFlingerTrack>>()
+        fun read(lines: Sequence<String>, sessions: Set<NativeAudioSession>, includeInactive: Boolean = false): Map<NativeAudioSession, List<NativeFlingerTrack>> {
+            val found = mutableMapOf<NativeAudioSession, MutableList<NativeFlingerTrack>>()
             var output = false
             var running = false
             var table = false
@@ -68,8 +70,9 @@ data class NativeFlingerTrack(val streamType: Int, val usage: Int, val physicalO
                         val cols = row.matchEntire(line)
                         if (cols == null) { table = false; continue }
                         val active = running && cols.groupValues[1] == "yes"
-                        if ((!active && !includeInactive) || cols.groupValues[2].toIntOrNull() != uid) continue
-                        val session = cols.groupValues[3].toIntOrNull() ?: continue
+                        if (!active && !includeInactive) continue
+                        val uid = cols.groupValues[2].toIntOrNull() ?: continue
+                        val session = NativeAudioSession(uid, cols.groupValues[3].toIntOrNull() ?: continue)
                         if (session !in sessions) continue
                         val fields = cols.groupValues[4].split(whitespace, 10)
                         val port = fields.firstOrNull()?.toIntOrNull()?.takeIf { it > 0 } ?: return emptyMap()
@@ -91,9 +94,9 @@ object NativePolicyTrack {
     private val client = Regex("""^(?:\d+\.\s*)?Port ID:\s*(\d+);\s*Session ID:\s*(\d+);\s*uid\s*[:=]?\s*(\d+)\s*;\s*(?:State:\s*)?(Active|Inactive)\b.*$""", RegexOption.IGNORE_CASE)
     private val devices = Regex("""\bAUDIO_DEVICE_OUT_[A-Z0-9_]+\b""")
 
-    fun read(reader: Reader, uid: Int, sessions: Set<Int>): Map<Pair<Int, Int>, Set<String>> =
+    fun read(reader: Reader, sessions: Set<NativeAudioSession>): Map<Pair<NativeAudioSession, Int>, Set<String>> =
         NativeFlingerTrack.bounded(reader, emptyMap()) { lines ->
-            val found = mutableMapOf<Pair<Int, Int>, Set<String>>()
+            val found = mutableMapOf<Pair<NativeAudioSession, Int>, Set<String>>()
             var ports = emptySet<String>()
             var inOutput = false
             for (raw in lines) {
@@ -104,10 +107,10 @@ object NativePolicyTrack {
                     inOutput && line.startsWith("Devices:") -> ports = devices.findAll(line).map { it.value }.toSet()
                     inOutput && ports.isNotEmpty() -> {
                         val match = client.matchEntire(line) ?: continue
-                        val session = match.groupValues[2].toIntOrNull() ?: continue
+                        val uid = match.groupValues[3].toIntOrNull() ?: continue
+                        val session = NativeAudioSession(uid, match.groupValues[2].toIntOrNull() ?: continue)
                         val port = match.groupValues[1].toIntOrNull() ?: continue
-                        if (session !in sessions || match.groupValues[3].toIntOrNull() != uid ||
-                            !match.groupValues[4].equals("Active", ignoreCase = true)) continue
+                        if (session !in sessions || !match.groupValues[4].equals("Active", ignoreCase = true)) continue
                         val key = session to port
                         found[key] = found[key].orEmpty() + ports
                     }

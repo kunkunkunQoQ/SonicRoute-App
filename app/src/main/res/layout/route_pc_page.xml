@@ -68,8 +68,8 @@
 
     <LinearLayout
         android:id="@+id/pc_sharing_actions"
-        style="@style/SonicRoute.Column"
-        android:layout_marginTop="6dp"
+        style="@style/SonicRoute.ListGroup"
+        android:layout_marginTop="10dp"
         android:visibility="gone">
 
         <Button
@@ -82,6 +82,7 @@
         <TextView
             android:id="@+id/share_screen_status"
             style="@style/SonicRoute.Body"
+            android:layout_marginHorizontal="12dp"
             android:accessibilityLiveRegion="polite"
             android:visibility="gone" />
 
@@ -95,19 +96,45 @@
         <TextView
             android:id="@+id/capture_playback_status"
             style="@style/SonicRoute.Body"
+            android:layout_marginHorizontal="12dp"
             android:accessibilityLiveRegion="polite"
             android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/capture_volume_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="12dp"
+            android:visibility="gone">
+
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView style="@style/SonicRoute.Body" android:layout_width="0dp" android:layout_weight="1"
+                    android:labelFor="@id/capture_volume_slider" android:text="@string/capture_send_volume" />
+                <TextView android:id="@+id/capture_volume_value" style="@style/SonicRoute.Body"
+                    android:layout_width="wrap_content" android:layout_marginStart="8dp" />
+            </LinearLayout>
+
+            <SeekBar
+                android:id="@+id/capture_volume_slider"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/touch_min_height"
+                android:max="100"
+                android:saveEnabled="false" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/listen_pc_audio"
             style="@style/SonicRoute.BackendButton"
-            android:drawableStart="@drawable/ic_music"
+            android:drawableStart="@drawable/ic_headphones"
             android:drawableEnd="@drawable/ic_next"
             android:text="@string/pc_listen_action" />
 
         <TextView
             android:id="@+id/listen_pc_audio_status"
             style="@style/SonicRoute.Body"
+            android:layout_marginHorizontal="12dp"
             android:accessibilityLiveRegion="polite"
             android:visibility="gone" />
     </LinearLayout>

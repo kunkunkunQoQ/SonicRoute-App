@@ -17,7 +17,8 @@
 
     <LinearLayout
         android:id="@+id/rule_list"
-        style="@style/SonicRoute.Column"
+        style="@style/SonicRoute.ListGroup"
+        android:orientation="vertical"
         android:layout_marginTop="8dp" />
 
     <TextView

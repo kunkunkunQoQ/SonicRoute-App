@@ -1,0 +1,9 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="horizontal" android:gravity="center_vertical">
+    <Button android:id="@+id/edit_volume_rule" style="@style/SonicRoute.BackendButton"
+        android:layout_width="0dp" android:layout_weight="1" />
+    <Switch android:id="@+id/enable_volume_rule" style="@style/SonicRoute.Switch"
+        android:layout_width="wrap_content" android:minWidth="48dp" android:layout_marginEnd="10dp"
+        android:saveEnabled="false" />
+</LinearLayout>

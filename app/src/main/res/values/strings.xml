@@ -46,10 +46,6 @@
     <string name="action_unmute_track">Unmute test tone</string>
     <string name="routed_starting">Checking the output for %1$s…</string>
     <string name="routed_stopping">Stopping the test tone…</string>
-    <string name="routed_error">Playback error [%1$s]: %2$s</string>
-    <string name="routed_playing">Selected · %1$s\nPlaying on · %2$s\n%3$s</string>
-    <string name="verdict_verified">Verified</string>
-    <string name="verdict_mismatch">Mismatch</string>
     <string name="system_volume_fixed">This device has a fixed media volume.</string>
     <string name="system_volume_dnd">%1$d%% · Android restricted the last change</string>
     <string name="track_gain_label">Test tone volume · %1$d%%</string>
@@ -60,7 +56,6 @@
     <string name="app_catalog_failed">Apps could not be loaded. Close and reopen this list to try again.</string>
     <string name="app_catalog_empty">No eligible apps are available.</string>
     <string name="nav_audio">Audio</string>
-    <string name="nav_rules">Rules</string>
     <string name="nav_pc">Computer</string>
     <string name="nav_settings">Settings</string>
     <string name="system_volume_title">Phone media volume</string>
@@ -89,14 +84,8 @@
     <string name="media_permission_title">Media player controls</string>
     <string name="settings_unavailable">Android could not open these settings.</string>
     <string name="rule_add">Add rule</string>
-    <string name="rule_edit">Edit rule</string>
     <string name="rule_remove">Delete rule</string>
     <string name="rule_save">Save</string>
-    <string name="rule_enable">Enable</string>
-    <string name="rule_disable">Pause</string>
-    <string name="rule_enabled">Enabled</string>
-    <string name="rule_paused">Paused</string>
-    <string name="rule_summary">%1$s · %2$d%% · %3$s</string>
     <string name="rule_history">%1$s · %2$s</string>
     <string name="rule_event">When this happens</string>
     <string name="rule_level">Set phone media volume to %1$d%%</string>

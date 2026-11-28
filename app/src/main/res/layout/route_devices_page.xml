@@ -2,28 +2,28 @@
     android:id="@+id/panel_devices" style="@style/SonicRoute.Column" android:visibility="gone">
     <TextView android:id="@+id/device_actual_output" style="@style/SonicRoute.Body"
         android:layout_marginTop="0dp" />
-    <TextView style="@style/SonicRoute.Heading" android:text="@string/device_output_title"
-        android:layout_marginTop="14dp" />
-    <LinearLayout android:id="@+id/outputs_container" style="@style/SonicRoute.Column" />
-    <org.sonicroute.app.ActionStrip android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginTop="8dp">
-        <Button android:id="@+id/btn_play_toggle" style="@style/SonicRoute.Primary" android:text="@string/action_play_tone" />
-        <Button android:id="@+id/preview_options" style="@style/SonicRoute.ActionButton"
-            android:text="@string/preview_options_label" android:drawableEnd="@drawable/ic_next" />
-    </org.sonicroute.app.ActionStrip>
-    <TextView android:id="@+id/routed_readback" style="@style/SonicRoute.Body"
-        android:accessibilityLiveRegion="polite" android:visibility="gone" />
-    <LinearLayout android:id="@+id/preview_controls" style="@style/SonicRoute.Column" android:visibility="gone">
-        <TextView android:id="@+id/track_gain_label" style="@style/SonicRoute.Body"
-            android:labelFor="@id/track_gain_slider" android:text="@string/preview_gain" />
-        <SeekBar android:id="@+id/track_gain_slider" android:layout_width="match_parent"
-            android:layout_height="@dimen/touch_min_height" android:max="100" android:saveEnabled="false"
-            android:contentDescription="@string/preview_gain" />
-        <Button android:id="@+id/btn_mute_track" style="@style/SonicRoute.ActionButton" android:text="@string/action_mute_track" />
+    <TextView style="@style/SonicRoute.Heading" android:text="@string/device_output_title" android:layout_marginTop="12dp" />
+    <LinearLayout style="@style/SonicRoute.ListGroup">
+        <LinearLayout android:id="@+id/outputs_container" style="@style/SonicRoute.Column" />
+        <org.sonicroute.app.ActionStrip android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginHorizontal="6dp" android:layout_marginVertical="4dp">
+            <Button android:id="@+id/btn_play_toggle" style="@style/SonicRoute.Primary" android:text="@string/action_play_tone" />
+            <Button android:id="@+id/preview_options" style="@style/SonicRoute.ActionButton"
+                android:text="@string/preview_options_label" android:drawableEnd="@drawable/ic_next" />
+        </org.sonicroute.app.ActionStrip>
+        <TextView android:id="@+id/routed_readback" style="@style/SonicRoute.Body" android:layout_marginHorizontal="10dp"
+            android:accessibilityLiveRegion="polite" android:visibility="gone" />
+        <LinearLayout android:id="@+id/preview_controls" style="@style/SonicRoute.Column" android:paddingHorizontal="10dp" android:visibility="gone">
+            <TextView android:id="@+id/track_gain_label" style="@style/SonicRoute.Body"
+                android:labelFor="@id/track_gain_slider" android:text="@string/preview_gain" />
+            <SeekBar android:id="@+id/track_gain_slider" android:layout_width="match_parent"
+                android:layout_height="@dimen/touch_min_height" android:max="100" android:saveEnabled="false"
+                android:contentDescription="@string/preview_gain" />
+            <Button android:id="@+id/btn_mute_track" style="@style/SonicRoute.ActionButton" android:text="@string/action_mute_track" />
+        </LinearLayout>
     </LinearLayout>
-    <View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginVertical="12dp"
-        android:background="@color/sonic_line" android:importantForAccessibility="no" />
     <Button android:id="@+id/bluetooth_options" style="@style/SonicRoute.BackendButton"
+        android:layout_marginTop="10dp" android:drawableStart="@drawable/ic_bt"
         android:text="@string/audio_bluetooth_devices" android:drawableEnd="@drawable/ic_next" />
     <LinearLayout android:id="@+id/bluetooth_controls" style="@style/SonicRoute.Column" android:visibility="gone">
         <TextView android:id="@+id/bluetooth_status" style="@style/SonicRoute.Body" />

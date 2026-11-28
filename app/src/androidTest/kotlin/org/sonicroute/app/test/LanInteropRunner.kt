@@ -457,6 +457,11 @@ class LanInteropRunner : Instrumentation() {
                 }
                 if (now && args.getString("pcListenFixture") == "yes" && (!liveFrames || pairedFrameSaved) && !result.containsKey("pc_listen"))
                     result.putString("pc_listen", PcListeningInterop(this, page, runtime, run, pin, ::status).run())
+                if (now && args.getString("sendVolumeTest") == "yes" && !result.containsKey("send_volume")) {
+                    stage = "send-volume"
+                    CaptureSendVolumeInterop(this).run(page, runtime, pin, run, ::status)
+                    result.putString("send_volume", "passed")
+                }
                 if (completed.exists()) break
                 if (now && idleMarker.isFile) {
                     idleMarker.delete()

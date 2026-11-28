@@ -21,26 +21,26 @@ internal fun checkLegacyPolicyPlayback() {
     val repeated = "Outputs dump:\n$descriptor$foreign\n$inactive\n$active\n AudioTrack active (stream) clients:\n$active"
     val inputs = "\nInputs dump:\n$descriptor" + active.replace("Port Id: 9", "Port Id: 77")
     val track = LegacyPolicyPlayback.Track(17, 1, setOf(speaker), true)
-    check(LegacyPolicyPlayback.read((repeated + inputs).reader(), uid) == mapOf(9 to track))
-    check(LegacyPolicyPlayback.read((repeated + inputs).reader(), uid, includeInactive = true) ==
+    check(LegacyPolicyPlayback.read((repeated + inputs).reader(), setOf(uid, 10119)) ==
+        mapOf(uid to mapOf(9 to track), 10119 to mapOf(30 to track)))
+    check(LegacyPolicyPlayback.read((repeated + inputs).reader(), setOf(uid), includeInactive = true)[uid] ==
         mapOf(9 to track, 8 to track.copy(active = false)))
-    check(LegacyPolicyPlayback.read((repeated + inputs).reader(), 10119) == mapOf(30 to track))
 
     val external = "\n- Output 22 dump:\n Devices: {type:0x80,@:${bluetooth.address}}\n AudioTrack Clients:\n"
-    val echoed = LegacyPolicyPlayback.read((repeated + external + active + inputs).reader(), uid)
+    val echoed = LegacyPolicyPlayback.read((repeated + external + active + inputs).reader(), setOf(uid)).getValue(uid)
     check(echoed == mapOf(9 to track.copy(devices = setOf(speaker, bluetooth))))
     val physicalIds = mapOf(speaker to 3, bluetooth to 22)
     val outputs = echoed.mapValues { (_, row) -> row.devices.map(physicalIds::getValue).toSet() }
     val route = NativeAppRouteEvidence(mapOf(9 to setOf(3)), 22)
     check(!route.isOnTarget(outputs))
     val conflict = active.replace("Session Id: 17", "Session Id: 18")
-    check(LegacyPolicyPlayback.read((repeated + external + conflict).reader(), uid).isEmpty())
+    check(LegacyPolicyPlayback.read((repeated + external + conflict).reader(), setOf(uid)).isEmpty())
     val unknown = "\n- Output 22 dump:\n Devices: {}\n AudioTrack Clients:\n$active"
-    check(LegacyPolicyPlayback.read((repeated + unknown).reader(), uid)[9]?.devices.isNullOrEmpty())
+    check(LegacyPolicyPlayback.read((repeated + unknown).reader(), setOf(uid))[uid]?.get(9)?.devices.isNullOrEmpty())
 
     for (deny in listOf("0xc00", "0x1800")) {
         val blocked = active.replace("Flags: 0x800 Tags:", "Flags: $deny Tags: Flags: 0x800")
-        val evidence = LegacyPolicyPlayback.read((repeated + external + blocked).reader(), uid)
+        val evidence = LegacyPolicyPlayback.read((repeated + external + blocked).reader(), setOf(uid)).getValue(uid)
         check(evidence[9]?.captureAllowed == false)
     }
 }

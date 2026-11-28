@@ -100,7 +100,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     private val sharingSettings = appContext.getSharedPreferences("media_sharing", Context.MODE_PRIVATE)
     private val keyguard = appContext.getSystemService(android.app.KeyguardManager::class.java)
     private var sharingWindow: java.lang.ref.WeakReference<android.view.View>? = null
-    private val sharedCapture = SharedPlaybackCapture(appContext) {
+    private val sharedCapture = SharedPlaybackCapture(appContext, ::publish) {
         onLocalCapabilitiesObserved(lastLocalCapabilities)
         refreshNotificationIfRunning()
         publish()
@@ -200,6 +200,8 @@ class SonicRouteRuntime private constructor(context: Context) {
         return sharedCapture.chooseAudioScope(id, target)
     }
     fun stopSharingPlayback() = sharedCapture.stop()
+    fun setPlaybackSharingVolume(id: Long, percent: Int): Boolean =
+        lifecycleMachine.snapshot().uiAttached && sharedCapture.setVolume(id, percent)
     fun shareScreen(session: String, peer: String, result: Int, data: android.content.Intent, width: Int, height: Int, dpi: Int) =
         lanController.uniqueSessionForPeer(peer) == session && lanController.hasTrustedSession(session) &&
             sharedScreen.begin(session, peer, result, data, width, height, dpi)

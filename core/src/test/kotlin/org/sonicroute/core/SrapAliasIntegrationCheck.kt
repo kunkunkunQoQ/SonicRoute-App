@@ -28,8 +28,9 @@ fun main(args: Array<String>) {
     val windows = createEcIdentity("Alias Windows fixture")
     val other = createEcIdentity("Alias second Windows fixture")
     checkTrustStore(windows.asPeer("Computer A"), other.asPeer("Computer B"))
-    checkDeadlines(android, windows.asPeer("Computer A"))
     AliasFixture(android, windows, other).run()
+    // Exercise the short real-time deadlines after the fixture has initialized the JVM TLS provider.
+    checkDeadlines(android, windows.asPeer("Computer A"))
     println("SRAP alias checks passed: fixed transcripts, strict invitations, durable revocation, consent and proof deadlines, loopback mTLS, cancellation, teardown and admission.")
 }
 
@@ -107,19 +108,21 @@ private val params = StrictJson.obj(
 
 private fun checkDeadlines(android: SrapServerIdentity, peer: TrustedPeer) {
     val responses = LinkedBlockingQueue<OperationResult<JsonObject>>()
-    val changes = LinkedBlockingQueue<Unit>()
-    val binding = SrapAliasBinding(android, "fixture", { changes.offer(Unit) }, consentMs = 180, proofMs = 450)
+    val proofMs = 3_000
+    val binding = SrapAliasBinding(android, "fixture", {}, consentMs = 1_000, proofMs = proofMs.toLong())
     val parent = SrapAliasBinding.Parent(SrapCrypto.randomSessionId(), id(), 0, peer,
         checkAccess = { null }, respond = { responses.offer(it) }, sendProof = { error("proof without a valid signature") })
     check(binding.begin(parent, params) == null)
-    check((responses.poll(4, TimeUnit.SECONDS) as OperationResult.Failure).error == ProtocolError.TIMEOUT)
+    val expired = responses.poll(5, TimeUnit.SECONDS) as? OperationResult.Failure
+    check(expired?.error == ProtocolError.TIMEOUT) { "Expected an unattended consent timeout, got $expired" }
     check(binding.prompt() == null)
     check(binding.begin(parent, params) == null)
     binding.decide(binding.prompt()!!.confirmationId, true)
-    val result = (responses.poll(4, TimeUnit.SECONDS) as OperationResult.Done).value
-    val port = SrapCodec.requiredInt(result, "port")
+    val approved = responses.poll(5, TimeUnit.SECONDS)
+    check(approved is OperationResult.Done) { "Expected a proof endpoint after consent, got $approved" }
+    val port = SrapCodec.requiredInt(approved.value, "port")
     Socket(loopback, port).use { raw ->
-        raw.soTimeout = 3000
+        raw.soTimeout = proofMs + 3_000
         checkTcpClosed(raw)
     }
     check(binding.prompt() == null)

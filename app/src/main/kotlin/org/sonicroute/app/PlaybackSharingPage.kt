@@ -17,9 +17,15 @@ import org.sonicroute.platform.SharedPlaybackState
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 
-internal class PlaybackSharingPage(private val page: Activity, private val runtime: SonicRouteRuntime, saved: Bundle?) {
+internal class PlaybackSharingPage(private val page: Activity, private val runtime: SonicRouteRuntime, saved: Bundle?,
+                                  private val peerNames: PairedComputerNames) {
     private val button = page.findViewById<Button>(R.id.capture_playback)
     private val status = page.findViewById<TextView>(R.id.capture_playback_status)
+    private val volume: ConfirmedVolumeSlider<Long> = ConfirmedVolumeSlider(page.findViewById(R.id.capture_volume_row),
+        page.findViewById(R.id.capture_volume_slider), page.findViewById(R.id.capture_volume_value)) { grantId, percent ->
+        runtime.setPlaybackSharingVolume(grantId, percent)
+        renderVolume(runtime.currentSnapshot().playbackSharing)
+    }
     private var peer = saved?.getString("capturePeer")
     private var session = saved?.getString("captureSession")
     private var picker: AlertDialog? = null
@@ -32,17 +38,17 @@ internal class PlaybackSharingPage(private val page: Activity, private val runti
                 snap.playbackSharing?.needsAudioScope == true && canChoose(snap) -> showScope(snap, snap.playbackSharing!!)
                 snap.playbackSharing != null -> runtime.stopSharingPlayback()
                 session == null && snap.screenSharing == null ->
-                    picker = chooseProjectionPeer(page, runtime, snap, R.string.capture_peer, R.string.capture_description, ::request)
+                    picker = chooseProjectionPeer(page, runtime, snap, peerNames, R.string.capture_peer, R.string.capture_description, ::request)
             }
         }
     }
 
     fun render(snap: SonicRouteRuntimeSnapshot) {
         val sharing = snap.playbackSharing
+        renderVolume(sharing)
         if (dialogGrant != null && dialogGrant != sharing?.grantId) dismissPicker()
         val detail = sharing?.let {
-            val target = snap.lan.trustedPeers.firstOrNull { peer -> peer.fingerprintSha256 == sharing.peer }?.displayName
-                ?: sharing.peer.take(12)
+            val target = peerNames.label(snap.lan, sharing.peer)
             val app = it.app?.let { name -> snap.audio.appCatalog.entries.find { entry -> entry.packageName == name }?.label ?: name }
             when {
                 it.needsAudioScope -> page.getString(if (canChoose(snap)) R.string.capture_scope_needed else R.string.app_catalog_loading)
@@ -57,6 +63,12 @@ internal class PlaybackSharingPage(private val page: Activity, private val runti
             button.setText(R.string.capture_scope_action)
             if (page.hasWindowFocus() && picker == null) showScope(snap, sharing)
         } else button.setText(if (sharing == null) R.string.capture_title else R.string.capture_stop)
+    }
+
+    private fun renderVolume(sharing: SharedPlaybackState?) {
+        val active = sharing?.takeIf { it.ready }
+        volume.bind(active?.grantId, page.getString(R.string.capture_send_volume), active?.sentVolume,
+            active?.requestedVolume, pending = active != null && active.sentVolume != active.requestedVolume)
     }
 
     fun request(pin: String, sid: String) {

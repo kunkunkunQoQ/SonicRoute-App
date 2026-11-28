@@ -14,6 +14,9 @@
 | 手机把一个应用同时播放到第二个设备 | 该本机入口需要特权后端 | 检查当前混音许可、源应用捕获策略、目标输出和实际播放进度 | 同左 | 同左，每次会话最长五分钟 |
 | 首页添加、展开、打开或移除快捷应用 | 可用，按本机用户及应用身份保存 | 同左 | 同左 | 同左 |
 | 附加输出的音量与静音 | 需要已确认的本地播放副本 | 播放头确认后可以调节该副本 | 同左 | 同左，受当前会话时限约束 |
+| 发送到电脑的音量 | 确认本次声音共享范围后可在手机调节 0–100%，沿用当前投影授权 | 同普通权限 | 同普通权限 | 同普通权限 |
+
+Android 15 隔离模拟器上，官方 Shizuku Shell（UID 2000）和 Shizuku Root 都通过了双应用扬声器与 A2DP 分流验收。Android 10 的受测 Shell 缺少音频路由权限，界面会说明原因。两台模拟器的普通应用均无权执行系统 `su`。实体小米较早的直接 Root 成功记录和本次测试环境见[验收记录](verified-handoff-20261128.md)。
 
 用户同意全部媒体时会排除 SonicRoute 自身 UID；单应用声音按本次安装包的 UID 和签名绑定。平台或播放器禁止捕获的内容仍受 Android 保护。Android 的系统窗口选择和按 UID 的音频过滤有各自独立的接口。[Android 播放捕获](https://developer.android.com/media/platform/av-capture) · [Android 投影](https://developer.android.com/media/grow/media-projection)
 

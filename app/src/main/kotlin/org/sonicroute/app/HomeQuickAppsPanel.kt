@@ -24,16 +24,17 @@ internal data class HomeQuickAppRow(
     val packageName: String,
     val label: String,
     val app: AppCatalogEntry? = null,
-    val verifiedOutputIds: Set<Int> = emptySet(),
+    val verifiedOutputIds: List<Int> = emptyList(),
     val outputsEnabled: Boolean = true,
-    val defaultEnabled: Boolean = false,
-    val defaultSelected: Boolean = false,
+    val stopLabel: Int? = null,
+    val stopEnabled: Boolean = false,
+    val additionalOutputs: AdditionalOutputs? = null,
+    val copyTarget: LocalCopyTarget? = null,
     val volumePercent: Int? = null,
     val volumePending: Boolean = false,
-    val volumeLabel: String? = null,
     val status: String? = null,
-    val actions: List<Int> = emptyList(),
-    val choosingCopyOutput: Boolean = false
+    val contextAction: Int? = null,
+    val actions: List<Int> = emptyList()
 )
 
 /** Instantiated by the Sound page with its action handlers and shared icon loader. */
@@ -44,8 +45,9 @@ internal class HomeQuickAppsPanel(
     onAdd: () -> Unit,
     private val onExpand: (String?) -> Unit,
     private val onSelectOutput: (AppCatalogEntry, NativeAppOutput?) -> Unit,
-    private val onSetVolume: (AppCatalogEntry, Int) -> Unit,
-    private val onToggleMute: (AppCatalogEntry) -> Unit,
+    private val onCopy: (AppCatalogEntry, AdditionalOutputs) -> Unit,
+    private val onSetVolume: (LocalCopyTarget, Int) -> Unit,
+    private val onToggleMute: (LocalCopyTarget) -> Unit,
     private val onAction: (AppCatalogEntry, Int) -> Unit,
     private val onRemove: (String) -> Unit
 ) : LinearLayout(activity) {
@@ -81,12 +83,7 @@ internal class HomeQuickAppsPanel(
         if (!devicesChanged && previous == rows) return
         if (devicesChanged) {
             devices = outputs
-            val names = outputs.map { activity.nativeOutputName(it) }
-            val counts = names.groupingBy { it }.eachCount()
-            choices = outputs.mapIndexed { index, output ->
-                val name = names[index]
-                output to if (counts[name] == 1) name else activity.getString(R.string.native_route_target, name, output.id)
-            }
+            choices = outputs.zip(activity.nativeOutputLabels(outputs))
         }
         if (previous.size != rows.size || rows.indices.any { rows[it].packageName != previous[it].packageName }) {
             val keep = rows.mapTo(HashSet()) { it.packageName }
@@ -155,19 +152,23 @@ internal class HomeQuickAppsPanel(
         }
     }
 
-    private inner class Item(packageName: String) : SeekBar.OnSeekBarChangeListener {
+    private inner class Item(packageName: String) {
         val view = activity.layoutInflater.inflate(R.layout.home_quick_row, list, false).apply { tag = packageName }
         private val toggle = view.findViewById<Button>(R.id.home_quick_toggle)
         private val icon = view.findViewById<TextView>(R.id.home_quick_icon)
         private val mute = view.findViewById<ImageButton>(R.id.home_quick_mute)
         private val mutedBadge = view.findViewById<View>(R.id.home_quick_muted_badge)
         private val volumeLine = view.findViewById<View>(R.id.home_quick_volume_line)
-        private val slider = view.findViewById<SeekBar>(R.id.home_quick_volume)
-        private val percent = view.findViewById<TextView>(R.id.home_quick_volume_value)
+        private val volume = ConfirmedVolumeSlider(volumeLine, view.findViewById<SeekBar>(R.id.home_quick_volume),
+            view.findViewById(R.id.home_quick_volume_value), onSetVolume)
         private val details = view.findViewById<View>(R.id.home_quick_details)
         private val heading = view.findViewById<TextView>(R.id.home_quick_output_heading)
         private val outputs = view.findViewById<ActionStrip>(R.id.home_quick_outputs)
         private val status = view.findViewById<TextView>(R.id.home_quick_status)
+        private val copy = view.findViewById<Button>(R.id.home_quick_copy)
+        private val stop = view.findViewById<Button>(R.id.home_quick_default)
+        private val contextAction = view.findViewById<Button>(R.id.home_quick_context_action)
+        private val more = view.findViewById<Button>(R.id.home_quick_more)
         private val actions = view.findViewById<ActionStrip>(R.id.home_quick_actions)
         private val remove = view.findViewById<Button>(R.id.home_quick_remove)
         private var model = HomeQuickAppRow(packageName, packageName)
@@ -176,21 +177,28 @@ internal class HomeQuickAppsPanel(
         private var boundRevision = -1L
         private var shownChoices: List<Pair<NativeAppOutput, String>>? = null
         private var shownActions = emptyList<Int>()
-        private var actionAppLabel: String? = null
         private var displayedTitle: String? = null
         private var displayedSubtitle: String? = null
-        private var touching = false
-        private var dragOwner: AppCatalogEntry? = null
-        private val gain: Int? get() = model.volumePercent?.takeIf { model.app != null && it in 0..100 }
+        private var moreExpanded = false
 
         init {
             toggle.setOnClickListener {
                 expandedPackage = if (expandedPackage == packageName) null else packageName
                 onExpand(expandedPackage)
             }
-            mute.setOnClickListener { if (gain != null && !model.volumePending) model.app?.let(onToggleMute) }
+            mute.setOnClickListener { if (model.volumePercent != null && !model.volumePending) model.copyTarget?.let(onToggleMute) }
             remove.setOnClickListener { onRemove(packageName) }
-            slider.setOnSeekBarChangeListener(this)
+            stop.setOnClickListener { model.app?.let { onSelectOutput(it, null) } }
+            copy.setOnClickListener {
+                val options = copy.tag as? AdditionalOutputs ?: return@setOnClickListener
+                model.app?.let { onCopy(it, options) }
+            }
+            contextAction.setOnClickListener { model.contextAction?.let { id -> model.app?.let { onAction(it, id) } } }
+            more.setDisclosureExpanded(actions, false)
+            more.setOnClickListener {
+                moreExpanded = !moreExpanded
+                more.setDisclosureExpanded(actions, moreExpanded)
+            }
             if (Build.VERSION.SDK_INT < 30) toggle.accessibilityDelegate = object : View.AccessibilityDelegate() {
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
@@ -208,8 +216,6 @@ internal class HomeQuickAppsPanel(
         fun bind(next: HomeQuickAppRow, devicesChanged: Boolean) {
             if (rendered && model == next && !devicesChanged) return
             rendered = true
-            val before = model
-            val previousGain = gain
             if (model.app != next.app || next.app == null && icon.compoundDrawablesRelative[0] == null) {
                 boundIcon = null
                 icon.setTag(R.id.app_picker_list, null)
@@ -218,17 +224,15 @@ internal class HomeQuickAppsPanel(
             }
             model = next
             val title = next.label.ifBlank { next.packageName }
-            val volumeName = next.volumeLabel ?: activity.getString(R.string.home_quick_copy_volume)
+            val volumeName = activity.getString(R.string.home_quick_copy_volume)
             val currentOutput = if (next.verifiedOutputIds.isEmpty()) null else choices
                 .filter { it.first.id in next.verifiedOutputIds }.joinToString(" · ") { it.second }.ifEmpty { null }
-            val volumeNameChanged = previousGain == null || before.volumeLabel != next.volumeLabel || displayedTitle != title
+            val copyOutput = next.copyTarget?.let { target -> choices.singleOrNull { it.first.id == target.deviceId }?.second }
+            val volumeLabel = if (copyOutput == null) volumeName else activity.getString(R.string.home_quick_volume_named, volumeName, copyOutput)
             val subtitle = when {
                 next.app == null -> activity.getString(R.string.home_quick_app_unavailable)
-                gain != null && currentOutput != null -> activity.getString(R.string.home_quick_volume_named, volumeName, currentOutput)
-                gain != null -> volumeName
-                currentOutput != null -> currentOutput
-                next.defaultSelected -> activity.getString(R.string.home_quick_system_default)
-                else -> null
+                copyOutput != null -> volumeLabel
+                else -> currentOutput
             }
             if (title != displayedTitle || subtitle != displayedSubtitle) {
                 displayedTitle = title
@@ -241,23 +245,19 @@ internal class HomeQuickAppsPanel(
                 }
                 remove.contentDescription = activity.getString(R.string.home_quick_remove_named, title)
             }
-            val known = gain
-            if (known == null || dragOwner != model.app) dragOwner = null
-            volumeLine.visibility = if (known == null) GONE else VISIBLE
+            val known = next.volumePercent
+            val volumeOwner = next.copyTarget?.takeIf { known != null }
+            volume.bind(volumeOwner, activity.getString(R.string.home_quick_volume_named, title, volumeLabel), known, pending = next.volumePending)
             mute.visibility = volumeLine.visibility
             mutedBadge.visibility = if (known == 0) VISIBLE else GONE
             if (known != null) {
                 mute.isEnabled = !model.volumePending
-                if (volumeNameChanged) slider.contentDescription = activity.getString(R.string.home_quick_volume_named, title, volumeName)
-                if (Build.VERSION.SDK_INT >= 30 && (previousGain == null || before.volumePending != next.volumePending)) {
-                    slider.stateDescription = if (model.volumePending) activity.getString(R.string.home_quick_setting_volume) else null
+                val description = activity.getString(if (known == 0) R.string.home_quick_unmute_named
+                    else R.string.home_quick_mute_named, title, volumeLabel)
+                if (mute.contentDescription != description) {
+                    mute.contentDescription = description
+                    mute.tooltipText = description
                 }
-                if (volumeNameChanged || (known == 0) != (previousGain == 0)) {
-                    mute.contentDescription = activity.getString(
-                        if (known == 0) R.string.home_quick_unmute_named else R.string.home_quick_mute_named, title, volumeName)
-                    mute.tooltipText = mute.contentDescription
-                }
-                if (dragOwner == null) showConfirmedGain()
             }
             showExpansion(expandedPackage == next.packageName)
         }
@@ -276,11 +276,19 @@ internal class HomeQuickAppsPanel(
                 toggle.setDisclosureExpanded(details, expanded)
                 toggle.compoundDrawablesRelative[2]?.isAutoMirrored = true
             }
-            if (!expanded) return
+            if (!expanded) {
+                if (moreExpanded) {
+                    moreExpanded = false
+                    more.setDisclosureExpanded(actions, false)
+                }
+                return
+            }
             val resolved = model.app != null
-            heading.visibility = if (resolved) VISIBLE else GONE
+            val showOutputs = resolved && (model.copyTarget == null || model.volumePercent == null)
+            heading.visibility = if (showOutputs) VISIBLE else GONE
             outputs.visibility = heading.visibility
-            if (resolved) bindOutputs()
+            if (showOutputs) bindOutputs()
+            copy.bindAdditionalOutputs(model.additionalOutputs)
             val message = model.status?.takeIf { it.isNotBlank() } ?: when {
                 !resolved -> null
                 devices.isEmpty() -> activity.getString(R.string.audio_outputs_empty)
@@ -288,48 +296,45 @@ internal class HomeQuickAppsPanel(
             }
             status.visibility = if (message == null) GONE else VISIBLE
             if (message != null && status.text.toString() != message) status.text = message
+            stop.visibility = if (model.stopLabel == null) GONE else VISIBLE
+            model.stopLabel?.let { if (stop.tag != it) { stop.tag = it; stop.setText(it) } }
+            stop.isEnabled = model.stopEnabled
+            contextAction.visibility = if (model.contextAction == null) GONE else VISIBLE
+            model.contextAction?.let { if (contextAction.tag != it) { contextAction.tag = it; contextAction.setText(it) } }
             val requested = if (resolved) model.actions else emptyList()
-            if (shownActions != requested || actionAppLabel != displayedTitle) {
+            if (shownActions != requested) {
                 while (actions.childCount > 1) actions.removeViewAt(0)
                 requested.forEachIndexed { index, label ->
                     val button = activity.rowButton(R.style.SonicRoute_ActionButton).apply {
                         id = R.id.home_quick_action
                         tag = label
-                        text = activity.getString(label, displayedTitle)
+                        setText(label)
                         setOnClickListener { if (label in model.actions) model.app?.let { onAction(it, label) } }
                     }
                     actions.addView(button, index)
                 }
                 shownActions = requested
-                actionAppLabel = displayedTitle
             }
         }
 
         private fun bindOutputs() {
-            if (heading.tag != model.choosingCopyOutput) {
-                heading.tag = model.choosingCopyOutput
-                heading.setText(if (model.choosingCopyOutput) R.string.native_copy_choose_output else R.string.native_route_output)
-            }
             if (shownChoices !== choices) {
                 outputs.removeAllViews()
-                addChip(null, activity.getString(R.string.home_quick_system_default))
                 for ((device, label) in choices) addChip(device, label)
                 shownChoices = choices
             }
             for (i in 0 until outputs.childCount) {
                 val chip = outputs.getChildAt(i) as Button
-                val device = chip.tag as? NativeAppOutput
-                val selected = if (device == null) model.defaultSelected else device.id in model.verifiedOutputIds
-                chip.visibility = if (device == null && model.choosingCopyOutput) GONE else VISIBLE
-                chip.isEnabled = if (device == null) model.defaultEnabled else model.outputsEnabled
+                val device = chip.tag as NativeAppOutput
+                val selected = device.id in model.verifiedOutputIds
+                chip.isEnabled = model.outputsEnabled
                 if (chip.isActivated != selected || chip.compoundDrawablesRelative[0] == null) {
                     chip.isActivated = selected
                     chip.isSelected = selected
-                    val symbol = if (selected) R.drawable.ic_check else when (device?.type) {
-                        null -> R.drawable.ic_route
+                    val symbol = if (selected) R.drawable.ic_check else when (device.type) {
                         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> R.drawable.ic_speaker
                         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
-                        AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST -> R.drawable.ic_bt
+                        AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID -> R.drawable.ic_bt
                         AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
                         AudioDeviceInfo.TYPE_USB_HEADSET -> R.drawable.ic_headphones
                         else -> R.drawable.ic_devices
@@ -339,9 +344,9 @@ internal class HomeQuickAppsPanel(
             }
         }
 
-        private fun addChip(device: NativeAppOutput?, label: String) {
+        private fun addChip(device: NativeAppOutput, label: String) {
             val chip = activity.rowButton(R.style.SonicRoute_ActionButton).apply {
-                id = if (device == null) R.id.home_quick_default else R.id.home_quick_output
+                id = R.id.home_quick_output
                 tag = device
                 text = label
                 setBackgroundResource(R.drawable.home_quick_output_chip)
@@ -354,33 +359,5 @@ internal class HomeQuickAppsPanel(
             outputs.addView(chip)
         }
 
-        private fun showConfirmedGain() {
-            val actual = gain ?: return
-            if (slider.progress != actual) slider.progress = actual
-            val value = activity.getString(R.string.volume_percent, actual)
-            percent.text = if (model.volumePending) activity.getString(R.string.home_quick_pending_percent, value) else value
-        }
-
-        override fun onStartTrackingTouch(seekBar: SeekBar) {
-            touching = true
-            dragOwner = model.app.takeIf { gain != null }
-        }
-
-        override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-            val owner = model.app ?: return
-            if (!fromUser || gain == null || !isShown || touching && dragOwner != owner) return
-            if (touching) {
-                percent.text = activity.getString(R.string.volume_percent, progress)
-            }
-            // The active copy coalesces fast moves while its previous command awaits real playback.
-            onSetVolume(owner, progress)
-            if (!touching) showConfirmedGain()
-        }
-
-        override fun onStopTrackingTouch(seekBar: SeekBar) {
-            dragOwner = null
-            touching = false
-            showConfirmedGain()
-        }
     }
 }

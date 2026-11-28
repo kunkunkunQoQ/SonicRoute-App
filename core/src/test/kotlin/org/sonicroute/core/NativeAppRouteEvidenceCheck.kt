@@ -67,25 +67,39 @@ fun main() {
     val lines = listOf("Output thread 0xf0, name AudioOut_A, tid 741, type 0 (MIXER):", " Standby: no",
         " Output devices: 0x80 (AUDIO_DEVICE_OUT_BLUETOOTH_A2DP)", "  2 Tracks of which 1 are active", heading, legacyRow,
         legacyRow.replace("10777", "10778"), legacyRow.replace(" yes ", " no "), "Input thread 0xbe, name AudioIn_D, tid 1942, type 1 (RECORD):", heading, legacyRow)
-    val physical = NativeFlingerTrack.read(lines.asSequence(), 10777, setOf(60801))
+    val sourceSession = NativeAudioSession(10777, 60801)
+    val sourceSessions = setOf(sourceSession)
+    val physical = NativeFlingerTrack.read(lines.asSequence(), sourceSessions)
     val a2dp = setOf("AUDIO_DEVICE_OUT_BLUETOOTH_A2DP")
     val speaker = setOf("AUDIO_DEVICE_OUT_SPEAKER")
-    check(physical[60801] == listOf(NativeFlingerTrack(3, 1, a2dp, 245, true)))
+    check(physical[sourceSession] == listOf(NativeFlingerTrack(3, 1, a2dp, 245, true)))
+    val foreignSession = sourceSession.copy(uid = 10778)
+    check(NativeFlingerTrack.read(lines.asSequence(), sourceSessions + foreignSession).keys == setOf(sourceSession, foreignSession))
+    val otherRow = legacyRow.replace("10777", "10778")
+    fun mixer(device: String, vararg tracks: String) = listOf(lines.first(), "Standby: no", "Output devices: ($device)", heading) + tracks
+    fun bothUids(lines: List<String>) = NativeFlingerTrack.read(lines.asSequence(), sourceSessions + foreignSession).mapValues {
+        (_, tracks) -> tracks.flatMap { it.physicalOutputs }.toSet()
+    }
+    val onSpeaker = "AUDIO_DEVICE_OUT_SPEAKER"
+    val onHeadset = "AUDIO_DEVICE_OUT_BLUETOOTH_A2DP"
+    check(bothUids(mixer(onSpeaker, legacyRow, otherRow)) == mapOf(sourceSession to speaker, foreignSession to speaker))
+    check(bothUids(mixer(onSpeaker, otherRow) + mixer(onHeadset, legacyRow)) == mapOf(sourceSession to a2dp, foreignSession to speaker))
+    check(bothUids(mixer(onHeadset, legacyRow, otherRow)) == mapOf(sourceSession to a2dp, foreignSession to a2dp))
     val dump = lines.joinToString("\n")
-    check(NativeFlingerTrack.read(dump.reader(), 10777, setOf(60801)) == physical)
+    check(NativeFlingerTrack.read(dump.reader(), sourceSessions) == physical)
     val gameDump = dump.replace("  3   1  0", "  3   e  0")
-    check(NativeFlingerTrack.read(gameDump.reader(), 10777, setOf(60801))[60801]?.single()?.usage == 14)
-    check(NativeFlingerTrack.read((dump + "\n" + "z".repeat(65537)).reader(), 10777, setOf(60801)).isEmpty())
+    check(NativeFlingerTrack.read(gameDump.reader(), sourceSessions)[sourceSession]?.single()?.usage == 14)
+    check(NativeFlingerTrack.read((dump + "\n" + "z".repeat(65537)).reader(), sourceSessions).isEmpty())
     check(NativeFlingerTrack.confirmOutputs(setOf(5), setOf(7), true).isEmpty())
     check(NativeFlingerTrack.confirmOutputs(setOf(5), emptySet(), true).isEmpty())
     check(NativeFlingerTrack.confirmOutputs(setOf(5), emptySet(), false) == setOf(5))
     check(NativeFlingerTrack.confirmOutputs(emptySet(), setOf(7), true) == setOf(7))
     check(NativeFlingerTrack.confirmOutputs(setOf(5, 7), setOf(7), true).isEmpty())
     check(NativeFlingerTrack.confirmOutputs(setOf(24195), setOf(3), true, policyMatchesMixer = true) == setOf(3))
-    check(NativeFlingerTrack.read(lines.map { it.replace("Standby: no", "Standby: yes") }.asSequence(), 10777, setOf(60801)).isEmpty())
-    check(NativeFlingerTrack.read(lines.asSequence(), 10777, setOf(60802)).isEmpty())
-    val dormant = NativeFlingerTrack.read(lines.map { it.replace("Standby: no", "Standby: yes") }.asSequence(), 10777, setOf(60801), includeInactive = true)
-    check(dormant[60801]?.isNotEmpty() == true && dormant[60801]!!.none { it.active })
+    check(NativeFlingerTrack.read(lines.map { it.replace("Standby: no", "Standby: yes") }.asSequence(), sourceSessions).isEmpty())
+    check(NativeFlingerTrack.read(lines.asSequence(), setOf(sourceSession.copy(session = 60802))).isEmpty())
+    val dormant = NativeFlingerTrack.read(lines.map { it.replace("Standby: no", "Standby: yes") }.asSequence(), sourceSessions, includeInactive = true)
+    check(dormant[sourceSession]?.isNotEmpty() == true && dormant[sourceSession]!!.none { it.active })
     val policyDump = """1. Port ID: 9; I/O handle: 37
             Devices: AUDIO_DEVICE_OUT_BLUETOOTH_A2DP
             1. Port ID: 24152; Session ID: 9068785; uid 10258; State: Inactive
@@ -96,9 +110,13 @@ fun main() {
             2. Port ID: 24154; Session ID: 9068785; uid 10257; Active
         Inputs:
             3. Port ID: 24155; Session ID: 9068785; uid 10258; Active"""
-    check(NativePolicyTrack.read(policyDump.reader(), 10258, setOf(9068785)) == mapOf((9068785 to 24153) to speaker))
-    check(NativePolicyTrack.read(policyDump.reader(), 10258, setOf(9068777)) == mapOf((9068777 to 24151) to a2dp))
-    check(NativePolicyTrack.read((policyDump + "\n" + "z".repeat(65537)).reader(), 10258, setOf(9068785)).isEmpty())
+    val policySession = NativeAudioSession(10258, 9068785)
+    val secondSession = policySession.copy(session = 9068777)
+    val foreignPolicy = policySession.copy(uid = 10257)
+    check(NativePolicyTrack.read(policyDump.reader(), setOf(policySession, foreignPolicy)) ==
+        mapOf((policySession to 24153) to speaker, (foreignPolicy to 24154) to speaker))
+    check(NativePolicyTrack.read(policyDump.reader(), setOf(secondSession)) == mapOf((secondSession to 24151) to a2dp))
+    check(NativePolicyTrack.read((policyDump + "\n" + "z".repeat(65537)).reader(), setOf(policySession)).isEmpty())
     val handover = NativePlaybackContinuity(setOf(9004247), setOf(9068785))
     check(handover.matches(mapOf(9004247 to (9068785 to false))))
     check(!handover.matches(mapOf(11 to (12 to true))))
@@ -132,5 +150,39 @@ fun main() {
     }
     checkLocalCopyEvidence()
     checkLegacyPolicyPlayback()
-    println("Native app route checks passed, including player identity, route and restore, the signed root endpoint, bounded IPC, policy release and local copy evidence fixtures.")
+    checkExclusiveMediaOutput()
+    println("Native app route checks passed, including two-UID output isolation, native media rules, Bluetooth port identity, restore, scoped IPC and local copy evidence.")
+}
+
+private fun checkExclusiveMediaOutput() {
+    val speaker = setOf(2)
+    val bluetooth = setOf(31)
+    val other = OtherMediaPlayer(10119, 41, 217, speaker)
+    val guard = NativeRouteIsolation(listOf(other), 31, speaker)
+    check(guard.check(listOf(other)) == null)
+    check(guard.check(listOf(other.copy(outputs = speaker + bluetooth))) == "other_output_changed")
+    check(guard.check(listOf(other.copy(outputs = bluetooth))) == "other_output_changed")
+    check(guard.check(listOf(other.copy(outputs = emptySet()))) == "other_output_unverified")
+    check(guard.check(emptyList()) == null)
+    check(guard.check(listOf(other.copy(player = 42))) == null)
+    check(guard.check(listOf(other.copy(player = 43, session = 888, outputs = bluetooth))) == "other_output_changed")
+    val newcomer = other.copy(uid = 10121, player = 44)
+    check(guard.check(listOf(newcomer.copy(outputs = bluetooth))) == "other_output_unverified")
+    check(guard.check(listOf(newcomer)) == null)
+    check(guard.check(listOf(newcomer.copy(outputs = bluetooth))) == "other_output_changed")
+    check(NativeRouteIsolation(emptyList(), 31, bluetooth).check(listOf(newcomer.copy(outputs = bluetooth))) == null)
+
+    val full = "00:11:22:33:44:55"
+    val masked = "XX:XX:XX:XX:44:55"
+    check(NativeBluetoothPort.address(masked, full) == full && NativeBluetoothPort.address(full, masked) == full)
+    check(NativeBluetoothPort.address(masked, masked) == null)
+    check(!NativeBluetoothPort.matches(masked, full.replace("44", "45")))
+    check(!NativeBluetoothPort.matches(full, "FF:EE:DD:CC:44:55"))
+    check(!NativeBluetoothPort.matches("", full))
+    val standard = checkNotNull(NativeMediaMixRule.forPlayback(listOf(1 to 0)))
+    check(standard.covers(14, 818) && !standard.covers(0, 818) && !standard.covers(4, 818))
+    val mixed = checkNotNull(NativeMediaMixRule.forPlayback(listOf(1 to 41, 0 to 89)))
+    check(mixed.covers(1, 41) && mixed.covers(0, 89) && !mixed.covers(0, 90) && !mixed.covers(2, 41))
+    check(NativeMediaMixRule.forPlayback(listOf(0 to 0)) == null)
+    check(NativeMediaMixRule.forPlayback(listOf(1 to 0, 0 to 89)) == null)
 }

@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inspector.WindowInspector
 import android.widget.TextView
 import org.sonicroute.app.R
@@ -34,13 +35,13 @@ internal class PhoneUiEvidence(private val instrument: Instrumentation, token: S
     fun save(name: String) {
         require(name.matches(Regex("[a-z][a-z0-9_-]{0,60}")))
         instrument.waitForIdleSync()
-        val root = requireNotNull(instrument.uiAutomation.rootInActiveWindow)
-        check(root.packageName == "org.sonicroute.app" && root.findAccessibilityNodeInfosByText("sonicroute://").isEmpty())
+        val root = activeProductWindow()
+        check(root.findAccessibilityNodeInfosByText("sonicroute://").isEmpty())
         val snapshot = stableImage()
         if (!name.startsWith("route-") && !name.startsWith("rule-")) { write(name, snapshot); return }
         var retained = false
         try {
-            val active = requireNotNull(instrument.uiAutomation.rootInActiveWindow)
+            val active = activeProductWindow()
             check(active.packageName == root.packageName && active.windowId == root.windowId)
             val panels = active.findAccessibilityNodeInfosByViewId("android:id/parentPanel")
             val bounds = Rect().also { (panels.singleOrNull() ?: active).getBoundsInScreen(it) }
@@ -54,6 +55,15 @@ internal class PhoneUiEvidence(private val instrument: Instrumentation, token: S
             retained = appWindow === snapshot
             write(name, appWindow)
         } finally { if (!retained) snapshot.recycle() }
+    }
+
+    private fun activeProductWindow(): AccessibilityNodeInfo {
+        val limit = SystemClock.elapsedRealtime() + 4000
+        do {
+            instrument.uiAutomation.rootInActiveWindow?.takeIf { it.packageName == instrument.targetContext.packageName }?.let { return it }
+            SystemClock.sleep(70)
+        } while (SystemClock.elapsedRealtime() < limit)
+        error("no_active_product_window_for_screenshot")
     }
 
     /** Read the foreground product window directly when an external accessibility dump is unavailable. */

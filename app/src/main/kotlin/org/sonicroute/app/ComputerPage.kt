@@ -5,7 +5,6 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
-import android.text.BidiFormatter
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
@@ -23,12 +22,12 @@ import org.sonicroute.core.TrustedPeer
 import org.sonicroute.platform.LanServerState
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
-import java.util.Locale
 
 internal class ComputerPage(
     private val activity: Activity,
     private val runtime: SonicRouteRuntime,
     saved: Bundle?,
+    private val peerNames: PairedComputerNames,
     private val requestNotification: () -> Unit
 ) {
     private val management = PageDisclosure(activity, R.id.pc_details_toggle, R.id.pc_management,
@@ -98,14 +97,14 @@ internal class ComputerPage(
                 LanStopReason.PROCESS_RECLAIMED -> R.string.pc_interrupted
                 LanStopReason.FGS_START_DENIED -> R.string.pc_failed
                 LanStopReason.USER_STOPPED -> R.string.pc_closed
-                LanStopReason.NONE -> if (hasPeers) R.string.pc_off else R.string.pc_unpaired
+                LanStopReason.NONE -> if (hasPeers) R.string.pc_off else R.string.pc_no_paired_computer
             })
             invite -> activity.getString(R.string.pc_pairing)
-            online.size == 1 -> activity.getString(R.string.pc_connected_to, online.single().displayName)
+            online.size == 1 -> activity.getString(R.string.pc_connected_to, peerNames.label(state, online.single().fingerprintSha256))
             online.isNotEmpty() -> activity.getString(R.string.pc_online, online.size)
             waitingForNetwork -> activity.getString(R.string.pc_wait_wifi)
             !state.listening -> activity.getString(R.string.pc_starting)
-            !hasPeers -> activity.getString(R.string.pc_unpaired)
+            !hasPeers -> activity.getString(R.string.pc_no_paired_computer)
             else -> activity.getString(R.string.pc_ready)
         }
         val issue = state.lastError?.let { error ->
@@ -122,12 +121,12 @@ internal class ComputerPage(
             else -> activity.getString(R.string.pc_state_err, normal, issue)
         }
         setText(R.id.lan_status, status)
-        show(R.id.pc_pairing_help, invite)
+        show(R.id.pc_pairing_help, invite || pairAction)
         if (invite) {
             val name = state.nsdServiceName?.takeIf { state.nsdRegistered && it.isNotBlank() }
             setText(R.id.pc_pairing_help, if (name == null) activity.getString(R.string.pc_discovery_help)
                 else activity.getString(R.string.pc_discovery_named, name))
-        }
+        } else if (pairAction) setText(R.id.pc_pairing_help, activity.getString(R.string.pc_unpaired))
         show(R.id.pc_close_pairing, invite)
         setText(R.id.btn_lan_toggle, activity.getString(if (enabled) R.string.action_lan_stop else R.string.action_lan_start))
         show(R.id.btn_lan_toggle, receiverAction)
@@ -163,9 +162,7 @@ internal class ComputerPage(
         if (request != null) {
             val code = request.verificationCode
             val validCode = code != null && code.length == 8 && code.all { it in '0'..'9' }
-            val name = BidiFormatter.getInstance().unicodeWrap(request.displayName.filterNot {
-                it.isISOControl() || it in '\u2028'..'\u202e' || it in '\u2066'..'\u2069'
-            }.trim().ifEmpty { activity.getString(R.string.nav_pc) })
+            val name = activity.computerDisplayName(request.displayName)
             setText(R.id.lan_pending_text, when {
                 approved === request -> activity.getString(R.string.pc_wait_for_peer_confirmation, name)
                 code == null -> activity.getString(R.string.lan_pending_confirm, name, request.peerFingerprintSha256)
@@ -204,7 +201,7 @@ internal class ComputerPage(
         show(R.id.alias_box, alias != null)
         if (alias != null) {
             setText(R.id.alias_prompt, activity.getString(if (alias.awaitingProof) R.string.alias_waiting else R.string.alias_confirm,
-                alias.displayName, alias.peerFingerprintSha256))
+                activity.computerDisplayName(alias.displayName), alias.peerFingerprintSha256))
             show(R.id.alias_allow, !alias.awaitingProof)
             button(R.id.alias_allow).setOnClickListener { runtime.decideAliasBinding(alias.confirmationId, true) }
             button(R.id.alias_reject).apply {
@@ -243,15 +240,8 @@ internal class ComputerPage(
         displayedPeers = peers
         displayedOnline = online
         peerList.removeAllViews()
-        val sameNames = peers.groupBy { it.displayName.trim().lowercase(Locale.ROOT) }
         for (peer in peers.sortedByDescending { it.fingerprintSha256 in online }) {
-            val matches = sameNames.getValue(peer.displayName.trim().lowercase(Locale.ROOT))
-            val name = if (matches.size == 1) peer.displayName else {
-                val others = matches.filter { it !== peer }
-                val length = others.maxOf { it.fingerprintSha256.commonPrefixWith(peer.fingerprintSha256, true).length + 1 }
-                val shortKey = peer.fingerprintSha256.take(maxOf(8, length)).chunked(4).joinToString(" ")
-                activity.getString(R.string.pc_named_device, peer.displayName, shortKey)
-            }
+            val name = peerNames.label(state, peer.fingerprintSha256)
             val status = activity.getString(if (peer.fingerprintSha256 in online) R.string.lan_peer_online else R.string.lan_peer_offline)
             peerList.addView(activity.rowButton().apply {
                 text = SpannableStringBuilder(name).append('\n').append(status, TextAppearanceSpan(activity, R.style.SonicRoute_RowDetail),
