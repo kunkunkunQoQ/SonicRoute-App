@@ -15,6 +15,8 @@ interface SrapCaptureBridge {
     fun grantsCapture(session: String, peer: String): Boolean = false
     fun openCapture(session: String, revision: Long, peer: String, app: String): OperationResult<PlaybackCapture> =
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+    fun openDeviceCapture(session: String, revision: Long, peer: String): OperationResult<PlaybackCapture> =
+        OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
 }
 
 /** Single authenticated connection, with the selected app and peer checked when opening and writing. */
@@ -37,16 +39,20 @@ internal class SrapCapture(
     private var closed = false
 
     fun open(session: String, peer: String, revision: Long, params: JsonObject): OperationResult<JsonObject> {
-        val app = SrapCodec.requiredText(params, "appKey")
-        if (app.length !in 3..255 || params.fields.size != 3 ||
+        val deviceMedia = params["scope"] == JsonString("device_media")
+        val app = if (deviceMedia) null else SrapCodec.requiredText(params, "appKey")
+        if ((app != null && app.length !in 3..255) || params.fields.size != 3 ||
             SrapCodec.requiredText(params, "encoding") != SrapPcmInput.FORMAT || params["keepPhoneAudio"] != JsonBool(true)) {
             return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT, "requires_nonexclusive_pcm")
         }
         if (!current() || !bridge.grantsCapture(session, peer)) return OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED)
-        val grant = bridge.currentPermissionSnapshot().acquireLease(Capability.CAPTURE_APP, "other_app:$app", revision)
+        val snapshot = bridge.currentPermissionSnapshot()
+        val grant = if (deviceMedia) snapshot.acquireLease(Capability.CAPTURE_DEVICE, "device_media", revision)
+            else snapshot.acquireLease(Capability.CAPTURE_APP, "other_app:$app", revision)
         if (grant !is OperationResult.Done) return grant as OperationResult.Failure
         if (synchronized(lock) { closed || active != null }) return OperationResult.Failure(ProtocolError.BUSY)
-        val source = bridge.openCapture(session, revision, peer, app)
+        val source = if (app == null) bridge.openDeviceCapture(session, revision, peer)
+            else bridge.openCapture(session, revision, peer, app)
         if (source !is OperationResult.Done) return source as? OperationResult.Failure ?: OperationResult.Failure(ProtocolError.IO_FAILURE)
         val capture = Active(streamId(), session, peer, grant.value, source.value)
         val accepted = synchronized(lock) {

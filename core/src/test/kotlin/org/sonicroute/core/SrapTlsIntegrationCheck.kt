@@ -26,6 +26,8 @@ import javax.net.ssl.SSLSocket
 fun main(args: Array<String>) {
     val business = readBusinessVectors(args.single())
     checkPeerNotices()
+    checkNearbyPairing()
+    checkPcAudioListening(business.getValue("listen.request"))
     val androidId = createEcIdentity("CN=SonicRoute Android Test")
     val winId = createEcIdentity("CN=SonicRoute Windows Test")
     val rogueId = createEcIdentity("CN=Rogue Peer")
@@ -369,6 +371,20 @@ fun main(args: Array<String>) {
                     StrictJson.obj("scope" to StrictJson.str("system_media"), "streamIndex" to StrictJson.num(70)))
                 check(((reset.body["result"] as JsonObject)["streamIndex"] as JsonNumber).toIntExactOrNull() == 70)
 
+                for (kind in listOf("screen", "audio")) {
+                    val params = business.getValue("sharing.$kind").params()
+                    val requested = sendRequest(sock, sid, "sharing.request", rev, params).body
+                    check(requested["result"] == StrictJson.obj("kind" to StrictJson.str(kind),
+                        "state" to StrictJson.str("awaiting_local_consent")))
+                    check(bridge.lastPrompt == Triple(sid, winId.fingerprintSha256Upper, kind))
+                    check(bridge.currentPermissionSnapshot().entry(Capability.CAPTURE_DEVICE).status != CapabilityStatus.AVAILABLE)
+                    check(sendRequest(sock, sid, "sharing.request", rev, params, "replay").body["error"] == StrictJson.str("invalid_argument"))
+                }
+                val mixed = business.getValue("sharing.mixed").params()
+                check(sendRequest(sock, sid, "sharing.request", rev, mixed).body["error"] == StrictJson.str("invalid_argument"))
+                check(sendRequest(sock, sid, "sharing.request", rev, StrictJson.obj("kind" to StrictJson.str("mic"))).body["error"] ==
+                    StrictJson.str("invalid_argument"))
+
                 // Start owned stream (odd streamId=3), adjust owned_track volume, verify system_media unchanged!
                 val startRes = sendRequest(
                     sock, sid, "audio.play.start", rev,
@@ -589,6 +605,7 @@ internal class TestOperationBridge : SrapOperationBridge {
     private val permState = PermissionState(10440) {
         mapOf(
             Capability.ADB_ALIAS to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "paired_profile"),
+            Capability.PROMPT_SHARING to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "local_confirmation"),
             Capability.AUDIO_DEVICES to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "local_outputs"),
             Capability.APP_CATALOG to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "launcher_intents"),
             Capability.PHONE_VOLUME to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "system_media", limits = mapOf("indexWrite" to "1")),
@@ -635,6 +652,12 @@ internal class TestOperationBridge : SrapOperationBridge {
     }
 
     override fun currentPermissionSnapshot(): PermissionSnapshot = permState.snapshot()
+    var lastPrompt: Triple<String, String, String>? = null
+        private set
+    override fun requestSharing(session: String, peer: String, revision: Long, kind: String): OperationResult<Unit> {
+        lastPrompt = Triple(session, peer, kind)
+        return OperationResult.Done(Unit)
+    }
     override fun listAudioOutputs(): List<AudioOutputSink> = outputs
     @Volatile var catalogReady = true
     override fun listAppCatalog(): AppCatalogSnapshot? = if (!catalogReady) null else AppCatalogSnapshot(

@@ -18,16 +18,6 @@
         <item name="android:textColorSecondary">@color/sonic_secondary</item>
     </style>
     <style name="SonicRoute" />
-    <style name="SonicRoute.Title">
-        <item name="android:textSize">30sp</item>
-        <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:textColor">@color/sonic_ink</item>
-        <item name="android:letterSpacing">-0.015</item>
-        <item name="android:accessibilityHeading">true</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_marginBottom">12dp</item>
-    </style>
     <style name="SonicRoute.SectionTitle">
         <item name="android:textSize">18sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>
@@ -109,10 +99,6 @@
         <item name="android:textSize">15sp</item>
         <item name="android:drawablePadding">7dp</item>
         <item name="android:drawableTint">@android:color/white</item>
-    </style>
-    <style name="SonicRoute.ConnectionAction" parent="SonicRoute.ActionButton">
-        <item name="android:background">@drawable/connection_action</item>
-        <item name="android:textColor">@color/connection_action_ink</item>
     </style>
     <style name="SonicRoute.RowDetail">
         <item name="android:textSize">13sp</item>

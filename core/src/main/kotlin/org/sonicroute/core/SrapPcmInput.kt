@@ -8,7 +8,8 @@ import java.util.concurrent.Executor
 /** A single session-owned PCM16 stereo stream. One TLS reader produces and one AudioTrack consumes. */
 class SrapPcmInput internal constructor(
     private val events: Executor,
-    private val sendCredit: (Long) -> Unit
+    private val sendCredit: (Long) -> Unit,
+    private var onFirstSoundWritten: (() -> Unit)? = null
 ) : AutoCloseable {
     private val packets = ArrayBlockingQueue<ByteArray>(WINDOW)
     private var nextSeq = 0L
@@ -32,14 +33,20 @@ class SrapPcmInput internal constructor(
     /** Returns the original wire payload. The first HEADER bytes are framing, not audio. */
     fun take(): ByteArray? = if (closed) null else packets.take().takeUnless { it.isEmpty() }
 
-    fun written() {
-        synchronized(this) {
+    fun written(packet: ByteArray? = null) {
+        var sound: (() -> Unit)? = null
+        val notifyCredit = synchronized(this) {
             if (closed) return
             check(consumed < nextSeq)
             ++consumed
-            if (notifying) return
-            notifying = true
+            if (onFirstSoundWritten != null && packet != null && (HEADER until packet.size).any { packet[it] != 0.toByte() }) {
+                sound = onFirstSoundWritten
+                onFirstSoundWritten = null
+            }
+            if (notifying) false else { notifying = true; true }
         }
+        sound?.invoke()
+        if (!notifyCredit) return
         events.execute {
             while (true) {
                 val value = synchronized(this) { if (closed) return@execute else consumed }
@@ -54,6 +61,7 @@ class SrapPcmInput internal constructor(
     @Synchronized
     override fun close() {
         closed = true
+        onFirstSoundWritten = null
         packets.clear()
         packets.offer(end)
     }

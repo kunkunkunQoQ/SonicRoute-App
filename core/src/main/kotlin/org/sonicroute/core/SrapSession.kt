@@ -56,7 +56,8 @@ data class PendingPairingRequest(
     val inviteIdB64: String,
     val peerFingerprintSha256: String,
     val displayName: String,
-    val publicKeyDerB64: String
+    val publicKeyDerB64: String,
+    val verificationCode: String? = null
 )
 
 /**
@@ -85,7 +86,8 @@ class PairingWindowController(
     private class PendingApprovalSlot(
         val request: PendingPairingRequest,
         val latch: CountDownLatch = CountDownLatch(1),
-        @Volatile var approved: Boolean? = null
+        @Volatile var approved: Boolean? = null,
+        val onDecision: (() -> Unit)? = null
     )
 
     fun openWindow(
@@ -101,12 +103,14 @@ class PairingWindowController(
             nowMs = clockMs(),
             ttlMs = ttlMs
         )
-        synchronized(lock) {
-            cancelPendingLocked()
+        val canceled = synchronized(lock) {
+            val notify = cancelPendingLocked()
             activeInvite = invite
             failedAttempts = 0
             lastConfirmedReceipt = null
+            notify
         }
+        canceled?.invoke()
         onStateChanged()
         return invite
     }
@@ -121,23 +125,26 @@ class PairingWindowController(
     }
 
     fun closeWindow() {
-        synchronized(lock) {
-            cancelPendingLocked()
+        val canceled = synchronized(lock) {
+            val notify = cancelPendingLocked()
             activeInvite = null
             failedAttempts = 0
             lastConfirmedReceipt = null
+            notify
         }
+        canceled?.invoke()
         onStateChanged()
     }
 
-    fun currentInvite(): SrapPairingInvite? = synchronized(lock) {
-        val inv = activeInvite ?: return null
-        if (clockMs() >= inv.expiresAtMs) {
-            cancelPendingLocked()
+    fun currentInvite(): SrapPairingInvite? {
+        val canceled = synchronized(lock) {
+            val inv = activeInvite ?: return null
+            if (clockMs() < inv.expiresAtMs) return inv
             activeInvite = null
-            return null
+            cancelPendingLocked()
         }
-        inv
+        canceled?.invoke()
+        return null
     }
 
     fun isWindowOpen(): Boolean = currentInvite() != null
@@ -148,16 +155,84 @@ class PairingWindowController(
     }
 
     fun currentPendingRequest(): PendingPairingRequest? = synchronized(lock) {
-        pendingApproval?.request
+        pendingApproval?.takeIf { it.approved == null && liveRequestLocked(it.request) }?.request
+    }
+
+    fun currentApprovedNearbyRequest(): PendingPairingRequest? = synchronized(lock) {
+        pendingApproval?.takeIf { it.approved == true && it.request.verificationCode != null &&
+            liveRequestLocked(it.request) }?.request
+    }
+
+    fun cancelApprovedNearby(expected: PendingPairingRequest): Boolean {
+        val notify = synchronized(lock) {
+            if (currentApprovedNearbyRequest() !== expected) return false
+            cancelPendingLocked()
+        }
+        notify?.invoke()
+        onStateChanged()
+        return true
     }
 
     fun decidePending(approve: Boolean): Boolean {
-        synchronized(lock) {
+        val request = currentPendingRequest() ?: return false
+        return request.verificationCode == null && decidePending(request, approve)
+    }
+
+    fun decidePending(expected: PendingPairingRequest, approve: Boolean): Boolean {
+        val notify = synchronized(lock) {
             val slot = pendingApproval ?: return false
-            val invite = activeInvite ?: return false
-            if (invite.inviteIdB64 != slot.request.inviteIdB64 || clockMs() >= invite.expiresAtMs || slot.approved != null) return false
+            if (slot.request !== expected || slot.approved != null || !liveRequestLocked(expected)) return false
             slot.approved = approve
             slot.latch.countDown()
+            if (!approve && slot.onDecision != null) pendingApproval = null
+            slot.onDecision
+        }
+        notify?.invoke()
+        onStateChanged()
+        return true
+    }
+
+    private fun liveRequestLocked(request: PendingPairingRequest): Boolean {
+        val invite = activeInvite ?: return false
+        return invite.inviteIdB64 == request.inviteIdB64 && clockMs() < invite.expiresAtMs
+    }
+
+    internal fun reserveNearbyChallenge(window: SrapPairingInvite): ByteArray? = synchronized(lock) {
+        if (activeInvite !== window || clockMs() >= window.expiresAtMs ||
+            failedAttempts >= MAX_FAILED_ATTEMPTS || pendingApproval != null) return null
+        failedAttempts++
+        SrapCrypto.randomBytes(32)
+    }
+
+    internal fun reserveNearbyConfirmation(request: PendingPairingRequest, onDecision: () -> Unit): Boolean {
+        synchronized(lock) {
+            if (request.verificationCode == null || !liveRequestLocked(request) || pendingApproval != null) return false
+            pendingApproval = PendingApprovalSlot(request, onDecision = onDecision)
+        }
+        onStateChanged()
+        return true
+    }
+
+    internal fun nearbyApproved(request: PendingPairingRequest): Boolean = synchronized(lock) {
+        pendingApproval?.let { it.request === request && it.approved == true && liveRequestLocked(request) } == true
+    }
+
+    internal fun releasePending(request: PendingPairingRequest) {
+        synchronized(lock) {
+            if (pendingApproval?.request !== request) return
+            cancelPendingLocked()
+        }
+        onStateChanged()
+    }
+
+    internal fun finishNearby(request: PendingPairingRequest, save: () -> Unit): Boolean {
+        synchronized(lock) {
+            if (request.verificationCode == null || !nearbyApproved(request)) return false
+            save()
+            pendingApproval = null
+            activeInvite = null
+            failedAttempts = 0
+            lastConfirmedReceipt = null
         }
         onStateChanged()
         return true
@@ -167,7 +242,8 @@ class PairingWindowController(
         val now = clockMs()
         synchronized(lock) {
             val inv = activeInvite
-            if (inv != null && now < inv.expiresAtMs && SrapCrypto.constantTimeEquals(inv.inviteId, inviteIdBytes)) {
+            if (inv != null && now < inv.expiresAtMs && failedAttempts < MAX_FAILED_ATTEMPTS &&
+                SrapCrypto.constantTimeEquals(inv.inviteId, inviteIdBytes)) {
                 return SrapCrypto.randomBytes(32)
             }
             // Receipt recovery returns the original challenge so the identical already-verified
@@ -200,18 +276,18 @@ class PairingWindowController(
         }
     }
 
-    internal fun recordFailureAndCheckBurned(): Boolean {
-        var burned = false
-        synchronized(lock) {
+    internal fun recordFailureAndCheckBurned(window: SrapPairingInvite?): Boolean {
+        val canceled = synchronized(lock) {
+            if (window == null || activeInvite !== window) return false
+            if (failedAttempts >= MAX_FAILED_ATTEMPTS) return true
             failedAttempts++
-            if (failedAttempts >= MAX_FAILED_ATTEMPTS) {
-                activeInvite = null
-                cancelPendingLocked()
-                burned = true
-            }
+            if (failedAttempts < MAX_FAILED_ATTEMPTS) return false
+            activeInvite = null
+            cancelPendingLocked()
         }
-        if (burned) onStateChanged()
-        return burned
+        canceled?.invoke()
+        onStateChanged()
+        return true
     }
 
     internal fun awaitLocalConfirmation(
@@ -230,15 +306,14 @@ class PairingWindowController(
         val waitMs = timeoutMs.coerceIn(1_000L, DEFAULT_WINDOW_TTL_MS)
         val signaled = runCatching { slot.latch.await(waitMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
         synchronized(lock) {
-            if (pendingApproval === slot) pendingApproval = null
+            if (pendingApproval === slot && (!signaled || slot.approved != true)) pendingApproval = null
         }
         onStateChanged()
         return if (!signaled) null else slot.approved
     }
 
     internal fun saveConfirmedAndBurnInvite(
-        inviteIdB64: String,
-        peerFingerprintSha256: String,
+        request: PendingPairingRequest,
         secretBytes: ByteArray,
         challengeBytes: ByteArray,
         signatureDer: ByteArray,
@@ -246,15 +321,16 @@ class PairingWindowController(
     ): Boolean {
         val now = clockMs()
         synchronized(lock) {
-            val inv = activeInvite ?: return false
-            if (inv.inviteIdB64 != inviteIdB64 || now >= inv.expiresAtMs) return false
+            val slot = pendingApproval ?: return false
+            if (slot.request !== request || slot.approved != true || request.verificationCode != null ||
+                !liveRequestLocked(request)) return false
             save()
             activeInvite = null
             failedAttempts = 0
             pendingApproval = null
             lastConfirmedReceipt = ConfirmedReceipt(
-                inviteIdB64 = inviteIdB64,
-                peerFingerprintSha256 = peerFingerprintSha256,
+                inviteIdB64 = request.inviteIdB64,
+                peerFingerprintSha256 = request.peerFingerprintSha256,
                 secretBytes = secretBytes.copyOf(),
                 challengeBytes = challengeBytes.copyOf(),
                 signatureHex = SrapCrypto.toHexUpper(signatureDer),
@@ -265,12 +341,12 @@ class PairingWindowController(
         return true
     }
 
-    private fun cancelPendingLocked() {
-        pendingApproval?.let {
-            it.approved = false
-            it.latch.countDown()
-        }
+    private fun cancelPendingLocked(): (() -> Unit)? {
+        val slot = pendingApproval ?: return null
+        slot.approved = false
+        slot.latch.countDown()
         pendingApproval = null
+        return slot.onDecision
     }
 
     companion object {
@@ -286,9 +362,12 @@ class PairingWindowController(
  */
 interface SrapOperationBridge : SrapMediaBridge, SrapClipboardBridge, SrapCaptureBridge, SrapDisplayBridge {
     val sharedFiles: SharedFileStore? get() = null
+    fun requestSharing(session: String, peer: String, revision: Long, kind: String): OperationResult<Unit> =
+        OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
     fun currentPermissionSnapshot(): PermissionSnapshot
     fun listAudioOutputs(): List<AudioOutputSink>
     fun listAppCatalog(): AppCatalogSnapshot?
+    fun appIconPng(entry: AppCatalogEntry): ByteArray? = null
     fun readSystemMediaVolume(): SystemVolumeSnapshot
     fun writeSystemMediaVolume(sessionId: String, expectedRevision: Long, percent: Int): OperationResult<SystemVolumeSnapshot>
     fun writeSystemMediaVolumeIndex(sessionId: String, expectedRevision: Long, index: Int): OperationResult<SystemVolumeSnapshot> =
@@ -338,7 +417,8 @@ internal class SrapServerConnection(
     private val onEnding: () -> Unit = {},
     private val onPairingOnly: (Long) -> Unit = {},
     private val onAuthenticated: (sessionId: String, peer: TrustedPeer) -> Unit = { _, _ -> },
-    private val onClosed: (sessionId: String?, peerFp: String?) -> Unit = { _, _ -> }
+    private val onClosed: (sessionId: String?, peerFp: String?) -> Unit = { _, _ -> },
+    private val pcListening: PcAudioListening? = null
 ) : Closeable {
 
     private enum class Phase { AWAITING_HELLO, PAIRING_ONLY, AUTHENTICATED, CLOSED }
@@ -370,8 +450,13 @@ internal class SrapServerConnection(
 
     private var activeChallengeInviteId: ByteArray? = null
     private var activeChallengeBytes: ByteArray? = null
+    private var pairingAdmissionInvite: SrapPairingInvite? = null
+    private var nearby: SrapNearbyPairing? = null
     private val ownedStreamLeases = LinkedHashMap<Long, OperationLease>()
     private val pcmInputs = HashMap<Long, SrapPcmInput>()
+    private val pcAudioStreams = HashMap<Long, String>()
+    private val stoppingPcAudio = HashSet<Long>()
+    private val remainingPcAudioCredits = LinkedHashMap<Long, Int>()
     private data class DataReceiver(val owner: Any, val receive: (ByteArray) -> Boolean)
     private val incomingData = HashMap<Long, DataReceiver>()
     private var lastEvenStream = 0L
@@ -469,6 +554,13 @@ internal class SrapServerConnection(
     fun pushCapabilities(snapshot: PermissionSnapshot) { synchronized(capabilityGate) { publishCapabilities(snapshot) } }
 
     private fun publishCapabilities(snapshot: PermissionSnapshot) {
+        val play = snapshot.entry(Capability.PLAY_AUDIO)
+        val sourceSession = sessionId
+        if (sourceSession != null && (play.status != CapabilityStatus.AVAILABLE || play.limits["pcm"] != SrapPcmInput.FORMAT)) {
+            pcListening?.grant(sourceSession, peerFingerprint.orEmpty())?.let {
+                pcListening.end(sourceSession, it, PcListenPhase.FAILED)
+            }
+        }
         capture.revalidate()
         display.revalidate()
         fileRequests.revalidate()
@@ -494,7 +586,10 @@ internal class SrapServerConnection(
                 }
             }
         }
-        for (streamId in cancelledStreams) bridge.stopOwnedPlayback(sid, streamId)
+        for (streamId in cancelledStreams) {
+            endPcAudioStream(sid, streamId, PcListenPhase.FAILED)
+            bridge.stopOwnedPlayback(sid, streamId)
+        }
         sendControl(SrapControlEnvelope(type = "capabilities", session = sid, body = capabilitiesBody(snapshot)))
         for (streamId in cancelledStreams) {
             sendEvent(
@@ -537,6 +632,12 @@ internal class SrapServerConnection(
             val current = bridge.currentPermissionSnapshot()
             val authorized = peerFingerprint?.let(peers::findByFingerprint) != null
             val accepted = synchronized(stateLock) {
+                val remaining = remainingPcAudioCredits[frame.streamId]
+                if (authorized && phase == Phase.AUTHENTICATED && remaining != null && remaining > 0) {
+                    if (remaining == 1) remainingPcAudioCredits.remove(frame.streamId)
+                    else remainingPcAudioCredits[frame.streamId] = remaining - 1
+                    return true
+                }
                 authorized && phase == Phase.AUTHENTICATED &&
                     ownedStreamLeases[frame.streamId]?.isValidFor(current, requireExactCapabilityRevision = false) == true &&
                     pcmInputs[frame.streamId]?.receive(frame.payload) == true
@@ -614,9 +715,14 @@ internal class SrapServerConnection(
             return true
         }
 
-        if (pairingWindow.isWindowOpen() || pairingWindow.hasActiveReceiptRecovery()) {
-            synchronized(stateLock) { phase = Phase.PAIRING_ONLY }
-            val remaining = pairingWindow.currentInvite()?.let { it.expiresAtMs - System.currentTimeMillis() }
+        val admissionInvite = pairingWindow.currentInvite()
+        if (admissionInvite != null || pairingWindow.hasActiveReceiptRecovery()) {
+            synchronized(stateLock) {
+                if (phase == Phase.CLOSED) return false
+                phase = Phase.PAIRING_ONLY
+                pairingAdmissionInvite = admissionInvite
+            }
+            val remaining = admissionInvite?.let { it.expiresAtMs - System.currentTimeMillis() }
                 ?: PairingWindowController.RECEIPT_RECOVERY_TTL_MS
             onPairingOnly(remaining.coerceIn(1L, PairingWindowController.DEFAULT_WINDOW_TTL_MS))
             return true
@@ -635,6 +741,21 @@ internal class SrapServerConnection(
             sendSessionError(ProtocolError.INVALID_ARGUMENT, "missing_pairing_request_id")
             return false
         }
+        nearby?.let { return it.receive(env.type, reqId, env.body) }
+        if (env.type.startsWith("pair.nearby.")) {
+            val invite = pairingAdmissionInvite
+            if (env.type != "pair.nearby.begin" || activeChallengeInviteId != null || invite == null ||
+                peerCertSpkiSha256Upper != null) {
+                sendPairError(reqId, ProtocolError.NOT_PAIRED, "nearby_pairing_unavailable")
+                return false
+            }
+            val exchange = synchronized(stateLock) {
+                if (phase != Phase.PAIRING_ONLY) return false
+                SrapNearbyPairing(pairingWindow, invite, androidSpkiSha256Bytes, negotiatedMinor, peers,
+                    eventExecutor, receiverActive, ::sendControl, ::sendPairError, closeTransport).also { nearby = it }
+            }
+            return exchange.receive(env.type, reqId, env.body)
+        }
         return when (env.type) {
             "pair.begin" -> handlePairBegin(reqId, env.body)
             "pair.prove" -> handlePairProve(reqId, env.body)
@@ -646,6 +767,10 @@ internal class SrapServerConnection(
     }
 
     private fun handlePairBegin(reqId: String, body: JsonObject): Boolean {
+        if (activeChallengeInviteId != null) {
+            sendPairError(reqId, ProtocolError.INVALID_ARGUMENT, "pair_begin_already_used")
+            return false
+        }
         val inviteIdB64 = try {
             SrapCodec.requiredText(body, "inviteId", 64)
         } catch (e: SrapProtocolException) {
@@ -664,7 +789,7 @@ internal class SrapServerConnection(
         }
         val challenge = pairingWindow.issueChallengeForBegin(inviteIdBytes)
         if (challenge == null) {
-            pairingWindow.recordFailureAndCheckBurned()
+            pairingWindow.recordFailureAndCheckBurned(pairingAdmissionInvite)
             sendPairError(reqId, ProtocolError.NOT_PAIRED, "invite_expired_or_unknown")
             return false
         }
@@ -706,7 +831,7 @@ internal class SrapServerConnection(
             displayName = SrapCodec.requiredText(body, "displayName", 64).trim()
             if (displayName.isEmpty()) throw SrapProtocolException("Empty displayName")
         } catch (e: SrapProtocolException) {
-            pairingWindow.recordFailureAndCheckBurned()
+            pairingWindow.recordFailureAndCheckBurned(pairingAdmissionInvite)
             sendPairError(reqId, ProtocolError.INVALID_ARGUMENT, e.message)
             return false
         }
@@ -722,13 +847,13 @@ internal class SrapServerConnection(
             sigDer = SrapCrypto.base64UrlDecodeNoPad(sigB64)
             SrapCrypto.parseEcP256Spki(pubKeyDer)
         } catch (e: SrapProtocolException) {
-            pairingWindow.recordFailureAndCheckBurned()
+            pairingWindow.recordFailureAndCheckBurned(pairingAdmissionInvite)
             sendPairError(reqId, ProtocolError.INVALID_ARGUMENT, e.message)
             return false
         }
 
         if (!SrapCrypto.constantTimeEquals(inviteIdBytes, expectedInviteId)) {
-            pairingWindow.recordFailureAndCheckBurned()
+            pairingWindow.recordFailureAndCheckBurned(pairingAdmissionInvite)
             sendPairError(reqId, ProtocolError.INVALID_ARGUMENT, "invite_id_mismatch")
             return false
         }
@@ -738,7 +863,7 @@ internal class SrapServerConnection(
 
         // If the client presented a TLS certificate, its SPKI must match pair.prove.publicKey.
         if (peerCertSpkiSha256Upper != null && peerCertSpkiSha256Upper != windowsFpUpper) {
-            pairingWindow.recordFailureAndCheckBurned()
+            pairingWindow.recordFailureAndCheckBurned(pairingAdmissionInvite)
             sendPairError(reqId, ProtocolError.IDENTITY_CONFLICT, "tls_cert_key_mismatch")
             return false
         }
@@ -757,13 +882,13 @@ internal class SrapServerConnection(
 
         val activeInvite = pairingWindow.currentInvite()
         if (activeInvite == null || !SrapCrypto.constantTimeEquals(activeInvite.inviteId, inviteIdBytes)) {
-            pairingWindow.recordFailureAndCheckBurned()
+            pairingWindow.recordFailureAndCheckBurned(pairingAdmissionInvite)
             sendPairError(reqId, ProtocolError.TIMEOUT, "invite_expired")
             return false
         }
 
         if (!SrapCrypto.constantTimeEquals(activeInvite.secret, secretBytes)) {
-            val burned = pairingWindow.recordFailureAndCheckBurned()
+            val burned = pairingWindow.recordFailureAndCheckBurned(pairingAdmissionInvite)
             sendPairError(
                 reqId,
                 ProtocolError.PERMISSION_REQUIRED,
@@ -781,7 +906,7 @@ internal class SrapServerConnection(
             minor = negotiatedMinor
         )
         if (!SrapCrypto.verifyEcdsaP256Sha256(pubKeyDer, transcript, sigDer)) {
-            val burned = pairingWindow.recordFailureAndCheckBurned()
+            val burned = pairingWindow.recordFailureAndCheckBurned(pairingAdmissionInvite)
             sendPairError(
                 reqId,
                 ProtocolError.PERMISSION_REQUIRED,
@@ -811,7 +936,7 @@ internal class SrapServerConnection(
             true -> {
                 val now = System.currentTimeMillis()
                 val confirmed = try {
-                    pairingWindow.saveConfirmedAndBurnInvite(inviteIdB64, windowsFpUpper, secretBytes, challenge, sigDer) {
+                    pairingWindow.saveConfirmedAndBurnInvite(pendingReq, secretBytes, challenge, sigDer) {
                         peers.savePeer(TrustedPeer(
                         fingerprintSha256 = windowsFpUpper,
                         displayName = displayName,
@@ -823,6 +948,8 @@ internal class SrapServerConnection(
                 } catch (_: Exception) {
                     sendPairError(reqId, ProtocolError.IO_FAILURE, "trust_store_write_failed")
                     return false
+                } finally {
+                    pairingWindow.releasePending(pendingReq)
                 }
                 if (!confirmed) {
                     sendPairError(reqId, ProtocolError.CANCELED, "pairing_window_closed")
@@ -988,8 +1115,26 @@ internal class SrapServerConnection(
         }
 
         val responseBody: JsonObject? = when (op) {
+            "sharing.request" -> {
+                val kind = (params["kind"] as? JsonString)?.value
+                val lease = snapshot.acquireLease(Capability.PROMPT_SHARING, "local_confirmation", expectedCapRev)
+                when {
+                    params.fields.size != 1 || kind == null || kind !in setOf("screen", "audio") || idempotencyKey != null ->
+                        errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+                    lease is OperationResult.Failure -> failureToBody(lease)
+                    else -> when (val result = bridge.requestSharing(sid, peerFingerprint.orEmpty(), expectedCapRev, kind)) {
+                        is OperationResult.Done -> doneResponseBody(StrictJson.obj("kind" to StrictJson.str(kind),
+                            "state" to StrictJson.str("awaiting_local_consent")))
+                        is OperationResult.Failure -> failureToBody(result)
+                        is OperationResult.Pending -> errorResponseBody(ProtocolError.IO_FAILURE)
+                    }
+                }
+            }
+            "audio.listen.offer", "audio.listen.request", "audio.listen.status" -> handlePcAudioState(sid, snapshot, expectedCapRev,
+                op, params, idempotencyKey)
             "audio.devices.list" -> handleAudioDevicesList(snapshot, expectedCapRev)
             "catalog.list" -> handleCatalogList(snapshot, expectedCapRev)
+            "catalog.icon" -> handleCatalogIcon(snapshot, expectedCapRev, params)
             "volume.get" -> handleVolumeGet(sid, snapshot, expectedCapRev, params)
             "volume.set" -> handleVolumeSet(sid, snapshot, expectedCapRev, params)
             "audio.play.start" -> handleAudioPlayStart(sid, snapshot, expectedCapRev, params)
@@ -1071,11 +1216,20 @@ internal class SrapServerConnection(
 
     private fun capabilitiesBody(snapshot: PermissionSnapshot): JsonObject {
         var entries = snapshot.capabilityEntries
+        val play = snapshot.entry(Capability.PLAY_AUDIO)
+        if (pcListening != null && play.status == CapabilityStatus.AVAILABLE && play.limits["pcm"] == SrapPcmInput.FORMAT) {
+            val limits = play.limits + ("pcListenInitiate" to "1")
+            val token = pcListening.grant(sessionId.orEmpty(), peerFingerprint.orEmpty())
+            entries = entries + (Capability.PLAY_AUDIO to play.copy(limits = if (token == null) limits else limits + ("pcListenRequest" to token)))
+        }
         if (aliases == null && snapshot.entry(Capability.ADB_ALIAS).status == CapabilityStatus.AVAILABLE) {
             entries = entries + (Capability.ADB_ALIAS to CapabilityEntry(CapabilityStatus.NOT_IMPLEMENTED))
         }
-        if (snapshot.entry(Capability.CAPTURE_APP).status == CapabilityStatus.AVAILABLE && !bridge.grantsCapture(sessionId.orEmpty(), peerFingerprint.orEmpty())) {
-            entries = entries + (Capability.CAPTURE_APP to CapabilityEntry(CapabilityStatus.NEEDS_AUTHORIZATION, reason = "local_playback_capture_consent"))
+        if (!bridge.grantsCapture(sessionId.orEmpty(), peerFingerprint.orEmpty())) {
+            for (cap in listOf(Capability.CAPTURE_APP, Capability.CAPTURE_DEVICE)) {
+                if (snapshot.entry(cap).status == CapabilityStatus.AVAILABLE)
+                    entries = entries + (cap to CapabilityEntry(CapabilityStatus.NEEDS_AUTHORIZATION, reason = "local_playback_capture_consent"))
+            }
         }
         if (snapshot.entry(Capability.MIRROR_DISPLAY).status == CapabilityStatus.AVAILABLE &&
             !bridge.grantsDisplay(sessionId.orEmpty(), peerFingerprint.orEmpty())) {
@@ -1119,9 +1273,23 @@ internal class SrapServerConnection(
         return doneResponseBody(
             StrictJson.obj(
                 "visibilityScope" to StrictJson.str(catalog.visibilityScope),
+                "iconFormat" to StrictJson.str("png48-v1"),
                 "apps" to StrictJson.arr(apps)
             )
         )
+    }
+
+    private fun handleCatalogIcon(snapshot: PermissionSnapshot, expectedRev: Long, params: JsonObject): JsonObject {
+        val scope = snapshot.entry(Capability.APP_CATALOG).scope ?: "launcher_intents"
+        val lease = snapshot.acquireLease(Capability.APP_CATALOG, scope, expectedRev)
+        if (lease is OperationResult.Failure) return failureToBody(lease)
+        val pkg = (params["appKey"] as? JsonString)?.value?.takeIf { it.length in 1..255 && params.fields.size == 1 }
+            ?: return errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+        val catalog = bridge.listAppCatalog() ?: return errorResponseBody(ProtocolError.BUSY, "catalog_loading")
+        val app = catalog.entries.firstOrNull { it.packageName == pkg } ?: return errorResponseBody(ProtocolError.TARGET_UNAVAILABLE)
+        val png = bridge.appIconPng(app)?.takeIf { it.size in 24..16384 } ?: return errorResponseBody(ProtocolError.TARGET_UNAVAILABLE)
+        return doneResponseBody(StrictJson.obj("appKey" to StrictJson.str(pkg), "format" to StrictJson.str("png48-v1"),
+            "png" to StrictJson.str(SrapCrypto.base64UrlEncodeNoPad(png))))
     }
 
     private fun handleVolumeGet(
@@ -1264,6 +1432,46 @@ internal class SrapServerConnection(
         }
     }
 
+    private fun handlePcAudioState(sid: String, snapshot: PermissionSnapshot, revision: Long, op: String,
+                                   params: JsonObject, idempotencyKey: String?): JsonObject {
+        val lease = snapshot.acquireLease(Capability.PLAY_AUDIO, "owned_track", revision)
+        if (lease is OperationResult.Failure) return failureToBody(lease)
+        val listener = pcListening ?: return errorResponseBody(ProtocolError.UNSUPPORTED)
+        if (idempotencyKey != null) return errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+        if (op == "audio.listen.request") {
+            val token = (params["request"] as? JsonString)?.value
+            if (params.fields.size != 1 || token == null || !token.matches(Regex("[0-9a-f]{32}")))
+                return errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+            if (snapshot.entry(Capability.PLAY_AUDIO).limits["pcm"] != SrapPcmInput.FORMAT)
+                return errorResponseBody(ProtocolError.UNSUPPORTED)
+            return if (listener.request(sid, peerFingerprint.orEmpty(), token))
+                doneResponseBody(StrictJson.obj("request" to StrictJson.str(token), "state" to StrictJson.str("requested")))
+            else errorResponseBody(ProtocolError.BUSY)
+        }
+        val state = (params["state"] as? JsonString)?.value
+        val accepted = if (op == "audio.listen.offer") {
+            if (params.fields.keys != setOf("state")) return errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+            val offer = when (state) {
+                "available" -> PcAudioOffer.AVAILABLE
+                "needs_authorization" -> PcAudioOffer.NEEDS_AUTHORIZATION
+                "unsupported" -> PcAudioOffer.UNSUPPORTED
+                else -> return errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+            }
+            listener.offer(sid, peerFingerprint.orEmpty(), offer)
+        } else {
+            if (params.fields.keys != setOf("state", "request")) return errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+            val token = (params["request"] as? JsonString)?.value ?: return errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+            val phase = when (state) {
+                "declined" -> PcListenPhase.DECLINED
+                "failed" -> PcListenPhase.FAILED
+                "stopped" -> PcListenPhase.STOPPED
+                else -> return errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+            }
+            listener.end(sid, token, phase)
+        }
+        return if (accepted) doneResponseBody(StrictJson.obj()) else errorResponseBody(ProtocolError.STALE_SESSION)
+    }
+
     private fun handleAudioPlayStart(
         sid: String,
         snapshot: PermissionSnapshot,
@@ -1276,10 +1484,13 @@ internal class SrapServerConnection(
         val streamId: Long
         val targetKey: String
         val encoding: String?
+        val listenRequest: String?
         try {
             streamId = SrapCodec.requiredLong(params, "streamId")
             targetKey = SrapCodec.optionalText(params, "targetKey") ?: AudioOutputSink.KEY_CURRENT
             encoding = SrapCodec.optionalText(params, "encoding")
+            listenRequest = SrapCodec.optionalText(params, "listenRequest")
+            if (params.has("listenRequest") && listenRequest == null) throw SrapProtocolException("invalid_listen_request")
         } catch (e: SrapProtocolException) {
             return errorResponseBody(ProtocolError.INVALID_ARGUMENT, e.message)
         }
@@ -1290,25 +1501,36 @@ internal class SrapServerConnection(
         if (encoding != null && (encoding != SrapPcmInput.FORMAT || lease.authorizedLimits["pcm"] != encoding)) {
             return errorResponseBody(ProtocolError.UNSUPPORTED, "pcm_format_not_negotiated")
         }
-        if (synchronized(stateLock) { streamId in ownedStreamLeases || streamId in incomingData }) {
+        if (synchronized(stateLock) { streamId in ownedStreamLeases || streamId in incomingData || streamId in stoppingPcAudio }) {
             return errorResponseBody(ProtocolError.BUSY, "stream_id_in_use")
         }
-        val pcm = encoding?.let { SrapPcmInput(eventExecutor) { next ->
+        if (listenRequest != null && targetKey != AudioOutputSink.KEY_CURRENT) {
+            return errorResponseBody(ProtocolError.INVALID_ARGUMENT, "listen_uses_current_output")
+        }
+        if (listenRequest != null && (encoding != SrapPcmInput.FORMAT ||
+            pcListening?.bind(sid, peerFingerprint.orEmpty(), listenRequest, streamId) != true)) {
+            return errorResponseBody(ProtocolError.STALE_SESSION, "invalid_listen_request")
+        }
+        val pcm = encoding?.let { SrapPcmInput(eventExecutor, { next ->
             sendEvent(sid, "audio.credit", mapOf("streamId" to StrictJson.num(streamId), "nextSeq" to StrictJson.num(next)))
-        } }
+        }, listenRequest?.let { token -> { pcListening?.written(sid, token, streamId); Unit } }) }
         val start = if (pcm == null) bridge.startOwnedPlayback(sid, expectedRev, streamId, targetKey)
             else bridge.startNetworkPlayback(sid, expectedRev, streamId, targetKey, pcm)
         return when (val r = start) {
             is OperationResult.Done -> {
                 val admitted = synchronized(stateLock) {
-                    if (phase != Phase.AUTHENTICATED || !lease.isValidFor(bridge.currentPermissionSnapshot(), false)) false
+                    if (phase != Phase.AUTHENTICATED || !lease.isValidFor(bridge.currentPermissionSnapshot(), false) ||
+                        (listenRequest != null && pcListening?.owns(sid, listenRequest, streamId) != true)) false
                     else {
                         ownedStreamLeases[streamId] = lease
+                        remainingPcAudioCredits.remove(streamId)
                         if (pcm != null) pcmInputs[streamId] = pcm
+                        if (listenRequest != null) pcAudioStreams[streamId] = listenRequest
                         true
                     }
                 }
                 if (!admitted) {
+                    listenRequest?.let { pcListening?.end(sid, it, PcListenPhase.FAILED) }
                     pcm?.close()
                     bridge.stopOwnedPlayback(sid, streamId)
                     return errorResponseBody(ProtocolError.STALE_SESSION, "playback_lease_changed")
@@ -1324,8 +1546,18 @@ internal class SrapServerConnection(
                     )
                 )
             }
-            is OperationResult.Failure -> failureToBody(r)
-            is OperationResult.Pending -> pendingResponseBody()
+            is OperationResult.Failure -> {
+                pcm?.close()
+                listenRequest?.let { pcListening?.end(sid, it, PcListenPhase.FAILED) }
+                failureToBody(r)
+            }
+            is OperationResult.Pending -> {
+                if (listenRequest != null) {
+                    pcm?.close()
+                    pcListening?.end(sid, listenRequest, PcListenPhase.FAILED)
+                    errorResponseBody(ProtocolError.IO_FAILURE, "playback_start_incomplete")
+                } else pendingResponseBody()
+            }
         }
     }
 
@@ -1344,6 +1576,7 @@ internal class SrapServerConnection(
             return errorResponseBody(ProtocolError.INVALID_ARGUMENT, e.message)
         }
         synchronized(stateLock) { ownedStreamLeases.remove(streamId); pcmInputs.remove(streamId)?.close() }
+        endPcAudioStream(sid, streamId, PcListenPhase.STOPPED)
         val stopped = display.stop(streamId) || capture.stop(streamId) || bridge.stopOwnedPlayback(sid, streamId)
         return doneResponseBody(
             StrictJson.obj(
@@ -1513,8 +1746,41 @@ internal class SrapServerConnection(
             if (sessionId != sid || ownedStreamLeases.remove(streamId) == null) return
             pcmInputs.remove(streamId)?.close()
         }
+        endPcAudioStream(sid, streamId, PcListenPhase.FAILED)
         sendEvent(sid, "stream.canceled", mapOf("streamId" to StrictJson.num(streamId),
             "error" to StrictJson.str(ProtocolError.TARGET_UNAVAILABLE.wireId)))
+    }
+
+    private fun endPcAudioStream(sid: String, streamId: Long, phase: PcListenPhase) {
+        val token = synchronized(stateLock) { pcAudioStreams.remove(streamId) } ?: return
+        pcListening?.end(sid, token, phase)
+    }
+
+    fun stopPcAudio(sid: String, token: String, streamId: Long) {
+        synchronized(stateLock) {
+            if (phase != Phase.AUTHENTICATED || sessionId != sid || pcAudioStreams[streamId] != token) return
+            pcAudioStreams.remove(streamId)
+            ownedStreamLeases.remove(streamId)
+            pcmInputs.remove(streamId)?.close()
+            stoppingPcAudio.add(streamId)
+            // Frames sent against the last granted credit may still be in the TLS stream.
+            // Retain at most one credit window per retired ID, and bound IDs for the session.
+            if (remainingPcAudioCredits.size >= 8) remainingPcAudioCredits.remove(remainingPcAudioCredits.keys.first())
+            remainingPcAudioCredits[streamId] = SrapPcmInput.WINDOW
+        }
+        try {
+            eventExecutor.execute {
+                try {
+                    bridge.stopOwnedPlayback(sid, streamId)
+                    sendEvent(sid, "stream.canceled", mapOf("streamId" to StrictJson.num(streamId),
+                        "error" to StrictJson.str(ProtocolError.CANCELED.wireId)))
+                } finally {
+                    synchronized(stateLock) { stoppingPcAudio.remove(streamId) }
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            synchronized(stateLock) { stoppingPcAudio.remove(streamId) }
+        }
     }
 
     private fun volumeSystemJson(v: SystemVolumeSnapshot): JsonObject = StrictJson.obj(
@@ -1615,12 +1881,16 @@ internal class SrapServerConnection(
             incomingData.clear()
             pcmInputs.values.forEach(SrapPcmInput::close)
             pcmInputs.clear()
+            pcAudioStreams.clear()
+            remainingPcAudioCredits.clear()
+            stoppingPcAudio.clear()
             pendingRequests.clear()
             idempotencyCache.clear()
         }
         notices.close()
         writeDeadline.close()
         runCatching { closeTransport() }
+        nearby?.close()
         capture.close()
         display.close()
         fileRequests.close()

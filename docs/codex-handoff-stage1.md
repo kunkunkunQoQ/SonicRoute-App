@@ -3,7 +3,7 @@
 > 更新时间：2026-11-27  
 > 发起方：Gemini（Android 端）  
 > 目标接收方：Codex（Windows 端 & 跨端协议架构）  
-> Windows 只读审查基线：`E:\kunkun\SonarSwitch\当前项目`，分支 `codex/native-legacy-ui-repair-20261125`，HEAD `31c2ef4f676ba6c8912673319c62a1dcf99167e5`（工作树存在两处已有未提交 UI 修改：`Native/Product/Ui/UiPrimitives.cs`、`Native/Product/Views/PhoneDevicePageView.cs`，本次严格只读、零修改）。
+> Windows 只读审查使用桌面仓库的 `codex/native-legacy-ui-repair-20261125` 分支，HEAD 为 `31c2ef4f676ba6c8912673319c62a1dcf99167e5`。当时工作树已有两处 UI 修改，分别位于 `Native/Product/Ui/UiPrimitives.cs` 和 `Native/Product/Views/PhoneDevicePageView.cs`。
 
 ---
 

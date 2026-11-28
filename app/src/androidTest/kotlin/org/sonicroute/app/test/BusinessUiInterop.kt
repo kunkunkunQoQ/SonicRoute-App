@@ -2,9 +2,9 @@ package org.sonicroute.app.test
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.KeyEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.RadioGroup
@@ -42,44 +42,91 @@ internal class BusinessUiInterop(private val instrument: Instrumentation, privat
             val page = pages.launch()
             val gallery = evidence?.let { PhoneUiEvidence(instrument, it) }
             val runtime = instrument.onMain { SonicRouteRuntime.getInstance(instrument.targetContext) }
-            fun nav(id: Int) = instrument.onMain { page.findViewById<RadioGroup>(R.id.navigation).check(id) }
             fun press(id: Int) = instrument.onMain { page.findViewById<View>(id).let { check(it.isShown && it.isEnabled && it.performClick()) } }
-            fun query(value: String) {
-                val input = requireNotNull(find(appId("route_app_search")))
+            fun query(value: String, field: String = "route_app_search") {
+                val input = requireNotNull(find(appId(field)))
                 check(input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
                 }))
-                await("query_not_committed") { find(appId("route_app_search"))?.text?.toString() == value }
+                await("query_not_committed") { find(appId(field))?.text?.toString() == value }
             }
             stage = "application-picker"
-            nav(R.id.nav_audio)
+            press(R.id.nav_audio)
+            val originalRoute = instrument.onMain { runtime.currentSnapshot() }
+            check(!originalRoute.nativeAppRoute.active && originalRoute.nativeRouteRules.armed == null) { "existing_app_route" }
             press(R.id.native_app_route)
             await("route_dialog_missing") { find(appId("route_app_search")) != null }
-            await("catalog_unavailable") { instrument.onMain { runtime.currentSnapshot().audio.appCatalog.entries.any { it.packageName == "bin.mt.plus" } } }
-            check(textLabel(page.getString(R.string.route_select_output)) != null) { "unexpected_preselected_output" }
-            gallery?.save("route-dialog")
-            stage = "search-real-package"
-            query("bin.mt.plus")
-            tap(find(appId("route_app")))
-            await("known_package_missing") {
-                root?.findAccessibilityNodeInfosByText("bin.mt.plus")?.any { it.viewIdResourceName != appId("route_app_search") && it.text?.contains("bin.mt.plus") == true } == true
+            await("catalog_unavailable") { find(appId("route_browse_apps")) != null }
+            val packageName = instrument.onMain {
+                val available = runtime.currentSnapshot().audio.appCatalog.entries.filterNot { it.isSelf }
+                (available.firstOrNull { it.packageName == "bin.mt.plus" } ?: available.first()).packageName
             }
-            gallery?.save("route-search-mt")
-            instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            await("picker_did_not_close") { find(appId("route_app_search")) != null }
+            fun match() = root?.findAccessibilityNodeInfosByText(packageName)?.firstOrNull {
+                it.isClickable && it.viewIdResourceName != appId("route_app_search") && it.text?.toString()?.substringAfterLast('\n') == packageName
+            }
+            check(find(appId("route_selected_app")) == null) { "unexpected_preselected_app" }
+            gallery?.save("route-dialog")
+            stage = "search-inside-app-list"
+            tap(find(appId("route_browse_apps")))
+            await("picker_search_missing") { find(appId("app_picker_query")) != null }
+            fun searchBounds() = Rect().also { bounds ->
+                requireNotNull(find(appId("app_picker_query"))).getBoundsInScreen(bounds)
+            }
+            fun realIcon(pkg: String?): Boolean = instrument.onMain {
+                val list = android.view.inspector.WindowInspector.getGlobalWindowViews().asSequence()
+                    .mapNotNull { it.findViewById<android.widget.ListView>(R.id.app_picker_list) }.firstOrNull { it.isShown }
+                    ?: return@onMain false
+                (0 until list.childCount).any { index ->
+                    val row = list.getChildAt(index) as? android.widget.TextView ?: return@any false
+                    val shown = (row.compoundDrawablesRelative[0] as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return@any false
+                    val app = row.getTag(R.id.app_picker_list) as? org.sonicroute.core.AppCatalogEntry ?: return@any false
+                    (pkg == null || app.packageName == pkg) &&
+                        org.sonicroute.platform.catalogIconBitmap(page.packageManager, app, shown.width)?.let { reference ->
+                            try { shown.sameAs(reference) } finally { reference.recycle() }
+                        } == true
+                }
+            }
+            await("visible_icon_missing") { realIcon(null) }
+            gallery?.save("route-app-list")
+            val originalSearchBounds = searchBounds()
+            query(packageName, "app_picker_query")
+            await("filtered_icon_missing") { realIcon(packageName) }
+            gallery?.save("route-app-filtered")
+            check(searchBounds() == originalSearchBounds) { "filtered_search_field_moved" }
+            query("zz.sonicroute.no.such.installed.package", "app_picker_query")
+            await("list_empty_missing") { find(appId("app_picker_empty"))?.isVisibleToUser == true }
+            check(searchBounds() == originalSearchBounds) { "empty_search_field_moved" }
+            tap(find(appId("app_picker_clear")))
+            await("visible_list_not_restored") { realIcon(null) }
+            tap(find(appId("app_picker_cancel_inline"))?.takeIf { it.isVisibleToUser } ?: find("android:id/button2"))
+            await("cancel_selected_an_app") { find(appId("route_app_search")) != null && find(appId("route_selected_app")) == null }
+            receipt.putString("picker_icons", "visible package icon pixels matched the installed launcher before and after filtering; clear and cancel preserved selection")
+            receipt.putString("picker_search", "search field kept the same bounds across the full catalog, a package match and no matches")
+            stage = "search-real-package"
+            query(packageName)
+            await("known_package_missing") { match() != null }
+            gallery?.save(if (packageName == "bin.mt.plus") "route-search-mt" else "route-search-package")
             stage = "empty-search"
             query("zz.sonicroute.no.such.installed.package")
             await("empty_state_missing") { find(appId("route_search_empty")) != null }
             gallery?.save("route-search-empty")
             tap(find(appId("route_search_clear")))
-            await("clear_did_not_restore_catalog") { find(appId("route_search_empty")) == null && find(appId("route_search_clear")) == null }
+            await("clear_did_not_restore_catalog") { find(appId("route_browse_apps")) != null && find(appId("route_search_clear")) == null }
             stage = "physical-output-picker"
-            tap(find(appId("route_output")))
+            query(packageName)
+            await("known_package_missing") { match() != null }
+            tap(match())
             val speaker = page.getString(R.string.native_route_speaker)
-            await("speaker_not_offered") { root?.findAccessibilityNodeInfosByText(speaker)?.any { it.isVisibleToUser } == true }
+            await("speaker_not_offered") { textLabel(speaker)?.isCheckable == true }
+            val radioContainer = requireNotNull(textLabel(speaker)?.parent)
+            check((0 until radioContainer.childCount).none { radioContainer.getChild(it)?.isChecked == true }) { "unexpected_preselected_output" }
             gallery?.save("route-output-options")
-            instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            await("output_picker_did_not_close") { find(appId("route_app_search")) != null }
+            tap(textLabel(speaker))
+            await("speaker_not_selected") { textLabel(speaker)?.isChecked == true }
+            check(instrument.onMain { runtime.currentSnapshot().let {
+                it.nativeAppRoute == originalRoute.nativeAppRoute && it.nativeRouteRules == originalRoute.nativeRouteRules &&
+                    it.permissions.active == originalRoute.permissions.active
+            } }) { "search_or_selection_changed_routing" }
             val accessEntry = find(appId("route_permissions"))
             if (accessEntry != null && accessEntry.isVisibleToUser) {
                 tap(accessEntry)
@@ -90,11 +137,12 @@ internal class BusinessUiInterop(private val instrument: Instrumentation, privat
                 gallery?.save("route-permission-entry")
                 receipt.putString("route_permissions", "opened expanded Settings access methods")
             } else {
-                instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                tap(textLabel(page.getString(R.string.audio_close)))
                 await("route_dialog_did_not_close") { find(appId("native_app_route")) != null }
             }
             stage = "new-rule"
-            nav(R.id.nav_rules)
+            press(R.id.nav_settings)
+            press(R.id.open_rules)
             val original = instrument.onMain { runtime.currentSnapshot().volumeRules.toList() }
             val unused = OutputEvent.entries.firstOrNull { event -> original.none { it.event == event } }
                 ?: error("all_rule_slots_in_use")
@@ -141,7 +189,7 @@ internal class BusinessUiInterop(private val instrument: Instrumentation, privat
             await("rule_not_deleted") { rule() == null }
             check(instrument.onMain { runtime.currentSnapshot().volumeRules == original })
             restore = null
-            receipt.putString("business_ui", "real installed package search, empty/clear, explicit physical output choice, rule create/pause/delete passed; original rules restored")
+            receipt.putString("business_ui", "direct package search, empty/clear and explicit physical selection with unchanged route, preferences and backend; rule create/pause/delete and original rules restored")
             code = Activity.RESULT_OK
         } catch (e: Exception) {
             val problem = e.cause ?: e

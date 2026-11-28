@@ -10,6 +10,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -18,7 +19,7 @@ import android.view.Surface
 import org.sonicroute.core.*
 import java.nio.ByteBuffer
 
-data class SharedScreenState(val peer: String, val connected: Boolean)
+data class SharedScreenState(val peer: String, val connected: Boolean, val fullDisplayOnly: Boolean = Build.VERSION.SDK_INT < 34)
 
 /** One Android consent result, one destination session and at most one virtual display. */
 class SharedScreenProjection internal constructor(private val context: Context, private val changed: () -> Unit) {
@@ -33,7 +34,8 @@ class SharedScreenProjection internal constructor(private val context: Context, 
     val state get() = grant?.let { SharedScreenState(it.peer, it.encoder != null) }
     fun granted(session: String, peer: String) = grant?.let { it.session == session && it.peer == peer } == true
     fun capability() = if (grant != null) CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "one_projection",
-        limits = mapOf("codec" to "h264", "maxUnit" to ScreenFrames.MAX_UNIT.toString(), "grant" to generation.toString()))
+        limits = mapOf("codec" to "h264", "maxUnit" to ScreenFrames.MAX_UNIT.toString(), "grant" to generation.toString(),
+            "autoview" to "pc_viewer_v1"))
     else CapabilityEntry(CapabilityStatus.NEEDS_AUTHORIZATION, reason = "local_screen_consent", scope = "one_projection")
 
     fun begin(session: String, peer: String, result: Int, data: Intent, width: Int, height: Int, dpi: Int): Boolean {

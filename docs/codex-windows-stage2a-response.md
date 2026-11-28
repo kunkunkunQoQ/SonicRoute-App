@@ -9,7 +9,7 @@
 | 能力及操作 | 目录、输出枚举、系统媒体音量与自有测试音路由使用服务端快照及当前会话修订。测试音以 `audio.routed` 实际结果确认。PC 音频发送及捕获、媒体控制、文件、剪贴板和投屏留在其协议阶段。 |
 | 档案与身份 | ADB 档案保持原 ID。阶段 2A 只创建已认证 App 档案。App 与既有 ADB 的同机合并由阶段 2B 的双通道证明启用。 |
 
-协议规范见 [SRAP v1.0](protocol.md)，待实现扩展见 [阶段 2B 双通道绑定](srap-adb-alias-stage2b.md)。联调设备、APK 散列、失败项和产物见 [Windows 联调报告](../../outputs/android-srap-stage2a-20261128/实机联调报告.md)。
+协议规范见 [SRAP v1.0](protocol.md)，待实现扩展见 [阶段 2B 双通道绑定](srap-adb-alias-stage2b.md)。联调设备、APK 散列、失败项和产物记录在本地保存的阶段 2A Windows 联调报告中。
 
 ## Gemini 执行清单
 

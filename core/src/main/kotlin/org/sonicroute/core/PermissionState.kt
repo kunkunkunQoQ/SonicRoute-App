@@ -29,6 +29,7 @@ enum class Capability(val wireId: String) {
     VOLUME_OTHER_APPS("audio.volume.other_app"),
     BLUETOOTH_CONTROL("bluetooth.control"),
     MIRROR_DISPLAY("display.mirror"),
+    PROMPT_SHARING("sharing.prompt"),
     VIRTUAL_DISPLAY("display.virtual"),
     REMOTE_INPUT("display.input"),
     FILE_TRANSFER("files.transfer"),
@@ -245,6 +246,9 @@ class PermissionState(
         }
         return true
     }
+
+    /** Session-specific capability limits changed while their shared base entry stayed the same. */
+    fun sessionLimitsChanged() { capabilityRevision++ }
 
     fun updateCapabilities(
         expectedGeneration: Long,

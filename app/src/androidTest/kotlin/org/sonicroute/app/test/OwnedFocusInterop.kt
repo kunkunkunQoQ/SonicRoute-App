@@ -7,7 +7,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.SystemClock
-import android.widget.RadioGroup
+import android.view.View
 import org.sonicroute.app.R
 import org.sonicroute.core.OwnedFocusPhase
 import org.sonicroute.core.OwnedPlaybackState
@@ -30,7 +30,9 @@ internal class OwnedFocusInterop(private val instrument: Instrumentation) {
         try {
             val page = pages.launch()
             val runtime = instrument.onMain {
-                page.findViewById<RadioGroup>(R.id.navigation).check(R.id.nav_devices)
+                page.findViewById<View>(R.id.nav_audio).performClick()
+                val openDevices = page.findViewById<View>(R.id.open_devices)
+                check(openDevices.isShown && openDevices.performClick())
                 SonicRouteRuntime.getInstance(instrument.targetContext)
             }
             fun state() = instrument.onMain { runtime.currentSnapshot().audio.localPlayback }

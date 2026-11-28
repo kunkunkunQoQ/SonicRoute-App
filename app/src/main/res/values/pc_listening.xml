@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pc_listen_action">Play computer audio on this phone</string>
+    <string name="pc_listen_stop">Stop listening to computer audio</string>
+    <string name="pc_listen_choose">Choose a computer to listen to</string>
+    <string name="pc_listen_waiting">Waiting for audio from %1$s…</string>
+    <string name="pc_listen_await_permission">Allow audio sharing on %1$s to start listening.</string>
+    <string name="pc_listen_permission_timeout">%1$s did not confirm sharing in time. Try again.</string>
+    <string name="pc_listen_playing">Playing audio from %1$s</string>
+    <string name="pc_listen_stopped">Stopped listening to %1$s.</string>
+    <string name="pc_listen_declined">%1$s declined audio sharing.</string>
+    <string name="pc_listen_failed">Audio from %1$s could not be played. Try again.</string>
+    <string name="pc_listen_silent">%1$s has no audio to play. Start audio on the computer and try again.</string>
+    <string name="pc_listen_permission">On the computer, open Devices → this phone and turn on “Allow this phone to play computer audio”.</string>
+    <string name="pc_listen_unsupported">The connected computer does not support system audio sharing.</string>
+    <string name="pc_listen_unknown">The computer has not reported audio sharing availability.</string>
+    <string name="pc_listen_changed">The connection or sharing permission has changed. Select the computer again.</string>
+    <string name="pc_listen_output_unavailable">Audio playback is unavailable on this phone.</string>
+    <string name="pc_listen_multiple">The same computer has multiple active connections. Reconnect it before listening.</string>
+</resources>

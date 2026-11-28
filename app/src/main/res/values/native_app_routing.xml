@@ -1,5 +1,4 @@
 <resources>
-    <string name="native_route_title">App audio output</string>
     <string name="native_route_app">Source app</string>
     <string name="native_rule_title">Saved app outputs</string>
     <string name="native_rule_save">Save this app and output</string>
@@ -21,7 +20,6 @@
     <string name="native_route_needs_backend">Switching outputs requires Shizuku or direct root authorization.</string>
     <string name="native_route_root_lease">Direct root releases this route after five minutes. Restore it earlier with the button below.</string>
     <string name="native_route_root_expired">The five-minute direct root session ended. Apply again to start a new session.</string>
-    <string name="native_route_empty">Reopen this panel after a launchable media app and a physical output are available.</string>
     <string name="native_route_root_identity">The routing service could not authenticate its local connection. Check the selected backend and its authorization.</string>
     <string name="native_route_checking">Waiting for Android to confirm the playing tracks and their output.</string>
     <string name="native_route_restoring">Releasing the route and checking the original output.</string>

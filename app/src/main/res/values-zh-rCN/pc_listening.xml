@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pc_listen_action">在手机播放电脑声音</string>
+    <string name="pc_listen_stop">停止收听电脑声音</string>
+    <string name="pc_listen_choose">选择要收听的电脑</string>
+    <string name="pc_listen_waiting">正在等待%1$s的声音…</string>
+    <string name="pc_listen_await_permission">请在%1$s上允许共享声音，以开始收听。</string>
+    <string name="pc_listen_permission_timeout">%1$s未及时确认共享，可重新请求。</string>
+    <string name="pc_listen_playing">正在播放%1$s的声音</string>
+    <string name="pc_listen_stopped">已停止收听%1$s。</string>
+    <string name="pc_listen_declined">%1$s拒绝了声音共享。</string>
+    <string name="pc_listen_failed">无法播放%1$s的声音，请重试。</string>
+    <string name="pc_listen_silent">%1$s暂无可播放的声音。在电脑上播放声音后可重试。</string>
+    <string name="pc_listen_permission">在电脑端打开「设备 → 这台手机」，开启「允许此手机播放电脑声音」。</string>
+    <string name="pc_listen_unsupported">连接的电脑不支持共享系统声音。</string>
+    <string name="pc_listen_unknown">电脑尚未报告是否支持声音共享。</string>
+    <string name="pc_listen_changed">连接或共享授权已变化，请重新选择电脑。</string>
+    <string name="pc_listen_output_unavailable">这台手机当前无法播放声音。</string>
+    <string name="pc_listen_multiple">同一台电脑有多个活动连接，请重新连接后收听。</string>
+</resources>

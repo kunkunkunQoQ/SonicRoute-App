@@ -23,6 +23,8 @@ internal class MediaPlayersPage(private val activity: Activity, private val runt
     private val status = activity.findViewById<TextView>(R.id.media_status)
     private val access = activity.findViewById<Button>(R.id.media_access)
     private val rows = activity.findViewById<LinearLayout>(R.id.media_sessions)
+    private val otherRows = activity.findViewById<LinearLayout>(R.id.media_other_sessions)
+    private var lastInput: LocalMediaState? = null
     private var previous: LocalMediaState? = null
     init { access.setOnClickListener { openSettings() } }
 
@@ -39,22 +41,28 @@ internal class MediaPlayersPage(private val activity: Activity, private val runt
     }
 
     fun render(current: LocalMediaState) {
+        if (current === lastInput) return
+        lastInput = current
         val state = current.copy(players = current.players.map { it.copy(positionMs = 0) })
         if (state == previous) return
         previous = state
         rows.removeAllViews()
+        otherRows.removeAllViews()
         access.visibility = if (!state.accessGranted || state.unavailable) View.VISIBLE else View.GONE
         status.visibility = if (state.players.isEmpty() || state.truncated) View.VISIBLE else View.GONE
         status.setText(when {
-            !state.accessGranted -> R.string.media_hint
+            !state.accessGranted -> R.string.audio_players_access
             state.unavailable -> R.string.media_unavailable
             state.truncated -> R.string.media_truncated
-            else -> R.string.media_empty
+            else -> R.string.audio_players_empty
         })
-        for (player in state.players) addPlayer(player)
+        val players = state.players.sortedByDescending { it.playing }
+        rows.visibility = if (players.isEmpty()) View.GONE else View.VISIBLE
+        otherRows.visibility = if (players.size > 1) View.VISIBLE else View.GONE
+        players.forEachIndexed { index, player -> addPlayer(if (index == 0) rows else otherRows, player) }
     }
 
-    private fun addPlayer(player: MediaPlayerSnapshot) {
+    private fun addPlayer(container: LinearLayout, player: MediaPlayerSnapshot) {
         val spacing = activity.resources.getDimensionPixelSize(R.dimen.row_spacing)
         val stateText = activity.getString(when (player.state) {
             PlaybackState.STATE_PLAYING -> R.string.media_playing
@@ -64,17 +72,17 @@ internal class MediaPlayersPage(private val activity: Activity, private val runt
             PlaybackState.STATE_ERROR -> R.string.media_error
             else -> R.string.media_idle
         })
-        rows.addView(TextView(activity).apply {
+        container.addView(TextView(activity).apply {
             setPadding(0, spacing, 0, 0)
             setTextAppearance(R.style.SonicRoute_SectionTitle)
-            text = activity.getString(R.string.media_source, player.appLabel, stateText)
+            text = player.title.ifBlank { player.appLabel }
+            isAccessibilityHeading = true
         })
-        if (player.title.isNotBlank() || player.artist.isNotBlank()) {
-            rows.addView(TextView(activity).apply {
-                setTextAppearance(R.style.SonicRoute_Body)
-                text = listOf(player.title, player.artist).filter { it.isNotBlank() }.joinToString(" · ")
-            })
-        }
+        container.addView(TextView(activity).apply {
+            setTextAppearance(R.style.SonicRoute_Body)
+            text = listOf(player.artist, player.appLabel.takeIf { player.title.isNotBlank() }, stateText)
+                .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
+        })
         val controls = ActionStrip(activity)
         fun add(action: String, label: Int, icon: Int, flags: Long) {
             if (player.actions and flags == 0L) return
@@ -99,7 +107,6 @@ internal class MediaPlayersPage(private val activity: Activity, private val runt
         if (player.playing) add("pause", R.string.media_pause, R.drawable.ic_pause, PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE)
         else add("play", R.string.media_play, R.drawable.ic_play, PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PLAY_PAUSE)
         add("next", R.string.media_next, R.drawable.ic_track_next, PlaybackState.ACTION_SKIP_TO_NEXT)
-        if (controls.childCount > 0) rows.addView(controls)
-        else rows.addView(TextView(activity).apply { setText(R.string.media_no_actions) })
+        if (controls.childCount > 0) container.addView(controls)
     }
 }

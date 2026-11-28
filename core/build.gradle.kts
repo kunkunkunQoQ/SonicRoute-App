@@ -35,7 +35,7 @@ val checkMediaTransport by tasks.registering(JavaExec::class) {
     mainClass.set("org.sonicroute.core.MediaTransportCheckKt")
     val vectors = rootProject.layout.projectDirectory.file("docs/protocol-fixtures/srap-pcm-v1.txt")
     val mediaState = rootProject.layout.projectDirectory.file("docs/protocol-fixtures/srap-media-state-v1.txt")
-    inputs.files(vectors, mediaState)
+    inputs.files(vectors, mediaState, rootProject.layout.projectDirectory.file("docs/protocol-fixtures/srap-capture-v1.txt"))
     args(vectors.asFile.absolutePath, mediaState.asFile.absolutePath)
 }
 

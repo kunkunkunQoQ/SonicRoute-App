@@ -4,9 +4,19 @@
 
 SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局域网连接。[黄金样本](protocol-fixtures/srap-v1.txt)覆盖正常帧及边界。[双通道协议](srap-adb-alias-stage2b.md)定义 App 与 ADB 档案绑定和启用条件。文件和屏幕分别使用经能力协商的[文件传输扩展](files-transport.md)和[屏幕共享扩展](screen-transport.md)。
 
-Codex 根据 Gemini 提交的跨端需求审查并维护本规范。接口变更需核对旧版本、共享设备档案、功能能力和现有 ADB 行为，并把决策与互操作结果写入 [开发交接](../HANDOFF.md#后续分工与跨端交接)。
+接口变更须核对旧版本、共享设备档案、能力协商和已有 ADB 行为。双端目前的验收范围记录在[开发交接](verified-handoff-20261128.md)。
 
 ## 共同的业务端口
+
+### 由任一端发起共享
+
+手机端选择一个在线绑定会话后使用 Android 系统授权。电脑端从已认证设备行发起时，读取 `sharing.prompt` 为 `available` 且 scope 为 `local_confirmation`，发送 `sharing.request`，参数只有 `kind`，值为 `screen` 或 `audio`。成功回执中的 `kind` 须与请求一致，`state` 为 `awaiting_local_consent`。此时只有手机本地提示可用。真正的画面或声音仍须等待对应能力更新和首帧。
+
+电脑向手机发送电脑声音也可由电脑主动开始。两端以一次性请求号和当前能力修订匹配此操作。[声音协议](media-transport.md) · [共享与收听的固定线协议样本](protocol-fixtures/srap-business-v1.txt)
+
+请求绑定到发起端公钥和当前唯一 mTLS 会话，手机同时只保留一个请求，期限为 60 秒。同会话同类型的待处理请求合并。新提示限频，同一电脑在四秒内不能再次唤起选择框。手机已在共享、另一请求未处理时返回 `busy`。后台使用已有连接通知，打开且解锁的手机可进入系统选择框。断线、撤销、切换后端或到期会清理待处理操作。旧端没有此能力时，手机仍能从本地发起共享。
+
+手机允许投屏后，`display.mirror` 向选定的会话发布 `scope=one_projection`、`codec=h264`、本次数字 `grant` 和可选 `autoview=pc_viewer_v1`。Windows 对同一会话同一授权只打开一个查看器，收到并呈现解码画面后才显示。新类型、额外参数、幂等键和原始 UID 都不能触发本地请求。声音方向、权限范围与播放确认见[媒体传输](media-transport.md)。
 
 电脑音频 DATA 流的窗口、序号和信用回执，以及本地授权的播放器控制与变更通知，见[音频与媒体会话扩展](media-transport.md)。
 
@@ -28,7 +38,20 @@ Codex 根据 Gemini 提交的跨端需求审查并维护本规范。接口变更
 3. 使用 Android JSSE 和 Windows SslStream 的 TLS。TLS 1.3 优先，若受支持 Windows 版本需要 TLS 1.2，则只允许经验证的 ECDHE+AEAD 套件，并验证协商矩阵。首次 TLS 必须匹配邀请中的 Android 公钥指纹后才能递交秘密。Android 首配窗口仅允许固定配对消息，只有秘密、Windows 持钥证明和本地确认全通过时提交信任。Windows 持钥证明绑定双方公钥、邀请 ID、版本和服务器随机挑战，采用平台 ECDSA P-256/SHA-256。私钥通过 Android Keystore 与 Windows 系统保护存储。配对确认丢失时允许用同一已验证的请求恢复收据，禁止重消费邀请。
 4. 后续连接使用双向 TLS 固定双方公钥。失败、键变化、证书更新不匹配、过期或身份冲突时停止会话，按密钥轮转或重新配对流程处理。Android 主动撤销发送认证会话内的 `session.error(permission_lost)` 并关流。Windows 收到该事件或经公钥匹配的握手收到明确 `not_paired` 后关闭自动恢复，保留档案供用户重新配对。Windows 本地撤销关闭通道并删除可用信任状态。SRAP 1.0 未提供远程取消配对命令，手机端的信任通过手机列表管理。配对过程和日志不包含 ADB 密钥、设备序列及剪贴板正文。[Android Keystore](https://developer.android.com/privacy-and-security/keystore)
 
-### 邀请 URI
+### 附近设备配对
+
+手机在「电脑 → 配对电脑」打开限时窗口。Windows 在「设备 → 连接设备 → Android」发现手机临时名称。用户选择手机，在两端核对同一组八位数字并分别确认。配对成功后双方只通过固定公钥的 mTLS 会话选择和控制设备。发现、选中列表行和显示号码均不会保存信任。
+
+| 顺序 | 同一条临时 TLS 上的消息 | 核验 |
+| --- | --- | --- |
+| 1 | Windows 发送 `pair.nearby.begin`，带 `publicKey` 和 `commitment` | Windows 验证实际叶证书有效期、P-256 与 TLS 套件，记录本次证书公钥指纹。此握手不提供客户端证书。Android 仅在用户打开的 120 秒窗口接受请求，一次窗口最多发出五次挑战。 |
+| 2 | Android 返回 `pair.nearby.challenge`，带 16 字节 `inviteId` 与新生成的 32 字节 `challenge` | Windows 在收到挑战前已提交其随机数承诺。每条连接只处理一次近场挑战。 |
+| 3 | Windows 发送 `pair.nearby.prove`，带 32 字节 `nonce`、P-256 DER `signature` 与 `displayName` | Android 先验证承诺与签名，再回复该请求 `pair.result/pending`。两端分别计算八位号码，按四位一组显示。 |
+| 4 | Android 本地批准后发送同一请求的 `pair.result/confirmed`；Windows 本地批准并收到该状态后发送新请求 `pair.nearby.finish`，body 为 `{}` | Android 复核同一窗口、请求和 TLS，写入成功才返回该 finish 请求的 `pair.result/done`。Windows 须实际建立固定双方公钥的 mTLS 并读到能力快照才写入档案。 |
+
+字节串按顺序拼接。承诺为 SHA-256(ASCII `SRAP1/NEARBY/COMMIT`、零字节、Windows SPKI SHA-256、Windows 随机数)。签名原文为 ASCII `SRAP1/NEARBY/VERIFY`、零字节、窗口 ID、Android 挑战、Windows 随机数、Android SPKI SHA-256、Windows SPKI SHA-256、16 位大端主版本及 16 位大端协商次版本。两端取原文 SHA-256 的头四字节，按无符号大端整数对 100000000 取模，补足八位十进制。二进制字段使用无填充 base64url。取消、拒绝、断线、更换或关闭窗口使尚未提交的请求失效。若最后的完成回执丢失，Windows 只尝试以本次双方已经核验的公钥建立 mTLS。[双端固定样本](protocol-fixtures/srap-nearby-v1.txt)
+
+### 旧版邀请 URI
 
 规范形式为 `sonicroute://pair?v=1&id=<inviteId>&s=<secret>&fp=<SHA256>&h=<ip>&p=<port>`。可省略整组 `h` 和 `p`，此时从当前发现记录选择候选。候选只提供拨号地址，信任始终来自邀请公钥和双方的认证。广播服务标签为 `sr-<8 位小写十六进制>`，TXT 的 `v=1`、`inst=<16 位小写十六进制>`、`pair=0|1` 是临时提示。
 
@@ -41,7 +64,7 @@ Codex 根据 Gemini 提交的跨端需求审查并维护本规范。接口变更
 | `h` | IPv4 使用四段规范十进制。IPv6 接受裸字面量或一层方括号，禁止 IPv4-mapped IPv6。IPv6 链路本地地址需要接收方本地数值接口索引，例如 `[fe80::1%2512]` 中的 `12`。Android 接口名、数字索引在另一台设备上通常不可复用，Android 生成器应优先提供 IPv4/非链路本地 IPv6，或省略地址，由 mDNS 按本地接口补作用域。禁止 DNS 主机名、通配、组播和环回。 |
 | `p` | 1–65535 的十进制端口，禁止符号、空白和前导零。 |
 
-URI 长度上限 1024 个字符，允许去除整串首尾空白。参数名小写且只出现一次，顺序无关。拒绝未知字段、片段、路径、空字段和重复字段。除 IPv6 接口分隔符 `%25` 外禁止百分号转义，避免多重解码和分隔符歧义。可复制文本与二维码承载相同字节。Windows 当前通过主动粘贴导入邀请文本，支持粘贴扫描器解码的 URI。邀请为一次性凭据，禁止用于日志、诊断、命令行参数、档案和同步数据。只在匹配 Android 公钥且协商密码套件合规后发送秘密。复制到系统剪贴板时，Android 应设置敏感标记并尽可能限时清除。Windows 导入界面不回显邀请，不主动改写用户的剪贴板。
+URI 长度上限为 1024 个字符。参数名只允许小写且各出现一次，拒绝未知字段、片段、路径、重复或空字段。IPv6 接口分隔符可编码为 `%25`。旧客户端使用此一次性凭据，核验 Android 公钥与 TLS 密码套件后才发送秘密。凭据须从日志、命令行、档案和诊断中排除。新版两端的正式界面使用附近配对和双端核对号码。
 
 Windows 用当前用户的命名 CNG P-256 私钥，按本地应用数据目录区分身份。Schannel 按系统策略协商，客户端在发送 SRAP 数据之前检查 TLS 1.3 AEAD 或 TLS 1.2 ECDHE-ECDSA AEAD 白名单，并校验证书期限和叶证书 SPKI。客户端证书选择也要求远端公钥匹配。禁用明文降级、TLS 恢复和重新协商。配对确认收据丢失后，使用同一身份建立新的固定公钥 mTLS，只有收到已认证会话的首份能力快照才视为已配对。自动重连以网络地址、mDNS 通知和本地会话关闭驱动，先尝试上次认证端点，再验证短期发现记录。手动断开、移除或撤销后停止该档案自动重连。[Microsoft SslStream TLS 指南](https://learn.microsoft.com/dotnet/core/extensions/sslstream-best-practices)
 
@@ -83,7 +106,7 @@ TCP/TLS 连接只公开本协议。首个完整帧须为 `hello`，校验协议�
 | `owned_track` | 需要 `audio.play`。以已认证会话拥有的 `streamId` 寻址。写 `trackGainPercent`（整数 0–100）、`trackMuted`（布尔）之一或同时写，回读两项。只作用于 SonicRoute 的目标音轨。 |
 | `other_app` | 需要 `audio.volume.other_app`。目标为当前会话目录中的 `appKey`，服务端解析用户与实际 UID，外部请求不可直接指定 UID。写 `percent`（整数 0–100），结果标明经回读的作用范围。播放器变化后的重应用须以同一授权为条件。 |
 
-能力词表为 `catalog.apps`、`media.control`、`volume.device`、`audio.capture.device`、`audio.capture.app`、`audio.capture.exclusive`、`audio.play`、`audio.devices`、`audio.route.owned`、`audio.route.other_app`、`audio.volume.other_app`、`bluetooth.control`、`display.mirror`、`display.virtual`、`display.input`、`files.transfer`、`clipboard.sync`、`automation.rules`。
+能力词表为 `catalog.apps`、`media.control`、`volume.device`、`audio.capture.device`、`audio.capture.app`、`audio.capture.exclusive`、`audio.play`、`audio.devices`、`audio.route.owned`、`audio.route.other_app`、`audio.volume.other_app`、`bluetooth.control`、`sharing.prompt`、`display.mirror`、`display.virtual`、`display.input`、`files.transfer`、`clipboard.sync`、`automation.rules`。
 
 输出逻辑键为 `current`、`speaker`、`bt:<token>`、`wired:<token>` 和 `usb:<token>`。各 token 是不透明字符串，可包含冒号。Windows 合成 ID `android-out:<phoneKey>:<sinkKey>`，既有档案和输出键原样兼容。只有当前后端实际枚举并可操作的端点进入可选列表。
 

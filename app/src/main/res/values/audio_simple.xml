@@ -1,0 +1,16 @@
+<resources>
+    <string name="audio_app_output">App output</string>
+    <string name="audio_players_empty">No active media players.</string>
+    <string name="audio_players_access">Player controls need notification access.</string>
+    <string name="preview_options_label">Test tone settings</string>
+    <string name="preview_options_muted">Test tone muted</string>
+    <string name="audio_bluetooth_devices">Bluetooth devices</string>
+    <string name="audio_browse_apps">Browse installed apps</string>
+    <string name="audio_all_matches">Show all matches (%1$d)</string>
+    <string name="audio_change_app">Change app</string>
+    <string name="audio_route_more">More options</string>
+    <string name="audio_route_access">Set up Shizuku or root access</string>
+    <string name="audio_catalog_empty">No apps available to select.</string>
+    <string name="audio_outputs_empty">No audio outputs available.</string>
+    <string name="audio_close">Close</string>
+</resources>

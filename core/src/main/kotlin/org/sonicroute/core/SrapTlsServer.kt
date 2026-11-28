@@ -45,13 +45,17 @@ class SrapTlsServer(
     private val maxConcurrentConnections: Int = 6,
     private val onActiveSessionsChanged: (List<TrustedPeer>) -> Unit = {},
     onAliasChanged: (() -> Unit)? = null,
-    elapsedMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
+    elapsedMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
+    onPcListeningChanged: (grantChanged: Boolean) -> Unit = {}
 ) : Closeable {
 
     private var serverSocket: SSLServerSocket? = null
     private var acceptThread: Thread? = null
     private var connectionPool: ExecutorService? = null
     private val activeConnections = CopyOnWriteArrayList<SrapServerConnection>()
+    private val pcListening = PcAudioListening(onPcListeningChanged, { sid, token, stream ->
+        activeConnections.firstOrNull { it.sessionId == sid }?.stopPcAudio(sid, token, stream)
+    })
     private val authenticatedPeers = LinkedHashMap<String, TrustedPeer>()
     // Includes accepted sockets before JSSE handshake and before the first application frame.
     private val acceptedSockets = LinkedHashMap<SSLSocket, Timer?>()
@@ -66,6 +70,7 @@ class SrapTlsServer(
 
     fun retire() {
         retiring = true
+        pcListening.close()
         aliases?.cancel(reason = ProtocolError.STALE_SESSION)
     }
 
@@ -77,6 +82,17 @@ class SrapTlsServer(
         val peer = synchronized(authenticatedPeers) { authenticatedPeers[sessionId] } ?: return false
         return isRunning() && peers.findByFingerprint(peer.fingerprintSha256) != null
     }
+
+    fun pcListeningState(): PcListeningState = pcListening.snapshot()
+
+    fun requestPcAudio(session: String, peer: String): Boolean {
+        val play = bridge.currentPermissionSnapshot().entry(Capability.PLAY_AUDIO)
+        return uniqueSessionForPeer(peer) == session && play.status == CapabilityStatus.AVAILABLE &&
+            play.limits["pcm"] == SrapPcmInput.FORMAT && pcListening.request(session, peer)
+    }
+
+    fun stopPcAudio(session: String, request: String): Boolean =
+        pcListening.end(session, request, PcListenPhase.STOPPED)
 
     fun uniqueSessionForPeer(fingerprint: String): String? {
         if (!isRunning() || peers.findByFingerprint(fingerprint) == null) return null
@@ -223,6 +239,7 @@ class SrapTlsServer(
                 eventExecutor = connectionPool ?: throw IOException("receiver_closed"),
                 receiverActive = ::isRunning,
                 aliases = aliases,
+                pcListening = pcListening,
                 onEnding = { setAdmissionDeadline(socket, 1500) },
                 onPairingOnly = { remaining ->
                     setAdmissionDeadline(socket, remaining)
@@ -238,9 +255,11 @@ class SrapTlsServer(
                         synchronized(authenticatedPeers) { authenticatedPeers[sid] = peer }
                     }
                     onActiveSessionsChanged(activeAuthenticatedPeers())
+                    pcListening.connected(sid, peer.fingerprintSha256)
                 },
                 onClosed = { sid, _ ->
                     if (sid != null) {
+                        pcListening.disconnected(sid)
                         synchronized(authenticatedPeers) { authenticatedPeers.remove(sid) }
                         onActiveSessionsChanged(activeAuthenticatedPeers())
                     }
@@ -267,6 +286,7 @@ class SrapTlsServer(
     override fun close() {
         if (!running) return
         running = false
+        pcListening.close()
         aliases?.cancel(reason = ProtocolError.STALE_SESSION)
         pairingWindow.closeWindow()
         runCatching { serverSocket?.close() }

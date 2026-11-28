@@ -15,6 +15,6 @@
 ## 验证
 
 - JVM 运行 `:core:checkNativeAppRouteEvidence`。覆盖原播放器身份、单/多设备读回、来源证明、严格字段、启动路径及恢复拒绝条件。
-- 2026-11-28 小米 13、Shizuku Root、MT 管理器播放 WAV，独立 AudioService 和 AudioFlinger 三次确认同一活动播放器及 session 在 A2DP 端口 23887→听筒端口 2→A2DP 端口 23887。端口按当次枚举。[真机结果](../../outputs/dual-end-20261128/physical-media/route-06.json) · [跨厂商与权限审计](../../integration-docs/DUAL-END-20261128-PRIVILEGES.md)
-- 真机使用获准的实际第三方播放器与不同的物理输出。记录切换前、切换后和恢复后相同 UID、播放器/会话及实际输出。可用系统 `media.audio_flinger` 的活动轨道及其输出线程交叉验证。历史波点音乐案例发生在 2026-11-07，当时的数值只属于那次观测。[历史 E2](../../sonic%20route%20mobile/实验模块/reports/E2-应用路由.md) · [历史 E4](../../sonic%20route%20mobile/实验模块/reports/E4-独立音量.md)
+- 2026-11-28 小米 13、Shizuku Root、MT 管理器播放 WAV，独立 AudioService 和 AudioFlinger 三次确认同一活动播放器及 session 在 A2DP 端口 23887→听筒端口 2→A2DP 端口 23887。端口按当次枚举。原始读回和跨厂商权限审计保存在本地验收资料中。
+- 真机使用获准的实际第三方播放器与不同的物理输出。记录切换前、切换后和恢复后相同 UID、播放器/会话及实际输出。可用系统 `media.audio_flinger` 的活动轨道及其输出线程交叉验证。历史波点音乐案例发生在 2026-11-07，当时的数值只属于那次观测，详见本地历史记录 E2（应用路由）和 E4（独立音量）。
 - 独立无声夹具仅用于调试轨道生命周期。显式运行 `gradlew.bat -ProuteFixture :routefixture:assembleDebug` 生成单独 APK。夹具无需音频焦点、网络或录音权限，最多播放 90 秒。

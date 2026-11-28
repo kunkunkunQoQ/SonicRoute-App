@@ -21,12 +21,15 @@ import org.sonicroute.core.OutputEvent
 import org.sonicroute.core.ProtocolError
 import org.sonicroute.core.OperationResult
 import org.sonicroute.core.OwnedPlaybackState
+import org.sonicroute.core.PendingPairingRequest
 import org.sonicroute.core.PermissionSnapshot
 import org.sonicroute.core.StrictJson
 import org.sonicroute.core.SystemVolumeSnapshot
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.CopyOnWriteArraySet
+
+data class LocalSharingRequest(val session: String, val peer: String, val kind: String, val name: String)
 
 data class SonicRouteRuntimeSnapshot(
     val permissions: PermissionSnapshot,
@@ -44,7 +47,8 @@ data class SonicRouteRuntimeSnapshot(
     val playbackSharing: SharedPlaybackState?,
     val screenSharing: SharedScreenState?,
     val nativeAppRoute: NativeAppRoutingState,
-    val nativeRouteRules: NativeRouteRuleState
+    val nativeRouteRules: NativeRouteRuleState,
+    val sharingRequest: LocalSharingRequest? = null
 )
 
 /**
@@ -82,6 +86,9 @@ class SonicRouteRuntime private constructor(context: Context) {
     @Volatile private var fgsRunning: Boolean = false
     private var lastFgsMediaFlag: Boolean = false
     private var reconciling: Boolean = false
+    private var sharingRequest: LocalSharingRequest? = null
+    private val lastSharingPrompts = mutableMapOf<String, Long>()
+    private val expireSharingRequest = Runnable { clearSharingRequest() }
     private var audioPageVisible = true
     private var diagnosticsVisible = false
     private var appPickerOpen = false
@@ -129,11 +136,13 @@ class SonicRouteRuntime private constructor(context: Context) {
         onLanAvailabilityChanged = ::onLanAvailabilityChanged,
         onActiveSessionCountChanged = ::onActiveSessionCountChanged,
         onRemoteAudioActiveChanged = ::onRemoteAudioActiveChanged,
+        onSessionLimitsChanged = { permissionSession?.sessionLimitsChanged() },
         readSharedMedia = ::readSharedMedia,
         readSharedMediaPackageState = ::readSharedMediaPackageState,
         sharedClipboard = sharedClipboard,
         sharedCapture = sharedCapture,
         sharedScreen = sharedScreen,
+        requestLocalSharing = ::requestLocalSharing,
         fileStore = files,
         controlSharedMedia = ::controlSharedMedia
     )
@@ -149,15 +158,57 @@ class SonicRouteRuntime private constructor(context: Context) {
     fun isForegroundServiceRunning(): Boolean = fgsRunning
 
     fun captureSessionForPeer(peer: String): String? = lanController.uniqueSessionForPeer(peer)
+    fun requestPcAudio(session: String, peer: String) = lanController.requestPcAudio(session, peer)
+    fun stopPcAudio(session: String, request: String) = lanController.stopPcAudio(session, request)
     fun captureSource(app: String, uid: Int) = sharedCapture.source(app, uid)
-    fun sharePlayback(source: PlaybackCaptureSource, peer: String, session: String, resultCode: Int, data: android.content.Intent) =
+    fun sharePlayback(source: PlaybackCaptureSource?, peer: String, session: String, resultCode: Int, data: android.content.Intent) =
         lanController.uniqueSessionForPeer(peer) == session && lanController.hasTrustedSession(session) &&
-            sharedCapture.begin(source, peer, session, resultCode, data)
+            sharedCapture.begin(source, lastPermissionSnapshot.active, peer, session, resultCode, data)
+    fun choosePlaybackScope(id: Long, target: PlaybackCaptureSource?): Boolean {
+        val state = sharedCapture.state ?: return false
+        val session = lanController.uniqueSessionForPeer(state.peer) ?: return false
+        if (lastLanState.connectedPeers.none { it.fingerprintSha256 == state.peer } || keyguard.isDeviceLocked ||
+            !lanController.hasTrustedSession(session) || !sharedCapture.belongsTo(id, session)) return false
+        return sharedCapture.chooseAudioScope(id, target)
+    }
     fun stopSharingPlayback() = sharedCapture.stop()
     fun shareScreen(session: String, peer: String, result: Int, data: android.content.Intent, width: Int, height: Int, dpi: Int) =
         lanController.uniqueSessionForPeer(peer) == session && lanController.hasTrustedSession(session) &&
             sharedScreen.begin(session, peer, result, data, width, height, dpi)
     fun stopSharingScreen() = sharedScreen.stop()
+
+    private fun requestLocalSharing(session: String, peer: String, kind: String): OperationResult<Unit> {
+        val sender = lastLanState.connectedPeers.firstOrNull { it.fingerprintSha256 == peer }
+            ?: return OperationResult.Failure(ProtocolError.STALE_SESSION)
+        if (captureSessionForPeer(peer) != session) return OperationResult.Failure(ProtocolError.STALE_SESSION)
+        val request = LocalSharingRequest(session, peer, kind, sender.displayName)
+        if (sharingRequest == request) return OperationResult.Done(Unit)
+        val now = android.os.SystemClock.elapsedRealtime()
+        lastSharingPrompts.entries.removeAll { now - it.value >= 4_000 }
+        if (sharedScreen.state != null || sharedCapture.state != null || sharingRequest != null ||
+            peer in lastSharingPrompts) return OperationResult.Failure(ProtocolError.BUSY)
+        sharingRequest = request
+        lastSharingPrompts[peer] = now
+        main.postDelayed(expireSharingRequest, 60_000)
+        SonicRouteConnectionService.updateIfRunning(appContext)
+        publish()
+        return OperationResult.Done(Unit)
+    }
+
+    fun takeSharingRequest(request: LocalSharingRequest): Boolean {
+        if (sharingRequest !== request || keyguard.isDeviceLocked || !hasFocusedAppWindow()) return false
+        val valid = captureSessionForPeer(request.peer) == request.session && lanController.hasTrustedSession(request.session)
+        clearSharingRequest()
+        return valid
+    }
+
+    private fun clearSharingRequest() {
+        if (sharingRequest == null) return
+        sharingRequest = null
+        main.removeCallbacks(expireSharingRequest)
+        SonicRouteConnectionService.updateIfRunning(appContext)
+        publish()
+    }
 
     internal fun onProjectionServiceStopped(owner: Any) {
         if (owner === sharedScreen) sharedScreen.stop()
@@ -180,7 +231,8 @@ class SonicRouteRuntime private constructor(context: Context) {
         playbackSharing = sharedCapture.state,
         screenSharing = sharedScreen.state,
         nativeAppRoute = nativeAppRouting.state,
-        nativeRouteRules = nativeRouteRules.state
+        nativeRouteRules = nativeRouteRules.state,
+        sharingRequest = sharingRequest
     )
 
     // --- 1. UI Lifecycle ---
@@ -390,8 +442,14 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     fun decidePendingPairing(approve: Boolean) {
-        lanController.decidePendingPairing(approve)
+        if (lifecycleMachine.snapshot().uiAttached) lanController.decidePendingPairing(approve)
     }
+
+    fun decidePendingPairing(expected: PendingPairingRequest, approve: Boolean): Boolean =
+        lifecycleMachine.snapshot().uiAttached && lanController.decidePendingPairing(expected, approve)
+
+    fun cancelApprovedNearby(expected: PendingPairingRequest): Boolean =
+        lifecycleMachine.snapshot().uiAttached && lanController.cancelApprovedNearby(expected)
 
     fun decideAliasBinding(confirmationId: String, approve: Boolean) {
         if (lifecycleMachine.snapshot().uiAttached) lanController.decideAliasBinding(confirmationId, approve)
@@ -402,6 +460,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     fun stopLanByUser() {
+        clearSharingRequest()
         sharedScreen.stop()
         sharedCapture.stop()
         writePersistedActiveFlag(active = false, reason = "user_stopped")
@@ -605,7 +664,13 @@ class SonicRouteRuntime private constructor(context: Context) {
         nativeRouteRules.backendChanged(snapshot)
         nativeAppRouting.backendChanged(snapshot)
         if (genChanged) {
+            val replacingBackend = lastKnownGeneration >= 0
             lastKnownGeneration = snapshot.generation
+            if (replacingBackend) {
+                clearSharingRequest()
+                sharedCapture.stop()
+                sharedScreen.stop()
+            }
             probeInProgress = false
             feasibilityRunner?.cancelActive()
             lastFeasibilityReport = null
@@ -615,6 +680,7 @@ class SonicRouteRuntime private constructor(context: Context) {
                 return
             }
         }
+        if (lastPermissionSnapshot !== snapshot) return
         lanController.onPermissionSnapshotChanged(snapshot)
         publish()
     }
@@ -634,7 +700,9 @@ class SonicRouteRuntime private constructor(context: Context) {
             }, scope = "saf_tree",
             limits = mapOf("grant" to files.grant.toString(), "write" to tree.writable.toString(),
                 "chunk" to "32768", "maxFile" to "536870912"))
-        lastLocalCapabilities = updates + (Capability.CAPTURE_APP to sharedCapture.capability()) +
+        lastLocalCapabilities = updates + (Capability.CAPTURE_APP to sharedCapture.capability(false)) +
+            (Capability.CAPTURE_DEVICE to sharedCapture.capability(true)) +
+            (Capability.PROMPT_SHARING to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "local_confirmation")) +
             (Capability.MIRROR_DISPLAY to sharedScreen.capability()) +
             (Capability.FILE_TRANSFER to fileCapability) + (Capability.MEDIA_CONTROL to mediaCapability()) +
             (Capability.CLIPBOARD_SYNC to CapabilityEntry(
@@ -662,6 +730,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     private fun onLanStateChanged(state: LanServerState) {
         val previous = lastLanState
         lastLanState = state
+        sharingRequest?.let { if (lanController.uniqueSessionForPeer(it.peer) != it.session) clearSharingRequest() }
         sharedCapture.checkPeers(state.connectedPeers)
         sharedScreen.checkSession(lanController::hasTrustedSession)
         if (state.activeInvite != null && !lifecycleMachine.snapshot().pairingOpen) lifecycleMachine.onUserOpenPairing()

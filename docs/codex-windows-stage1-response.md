@@ -9,7 +9,7 @@
 | C · SRAP 1.0 | 固定 16 字节帧头、控制信封、配对报文结构、能力结构、错误及三种音量作用域。新增同一份 11 条黄金样本，C# 编解码与协议边界、Kotlin 独立帧读写均通过。 | Gemini 使用 [协议](protocol.md) 和 [样本](protocol-fixtures/srap-v1.txt) 实现 Android 接收、配对和 JSON 派发，随后与 Windows 客户端完成真正的 TLS 往返、版本和权限变化联调。 |
 | D · 特权能力与确认 | 规范按项定义自有音轨、第三方路由、第三方音量及独占捕获。路由成功需当前会话与目标的实际回读。 | Windows App 方式 UI 接入时按真实远端能力启用。第三方应用路由与音量、独占捕获均待目标范围和媒体实测。 |
 
-主要 Windows 源码为 [业务端口](../../当前项目/SonicRoute.AndroidAudio/PhoneOperationPort.cs)、[现有连接协调器](../../当前项目/SonicRoute.AndroidAudio/AndroidConnectionManager.cs)、[档案存储](../../当前项目/SonicRoute.AndroidAudio/AndroidPhoneStore.cs)、[输出模型](../../当前项目/SonicRoute.AndroidAudio/AndroidModels.cs)和 [SRAP 编解码](../../当前项目/SonicRoute.AndroidAudio/SrapProtocol.cs)。
+主要 Windows 源码为 [业务端口](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/SonicRoute.AndroidAudio/PhoneOperationPort.cs)、[现有连接协调器](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/SonicRoute.AndroidAudio/AndroidConnectionManager.cs)、[档案存储](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/SonicRoute.AndroidAudio/AndroidPhoneStore.cs)、[输出模型](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/SonicRoute.AndroidAudio/AndroidModels.cs)和 [SRAP 编解码](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/SonicRoute.AndroidAudio/SrapProtocol.cs)。
 
 ## Android 进入对端发布前的核对项
 
@@ -22,4 +22,4 @@
 - Windows `AndroidAudioChecks --gemini-android-contract` 通过 79 项。覆盖新旧输出键、IPv6 和含冒号 token、v1–v3 档案及音频配置、未知字段、旧路由 ID、App 公钥守卫和 SRAP 样本。另通过 `--managed-connections`、`--pairing-fixes`、`--identity-review`、`--device-actions`、`--android-file-directory`、`--direct-adb` 的隔离回归。涉及配对、断开和移除的结果来自夹具或本机回环。
 - Windows Native AOT Full/Lite x64 构建成功，各自在隔离数据目录启动并由控制通道正常退出。Lite 按原版型排除 Android 手机组件。
 - Android `:core:check` 通过，其中 `:core:checkSrapVectors` 独立检查 11 条帧样本。此轮 Android 工程只增加协议测试任务及交接资料，已交付 APK 的字节未变。
-- 构建与验证产物位于 `E:/kunkun/SonarSwitch/outputs/android-gemini-stage1-20261127`。本轮暂未在实体手机重新测试 Windows ADB 配对、蓝牙/有线/USB 出声及 App 局域网端到端联调。
+- 构建与验证产物保存在 2026-11-27 阶段 1 本地验收资料中。本轮暂未在实体手机重新测试 Windows ADB 配对、蓝牙/有线/USB 出声及 App 局域网端到端联调。

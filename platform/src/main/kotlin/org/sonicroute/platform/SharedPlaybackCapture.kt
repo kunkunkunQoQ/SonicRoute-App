@@ -18,14 +18,19 @@ import android.os.UserHandle
 import org.sonicroute.core.*
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class SharedPlaybackState(val app: String, val peer: String, val recording: Boolean)
+data class SharedPlaybackState(val app: String?, val peer: String, val recording: Boolean,
+    val needsAudioScope: Boolean, val grantId: Long, val ready: Boolean)
 data class PlaybackCaptureSource(val app: String, val uid: Int, val signer: String, val updatedAt: Long)
 
-/** A local, one-time Android consent for one package and one authenticated computer. */
+/** One local projection and one authenticated computer. Unknown video scope never enables an AudioRecord. */
 class SharedPlaybackCapture internal constructor(private val context: Context, private val changed: () -> Unit) {
-    private class Grant(val source: PlaybackCaptureSource, val peer: String, val session: String, val token: MediaProjection) {
-        val app get() = source.app
-        val uid get() = source.uid
+    private class Grant(val id: Long, val peer: String, val session: String, val token: MediaProjection) {
+        var source: PlaybackCaptureSource? = null
+        var deviceMedia = false
+        var needsAudioScope = false
+        var scopeReader: AutoCloseable? = null
+        val ready get() = source != null || deviceMedia
+        val app get() = source?.app
         lateinit var callback: MediaProjection.Callback
         var reader: PlaybackCapture? = null
     }
@@ -39,11 +44,13 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
     }
     private var listeningForPackage = false
     private val expire = Runnable { if (grant?.reader == null) stop() }
-    val state get() = grant?.let { SharedPlaybackState(it.app, it.peer, it.reader != null) }
-    fun granted(session: String, peer: String) = grant?.let { it.peer == peer && it.session == session } == true
-    fun capability(): CapabilityEntry = grant?.let {
-        CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "other_app:${it.app}",
-            limits = mapOf("pcm" to SrapPcmInput.FORMAT, "mode" to "playback_capture", "grant" to generation.toString()))
+    val state get() = grant?.let { SharedPlaybackState(it.app, it.peer, it.reader != null, it.needsAudioScope, it.id, it.ready) }
+    fun belongsTo(id: Long, session: String) = grant?.let { it.id == id && it.session == session } == true
+    fun granted(session: String, peer: String) = grant?.let { it.ready && it.peer == peer && it.session == session } == true
+    fun capability(deviceMedia: Boolean): CapabilityEntry = grant?.takeIf { it.ready && it.deviceMedia == deviceMedia }?.let {
+        CapabilityEntry(CapabilityStatus.AVAILABLE, scope = if (deviceMedia) "device_media" else "other_app:${it.app}",
+            limits = mapOf("pcm" to SrapPcmInput.FORMAT, "mode" to "playback_capture", "grant" to generation.toString(),
+                "autoplay" to "pc_output_v1"))
     } ?: CapabilityEntry(CapabilityStatus.NEEDS_AUTHORIZATION, reason = "local_playback_capture_consent")
 
     @Suppress("DEPRECATION")
@@ -56,8 +63,8 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
         PlaybackCaptureSource(app, uid, NativeAppRoutingIdentity.packageSigner(context, app), info.lastUpdateTime)
     }.getOrNull()
 
-    fun begin(selected: PlaybackCaptureSource, peer: String, session: String, resultCode: Int, data: Intent): Boolean {
-        if (source(selected.app, selected.uid) != selected) return false
+    fun begin(selected: PlaybackCaptureSource?, backend: Backend, peer: String, session: String, resultCode: Int, data: Intent): Boolean {
+        if (selected != null && source(selected.app, selected.uid) != selected) return false
         if (resultCode != android.app.Activity.RESULT_OK || grant != null ||
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
             !SonicRouteConnectionService.promoteProjection(this)) return false
@@ -66,43 +73,85 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
             val token = context.getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data)
                 ?: throw IllegalStateException("projection_refused")
             projection = token
-            val next = Grant(selected, peer, session, token)
-            val packages = IntentFilter().apply {
-                addAction(Intent.ACTION_PACKAGE_REMOVED); addAction(Intent.ACTION_PACKAGE_REPLACED)
-                addAction(Intent.ACTION_PACKAGE_CHANGED); addDataScheme("package")
-            }
-            if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(packageEvents, packages, Context.RECEIVER_NOT_EXPORTED)
-            else @Suppress("DEPRECATION") context.registerReceiver(packageEvents, packages)
-            listeningForPackage = true
+            val next = Grant(++generation, peer, session, token)
             next.callback = object : MediaProjection.Callback() {
                 override fun onStop() { if (grant === next) stop() }
             }
             token.registerCallback(next.callback, main)
-            generation++
             grant = next
             main.postDelayed(expire, 90_000)
-            changed()
-            true
+            when {
+                selected != null -> authorize(next, selected)
+                android.os.Build.VERSION.SDK_INT < 34 -> authorize(next, null)
+                else -> {
+                    val handle = ProjectionScopeReader.resolve(context, backend, token, data) { scope ->
+                        if (grant !== next) return@resolve
+                        when (scope) {
+                            ProjectionScopeReader.Scope.WholeDevice -> authorize(next, null)
+                            is ProjectionScopeReader.Scope.SingleApp -> {
+                                val name = runCatching { context.packageManager.getPackagesForUid(scope.uid)?.singleOrNull() }.getOrNull()
+                                val target = name?.let { source(it, scope.uid) }
+                                if (target != null) authorize(next, target) else stop()
+                            }
+                            ProjectionScopeReader.Scope.Unknown -> { next.needsAudioScope = true; changed() }
+                        }
+                    }
+                    if (grant === next) next.scopeReader = handle else handle.close()
+                    changed()
+                }
+            }
+            grant === next
         } catch (_: RuntimeException) {
-            grant = null
-            detachPackageListener()
-            runCatching { projection?.stop() }
-            SonicRouteConnectionService.endProjection(this)
+            if (grant != null) stop() else {
+                runCatching { projection?.stop() }
+                SonicRouteConnectionService.endProjection(this)
+            }
             false
         }
     }
 
+    fun chooseAudioScope(id: Long, target: PlaybackCaptureSource?): Boolean {
+        val g = grant?.takeIf { it.id == id && it.needsAudioScope } ?: return false
+        if (target != null && source(target.app, target.uid) != target) return false
+        return authorize(g, target)
+    }
+
+    private fun authorize(g: Grant, target: PlaybackCaptureSource?): Boolean {
+        if (target != null) {
+            val changes = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_REMOVED); addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addAction(Intent.ACTION_PACKAGE_CHANGED); addDataScheme("package")
+            }
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(packageEvents, changes, Context.RECEIVER_NOT_EXPORTED)
+                else @Suppress("DEPRECATION") context.registerReceiver(packageEvents, changes)
+            } catch (_: RuntimeException) {
+                stop()
+                return false
+            }
+            listeningForPackage = true
+        }
+        g.source = target
+        g.deviceMedia = target == null
+        g.needsAudioScope = false
+        changed()
+        return true
+    }
+
     @android.annotation.SuppressLint("MissingPermission")
-    fun open(session: String, peer: String, app: String): OperationResult<PlaybackCapture> {
-        val g = grant?.takeIf { it.app == app && it.peer == peer && it.session == session } ?: return OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED)
+    fun open(session: String, peer: String, app: String?): OperationResult<PlaybackCapture> {
+        val g = grant?.takeIf { it.ready && it.app == app && it.peer == peer && it.session == session } ?: return OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED)
         if (g.reader != null) return OperationResult.Failure(ProtocolError.BUSY)
-        if (source(app, g.uid) != g.source || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (g.source?.let { source(it.app, it.uid) != it } == true || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             stop()
             return OperationResult.Failure(ProtocolError.PERMISSION_LOST)
         }
         var allocated: AudioRecord? = null
         return try {
-            val config = AudioPlaybackCaptureConfiguration.Builder(g.token).addMatchingUid(g.uid).build()
+            val config = AudioPlaybackCaptureConfiguration.Builder(g.token).apply {
+                val source = g.source
+                if (source != null) addMatchingUid(source.uid) else excludeUid(Process.myUid())
+            }.build()
             val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(48000)
                 .setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build()
             val min = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
@@ -140,6 +189,7 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
     fun stop() {
         val g = grant ?: return
         grant = null
+        runCatching { g.scopeReader?.close() }
         detachPackageListener()
         generation++
         main.removeCallbacks(expire)

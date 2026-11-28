@@ -204,7 +204,9 @@ class SonicRouteConnectionService : Service() {
             val lc = snap.lifecycle
             val words = AppAppearance.forStrings(context)
             val title = words.getString(R.string.connection_title)
-            val text = when (lc.phase) {
+            val text = snap.sharingRequest?.let {
+                words.getString(if (it.kind == "screen") R.string.connection_request_screen else R.string.connection_request_audio, it.name)
+            } ?: when (lc.phase) {
                 LanServicePhase.CONNECTED -> words.getString(R.string.connection_connected, lan.connectedPeers.joinToString(", ") { it.displayName })
                 LanServicePhase.WAITING_FOR_LAN -> words.getString(R.string.connection_waiting, lan.trustedPeers.size)
                 LanServicePhase.LISTENING_PAIRING -> words.getString(R.string.connection_pairing, "${lan.localIp ?: "LAN"}:${lan.port}")

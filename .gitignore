@@ -1,8 +1,10 @@
 .gradle/
 .kotlin/
 .idea/
+.agent-bridge/
 **/build/
 local.properties
+key.properties
 *.iml
 *.jks
 *.keystore

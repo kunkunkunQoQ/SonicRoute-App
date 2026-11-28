@@ -28,6 +28,12 @@ class PermissionSession(private val onChange: (PermissionSnapshot) -> Unit) : Au
 
     fun currentSnapshot(): PermissionSnapshot = state.snapshot()
 
+    fun sessionLimitsChanged() {
+        if (closed) return
+        state.sessionLimitsChanged()
+        publish()
+    }
+
     fun updateCapabilities(
         expectedGeneration: Long,
         updates: Map<Capability, CapabilityEntry>

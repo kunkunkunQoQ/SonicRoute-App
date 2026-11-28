@@ -19,6 +19,7 @@ import org.sonicroute.core.PendingPairingRequest
 import org.sonicroute.core.PermissionSnapshot
 import org.sonicroute.core.MediaPlayerSnapshot
 import org.sonicroute.core.SrapPcmInput
+import org.sonicroute.core.PcListeningState
 import org.sonicroute.core.ProtocolError
 import org.sonicroute.core.RoutedDeviceReadback
 import org.sonicroute.core.SrapCodec
@@ -48,7 +49,9 @@ data class LanServerState(
     val aliasBinding: SrapAliasPrompt? = null,
     val trustedPeers: List<TrustedPeer> = emptyList(),
     val connectedPeers: List<TrustedPeer> = emptyList(),
-    val lastError: String? = null
+    val lastError: String? = null,
+    val approvedNearbyPairing: PendingPairingRequest? = null,
+    val pcListening: PcListeningState = PcListeningState()
 )
 
 /**
@@ -78,6 +81,9 @@ class LanServerController(
     private val sharedClipboard: LocalSharedClipboard? = null,
     private val sharedCapture: SharedPlaybackCapture? = null,
     private val sharedScreen: SharedScreenProjection? = null,
+    private val requestLocalSharing: (String, String, String) -> OperationResult<Unit> = { _, _, _ ->
+        OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
+    private val onSessionLimitsChanged: () -> Unit = {},
     private val fileStore: org.sonicroute.core.SharedFileStore? = null,
     private val controlSharedMedia: (String, String, Long?, (OperationResult<MediaPlayerSnapshot>) -> Unit) -> AutoCloseable =
         { _, _, _, done -> done(OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)); AutoCloseable {} }
@@ -127,6 +133,8 @@ class LanServerController(
 
 
     private val operationBridge = object : SrapOperationBridge {
+        override fun requestSharing(session: String, peer: String, revision: Long, kind: String) =
+            runAudioCommand(session, revision) { requestLocalSharing(session, peer, kind) }
         override fun grantsDisplay(session: String, peer: String) = sharedScreen?.granted(session, peer) == true
         override fun openDisplay(session: String, peer: String, revision: Long) = runAudioCommand(session, revision) {
             sharedScreen?.open(session, peer) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
@@ -135,6 +143,10 @@ class LanServerController(
         override fun openCapture(session: String, revision: Long, peer: String, app: String) =
             runAudioCommand(session, revision) {
                 sharedCapture?.open(session, peer, app) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+            }
+        override fun openDeviceCapture(session: String, revision: Long, peer: String) =
+            runAudioCommand(session, revision) {
+                sharedCapture?.open(session, peer, null) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
             }
         override val sharedFiles get() = fileStore
         override fun watchClipboard(session: String, capabilities: Long, watchId: String, changed: () -> Unit) =
@@ -165,6 +177,8 @@ class LanServerController(
         override fun listAppCatalog(): AppCatalogSnapshot? = audioController.currentState().let {
             if (it.catalogState == LauncherCatalogState.READY) it.appCatalog else null
         }
+        override fun appIconPng(entry: org.sonicroute.core.AppCatalogEntry): ByteArray? =
+            catalogIconPng(appContext.packageManager, entry)
         override fun readSystemMediaVolume(): SystemVolumeSnapshot = audioController.currentState().volume
         override fun writeSystemMediaVolume(sessionId: String, expectedRevision: Long, percent: Int) =
             runAudioCommand(sessionId, expectedRevision) {
@@ -314,6 +328,9 @@ class LanServerController(
     fun currentState(): LanServerState = state
 
     fun uniqueSessionForPeer(fingerprint: String) = tlsServer?.uniqueSessionForPeer(fingerprint)
+
+    fun requestPcAudio(session: String, peer: String) = tlsServer?.requestPcAudio(session, peer) == true
+    fun stopPcAudio(session: String, request: String) = tlsServer?.stopPcAudio(session, request) == true
     fun hasTrustedSession(sessionId: String) = tlsServer?.hasTrustedSession(sessionId) == true
 
     private fun currentDefaultLan(): Pair<Network, String>? {
@@ -368,8 +385,8 @@ class LanServerController(
         main.removeCallbacks(pairingExpiryRunnable)
         val wasOpen = pairingWindow.isWindowOpen() || pairingWindow.currentPendingRequest() != null
         pairingWindow.closeWindow()
-        if (wasOpen || state.activeInvite != null || state.pendingPairing != null) {
-            state = state.copy(activeInvite = null, pendingPairing = null)
+        if (wasOpen || state.activeInvite != null || state.pendingPairing != null || state.approvedNearbyPairing != null) {
+            state = state.copy(activeInvite = null, pendingPairing = null, approvedNearbyPairing = null)
             updateNsdAdvertisement()
             publish()
         }
@@ -378,6 +395,11 @@ class LanServerController(
     fun decidePendingPairing(approve: Boolean) {
         pairingWindow.decidePending(approve)
     }
+
+    fun decidePendingPairing(expected: PendingPairingRequest, approve: Boolean): Boolean =
+        pairingWindow.decidePending(expected, approve)
+
+    fun cancelApprovedNearby(expected: PendingPairingRequest): Boolean = pairingWindow.cancelApprovedNearby(expected)
 
     fun decideAliasBinding(confirmationId: String, approve: Boolean) {
         tlsServer?.decideAliasBinding(confirmationId, approve)
@@ -454,6 +476,7 @@ class LanServerController(
             nsdServiceName = null,
             activeInvite = null,
             pendingPairing = null,
+            approvedNearbyPairing = null,
             connectedPeers = emptyList(),
             lastError = errorDetail
         )
@@ -482,6 +505,14 @@ class LanServerController(
                     bridge = operationBridge,
                     elapsedMs = android.os.SystemClock::elapsedRealtime,
                     onAliasChanged = { main.post { if (generation == bindingGeneration) publish() } },
+                    onPcListeningChanged = { grantChanged ->
+                        main.post {
+                            if (!closed && generation == bindingGeneration) {
+                                if (grantChanged) onSessionLimitsChanged()
+                                publish()
+                            }
+                        }
+                    },
                     bindAddress = InetAddress.getByName(localIp),
                     onActiveSessionsChanged = { _ ->
                         onAudioThread(Unit) {
@@ -527,10 +558,8 @@ class LanServerController(
             main.postDelayed(pairingExpiryRunnable, PairingWindowController.DEFAULT_WINDOW_TTL_MS)
         }
         state = state.copy(enabled = true, listening = true, waitingForLan = false, port = server.localPort,
-            localIp = ip, androidFingerprintSha256 = id.fingerprintSha256Upper,
-            activeInvite = pairingWindow.currentInvite(), trustedPeers = peerStore.listPeers(), lastError = null)
-        updateNsdAdvertisement()
-        publish()
+            localIp = ip, androidFingerprintSha256 = id.fingerprintSha256Upper, lastError = null)
+        onPairingStateUpdated()
     }
 
     private fun closeDetachedServer(server: SrapTlsServer) {
@@ -562,9 +591,11 @@ class LanServerController(
         if (currentInvite == null) {
             main.removeCallbacks(pairingExpiryRunnable)
         }
+        val pending = pairingWindow.currentPendingRequest()
         state = state.copy(
             activeInvite = currentInvite,
-            pendingPairing = pairingWindow.currentPendingRequest(),
+            pendingPairing = pending,
+            approvedNearbyPairing = if (pending == null) pairingWindow.currentApprovedNearbyRequest() else null,
             trustedPeers = peerStore.listPeers()
         )
         updateNsdAdvertisement()
@@ -585,7 +616,7 @@ class LanServerController(
         closePairingWindow()
         teardownSocketAndNsdAsync()
         state = state.copy(listening = false, waitingForLan = chosen == null, port = 0, localIp = null,
-            nsdRegistered = false, nsdServiceName = null, activeInvite = null, pendingPairing = null,
+            nsdRegistered = false, nsdServiceName = null, activeInvite = null, pendingPairing = null, approvedNearbyPairing = null,
             connectedPeers = emptyList())
         onActiveSessionCountChanged(0)
         onRemoteAudioActiveChanged(false)
@@ -707,7 +738,8 @@ class LanServerController(
 
     private fun publish() {
         if (!closed) {
-            state = state.copy(aliasBinding = tlsServer?.aliasPrompt())
+            state = state.copy(aliasBinding = tlsServer?.aliasPrompt(),
+                pcListening = tlsServer?.pcListeningState() ?: PcListeningState())
             onStateChanged(state)
         }
     }

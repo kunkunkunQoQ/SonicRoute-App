@@ -3,59 +3,122 @@ package org.sonicroute.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.TextAppearanceSpan
 import android.util.DisplayMetrics
+import android.view.View
 import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 
-internal fun chooseProjectionPeer(page: Activity, runtime: SonicRouteRuntime, snap: SonicRouteRuntimeSnapshot, title: Int,
-    selected: (String, String) -> Unit) {
+internal fun chooseProjectionPeer(page: Activity, runtime: SonicRouteRuntime, snap: SonicRouteRuntimeSnapshot,
+    title: Int, guide: Int, selected: (String, String) -> Unit): AlertDialog? {
     val peers = snap.lan.connectedPeers.distinctBy { it.fingerprintSha256 }
-    if (peers.isEmpty()) return
-    val labels = peers.map { "${it.displayName}\n${it.fingerprintSha256}" }.toTypedArray()
-    AlertDialog.Builder(page).setTitle(title).setItems(labels) { _, which ->
-        val pin = peers[which].fingerprintSha256
+    if (peers.isEmpty()) return null
+    peers.singleOrNull()?.let {
+        val pin = it.fingerprintSha256
         val sid = runtime.captureSessionForPeer(pin)
-        if (sid != null) selected(pin, sid) else Toast.makeText(page, R.string.capture_expired, Toast.LENGTH_LONG).show()
-    }.setNegativeButton(android.R.string.cancel, null).show()
+        if (sid == null) Toast.makeText(page, R.string.capture_expired, Toast.LENGTH_LONG).show() else selected(pin, sid)
+        return null
+    }
+    val dialog = AlertDialog.Builder(page).setTitle(title).setNegativeButton(android.R.string.cancel, null).create()
+    val body = LinearLayout(dialog.context).apply {
+        orientation = LinearLayout.VERTICAL
+        val pad = resources.getDimensionPixelSize(R.dimen.screen_padding)
+        setPadding(pad, pad / 2, pad, 0)
+    }
+    body.addView(TextView(dialog.context, null, 0, R.style.SonicRoute_Body).apply { setText(guide) })
+    for (peer in peers) {
+        val pin = peer.fingerprintSha256
+        val session = runtime.captureSessionForPeer(pin)
+        body.addView(dialog.context.rowButton().apply {
+            text = SpannableStringBuilder(peer.displayName).append('\n').append(pin,
+                TextAppearanceSpan(context, R.style.SonicRoute_RowDetail), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setOnClickListener {
+                dialog.dismiss()
+                if (session != null && runtime.captureSessionForPeer(pin) == session) selected(pin, session)
+                else Toast.makeText(page, R.string.capture_expired, Toast.LENGTH_LONG).show()
+            }
+        })
+    }
+    dialog.setView(ScrollView(dialog.context).apply { addView(body) })
+    dialog.show()
+    return dialog
+}
+
+internal fun renderSharingAction(button: Button, status: TextView, available: Boolean, detail: String?,
+    startLabel: Int, stopLabel: Int, icon: Int) {
+    val active = detail != null
+    button.visibility = if (available || active) View.VISIBLE else View.GONE
+    if (button.isActivated != active) {
+        button.isActivated = active
+        button.setText(if (active) stopLabel else startLabel)
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(if (active) R.drawable.ic_clear else icon, 0,
+            if (active) 0 else R.drawable.ic_next, 0)
+    }
+    status.visibility = if (active) View.VISIBLE else View.GONE
+    if (active && status.text != detail) status.text = detail
 }
 
 internal class ScreenSharingPage(private val page: Activity, private val runtime: SonicRouteRuntime, saved: Bundle?) {
     private var peer = saved?.getString("screenPeer")
     private var session = saved?.getString("screenSession")
+    private var picker: AlertDialog? = null
     private val button = page.findViewById<Button>(R.id.share_screen)
     private val status = page.findViewById<TextView>(R.id.share_screen_status)
+    private val startLabel = if (Build.VERSION.SDK_INT >= 34) R.string.share_screen else R.string.screen_full_action
 
     init {
+        button.setText(startLabel)
         button.setOnClickListener {
             val current = runtime.currentSnapshot()
-            if (current.screenSharing != null) runtime.stopSharingScreen() else chooseProjectionPeer(page, runtime, current, R.string.screen_peer) { pin, sid ->
-                peer = pin
-                session = sid
-                runCatching {
-                    page.startActivityForResult(page.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), PROJECT)
-                }.onFailure { clear(); failed() }
+            if (current.screenSharing != null) {
+                runtime.stopSharingScreen()
+                return@setOnClickListener
             }
+            if (session != null || current.playbackSharing != null) return@setOnClickListener
+            val guide = if (Build.VERSION.SDK_INT >= 34) R.string.screen_guide else R.string.screen_full_guide
+            picker = chooseProjectionPeer(page, runtime, current, R.string.screen_peer, guide, ::requestProjection)
         }
+    }
+
+    val pending get() = session != null
+    fun requestProjection(pin: String, sid: String) {
+        if (pending) return
+        picker = null
+        if (runtime.captureSessionForPeer(pin) != sid) { failed(); return }
+        peer = pin
+        session = sid
+        runCatching {
+            val manager = page.getSystemService(MediaProjectionManager::class.java)
+            val intent = if (Build.VERSION.SDK_INT >= 34)
+                manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForUserChoice())
+            else manager.createScreenCaptureIntent()
+            page.startActivityForResult(intent, PROJECT)
+        }.onFailure { clear(); failed() }
     }
 
     fun render(snap: SonicRouteRuntimeSnapshot) {
         val sharing = snap.screenSharing
-        button.setText(if (sharing == null) R.string.share_screen else R.string.screen_stop)
-        button.isEnabled = sharing != null || snap.lan.connectedPeers.isNotEmpty() && snap.playbackSharing == null
-        status.text = when {
-            sharing != null -> page.getString(if (sharing.connected) R.string.screen_sending else R.string.screen_waiting,
-                snap.lan.connectedPeers.firstOrNull { it.fingerprintSha256 == sharing.peer }?.displayName ?: sharing.peer.take(12))
-            snap.playbackSharing != null -> page.getString(R.string.screen_stop_playback)
-            snap.lan.connectedPeers.isEmpty() -> page.getString(R.string.screen_connect)
-            else -> page.getString(R.string.screen_guide)
+        val detail = sharing?.let {
+            val target = snap.lan.trustedPeers.firstOrNull { peer -> peer.fingerprintSha256 == sharing.peer }?.displayName
+            val content = page.getString(if (sharing.fullDisplayOnly) R.string.screen_scope_full else R.string.screen_scope_selection)
+            page.getString(if (sharing.connected) R.string.screen_sending else R.string.screen_waiting, target ?: sharing.peer.take(12), content)
         }
+        renderSharingAction(button, status, snap.lan.connectedPeers.isNotEmpty() && snap.playbackSharing == null, detail,
+            startLabel, R.string.screen_stop, R.drawable.ic_screen)
     }
+
+    fun dismissPicker() { picker?.dismiss(); picker = null }
 
     @Suppress("DEPRECATION")
     fun activityResult(code: Int, result: Int, data: Intent?) {

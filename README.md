@@ -1,6 +1,12 @@
 # SonicRoute for Android
 
+本仓库是 SonicRoute 安卓端的源码和协议文档入口。Windows 客户端与 Native AOT Full/Lite 构建保存在 [SonicRoute 桌面仓库](https://github.com/kunkunkunQoQ/SonicRoute)。
+
 本版可独立管理手机音频，也可通过已配对的局域网电脑使用音频、媒体、文件和屏幕共享。实现、实机验收范围和已知限制见[双端交接与续测说明](docs/verified-handoff-20261128.md)。
+
+第一次连接时，将手机和电脑连入同一局域网。手机打开「电脑 → 配对电脑」，Windows 打开「设备 → 连接设备 → Android」，点选手机。核对两边的八位号码后，分别点确认。以后开启手机接收即可用同一设备档案重连。
+
+已连接时，在手机「电脑」页直接点投屏、在电脑播放手机声音，或在手机播放电脑声音。Windows 设备行也能发起投屏与收听手机。Android 在本机显示系统共享选择框。若 ROM 没有提供所选应用的声音身份，需再明确一次音频范围。手机首次收听电脑声音时，Windows 会在该手机的设备行提示授权。
 
 ## 早期版本沿革
 

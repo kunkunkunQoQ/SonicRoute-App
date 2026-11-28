@@ -11,7 +11,7 @@ function Read-Navigation {
     if ($tree -notmatch '(?s)(<\?xml.*?</hierarchy>)') {throw 'Navigation not available.'}
     return [xml]$Matches[1]
 }
-$pages=@('nav_pc','nav_rules','nav_settings','nav_audio')
+$pages=@('nav_pc','nav_settings','nav_audio')
 $tree=Read-Navigation
 $coords=@{}
 foreach($page in $pages) {
@@ -20,7 +20,7 @@ foreach($page in $pages) {
     $coords[$page]=@([int](([int]$Matches[1]+[int]$Matches[3])/2),[int](([int]$Matches[2]+[int]$Matches[4])/2))
 }
 $null=& $Adb -t $Transport shell dumpsys gfxinfo $package reset
-foreach($round in 1..3) {
+foreach($round in 1..4) {
     foreach($page in $pages) {
         & $Adb -t $Transport shell input tap $coords[$page][0] $coords[$page][1]
         if ($LASTEXITCODE -ne 0) {throw 'Input failed.'}
@@ -40,7 +40,7 @@ foreach ($p in @(50,90,95,99)) {
 }
 $rawFile=[IO.Path]::ChangeExtension($Report,'.framestats.txt')
 $raw | Set-Content -LiteralPath $rawFile
-[ordered]@{Device=$DeviceCode;Utc=[DateTime]::UtcNow.ToString('o');Rounds=3;Path=$pages;PauseMs=340;
+[ordered]@{Device=$DeviceCode;Utc=[DateTime]::UtcNow.ToString('o');Rounds=4;Path=$pages;PauseMs=340;
     Rendered=[int]$summary.Groups[1].Value;Janky=[int]$jank.Groups[1].Value;JankyPercent=[double]$jank.Groups[2].Value;
     FramePercentilesMs=$percentiles;Raw=[IO.Path]::GetFileName($rawFile)} | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $Report
 Get-Content -LiteralPath $Report

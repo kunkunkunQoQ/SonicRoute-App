@@ -26,8 +26,6 @@
     <string name="action_lan_stop">Stop receiver</string>
     <string name="action_pair_open">Pair a computer</string>
     <string name="action_pair_close">Close pairing</string>
-    <string name="action_copy_invite">Copy invitation</string>
-    <string name="lan_invite_display">On your computer, open Devices → Connect devices → Android. Paste the invitation, then confirm on this phone.</string>
     <string name="lan_pending_confirm">Confirm pairing with PC "%1$s"?\nWindows SPKI SHA-256:\n%2$s</string>
     <string name="action_pair_confirm">Confirm Pair</string>
     <string name="action_pair_reject">Reject</string>
@@ -69,9 +67,6 @@
     <string name="nav_pc">Computer</string>
     <string name="nav_settings">Settings</string>
     <string name="system_volume_title">Phone media volume</string>
-    <string name="media_section">Media players</string>
-    <string name="media_hint">To control compatible players, allow SonicRoute notification access in Android settings. SonicRoute uses their media sessions.</string>
-    <string name="media_empty">Play media in a compatible app to see its controls here.</string>
     <string name="media_truncated">Showing the first 16 active players.</string>
     <string name="owned_audio_focus">Request audio focus</string>
     <string name="owned_focus_tracks">Local preview · %1$s\nComputer playback · %2$s</string>
@@ -93,10 +88,8 @@
     <string name="media_preparing">Buffering</string>
     <string name="media_idle">Ready</string>
     <string name="media_error">Player error</string>
-    <string name="media_no_actions">This player has no available controls.</string>
     <string name="media_permission_title">Media player controls</string>
     <string name="settings_unavailable">Android could not open these settings.</string>
-    <string name="rules_title">Output volume rules</string>
     <string name="rule_add">Add rule</string>
     <string name="rule_edit">Edit rule</string>
     <string name="rule_remove">Delete rule</string>
@@ -127,8 +120,6 @@
     <string name="alias_waiting">Approved for %1$s. Waiting for the same computer over ADB.\nComputer key · %2$s</string>
     <string name="feedback_volume">Android could not apply the selected volume.</string>
     <string name="revoke_confirmation">Remove trust for %1$s and disconnect its active sessions?</string>
-    <string name="copied_invite">Invitation copied</string>
-    <string name="copy_failed">Android could not copy the invitation.</string>
     <string name="media_share">Share player info and controls with paired PCs</string>
     <string name="media_not_confirmed">The player did not confirm the action.</string>
     <string name="volume_percent">%1$d%%</string>
@@ -143,14 +134,16 @@
     <string name="folder_unavailable">The saved folder is unavailable. Reopen SonicRoute when the storage is ready, or choose another folder.</string>
     <string name="incoming_file">%1$s wants to send %2$s (%3$s) to %4$s.\nComputer key · %5$s</string>
     <string name="file_accept">Receive this file</string>
-    <string name="share_screen">Share phone screen</string>
+    <string name="share_screen">Share an app or your screen</string>
+    <string name="screen_full_action">Share your entire screen</string>
+    <string name="screen_full_guide">Android will ask permission to share your entire screen with this computer.</string>
+    <string name="screen_scope_full">your entire screen</string>
+    <string name="screen_scope_selection">your selected content</string>
     <string name="screen_stop">Stop sharing screen</string>
     <string name="screen_guide">Choose a connected computer, then select what to share in the Android dialog.</string>
-    <string name="screen_waiting">Open the shared screen on %1$s within 60 seconds.</string>
-    <string name="screen_sending">Sharing the screen with %1$s.</string>
-    <string name="screen_stop_playback">Stop sharing app audio before sharing the screen.</string>
+    <string name="screen_waiting">Connecting to %1$s to show %2$s…</string>
+    <string name="screen_sending">Sharing %2$s with %1$s.</string>
     <string name="screen_failed">Screen sharing could not start. Check the connection and try again.</string>
-    <string name="appearance_title">Appearance</string>
     <string name="appearance_theme">Theme</string>
     <string name="appearance_language">Language</string>
     <string name="appearance_chinese" translatable="false">简体中文</string>

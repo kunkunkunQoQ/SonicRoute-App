@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Checks,
     [Parameter(Mandatory)][string]$FullProduct,
+    [string]$WindowsRepository,
     [Parameter(Mandatory)][string]$Results,
     [Parameter(Mandatory)][int]$Transport,
     [Parameter(Mandatory)][string]$DeviceCode,
@@ -9,8 +10,11 @@ param(
     [switch]$CheckVolume,
     [switch]$CheckServiceRestart,
     [switch]$CheckWifiReturn,
-    [ValidateRange(0,180)][int]$ConnectedWindowSeconds = 0,
+    [switch]$NearbyPairing,
+    [ValidateRange(0,600)][int]$ConnectedWindowSeconds = 0,
     [switch]$PrivateUiHandoff,
+    [string]$PrivateUiCapture,
+    [switch]$UiMedia,
     [string]$ClipboardChecks,
     [string]$MediaChecks,
     [switch]$TemporaryMediaConsent,
@@ -22,8 +26,9 @@ param(
     [ValidateSet('bin.mt.plus','cn.wenyu.bodian')][string]$CapturePackage,
     [long]$CaptureMediaId,
     [string]$SoakChecks,
-    [ValidateRange(10,300)][int]$SoakSeconds = 180,
+    [ValidateRange(10,43200)][int]$SoakSeconds = 180,
     [switch]$LockDuringSoak,
+    [switch]$BackgroundDuringSoak,
     [string]$Adb = (Join-Path $env:LOCALAPPDATA 'Android/Sdk/platform-tools/adb.exe')
 )
 $ErrorActionPreference = 'Stop'
@@ -37,10 +42,16 @@ $run = [guid]::NewGuid().ToString('N')
 if ($CheckWifiReturn -and ($CheckServiceRestart -or $CheckVolume -or $ClipboardChecks -or $FilesChecks -or $AliasChecks -or $ScreenChecks -or $CaptureChecks -or $MediaChecks -or $SoakChecks)) {
     throw 'The physical Wi-Fi return test owns one dedicated run.'
 }
+if ($PrivateUiCapture) {
+    $PrivateUiCapture=(Get-Item -LiteralPath $PrivateUiCapture -ErrorAction Stop).FullName
+    $PrivateUiHandoff=$true
+    if (!$ConnectedWindowSeconds) { $ConnectedWindowSeconds=180 }
+}
+if ($UiMedia -and !$PrivateUiCapture) {throw 'Owned media screenshots require the private UI capture script.'}
 if ($PrivateUiHandoff -and (!$ConnectedWindowSeconds -or $CheckWifiReturn -or $CheckServiceRestart)) {
     throw 'The private-window run needs a bounded capture interval.'
 }
-if ($TemporaryMediaConsent -and !$MediaChecks) {throw 'Temporary media sharing requires the controlled WAV check.'}
+if ($TemporaryMediaConsent -and !$MediaChecks -and !$UiMedia) {throw 'Temporary media sharing requires the owned WAV fixture.'}
 if ($CapturePackage) {
     if (!$CaptureChecks -or $CaptureMediaId -le 0) { throw 'A capture checker and test recording are required.' }
     $captureUri = "content://media/external/audio/media/$CaptureMediaId"
@@ -54,8 +65,19 @@ $candidateCopy = Join-Path $root 'product/SonicRoute.exe'
 $null = New-Item -ItemType Directory -Path (Split-Path $candidateCopy)
 Copy-Item -LiteralPath ([IO.Path]::GetFullPath($FullProduct)) -Destination $candidateCopy
 $FullProduct = $candidateCopy
-$baselineConfig = Join-Path $PSScriptRoot '../../当前项目/Native/Measurements/IdleProfile.json'
+$windowsRoots = if ($WindowsRepository) { $WindowsRepository } else {
+    foreach ($relative in '../../SonicRoute','../..','../../当前项目') { Join-Path $PSScriptRoot $relative }
+}
+$baselineConfig = $windowsRoots | ForEach-Object { Join-Path $_ 'Native/Measurements/IdleProfile.json' } |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (!$baselineConfig) { throw 'Supply -WindowsRepository with the SonicRoute Windows source checkout.' }
 Copy-Item -LiteralPath $baselineConfig -Destination (Join-Path $profile 'config.json')
+if ($PrivateUiCapture) {
+    $config=Get-Content -Raw -LiteralPath (Join-Path $profile 'config.json') | ConvertFrom-Json -AsHashtable
+    $config.MainSidebarCollapsed=$false
+    $config.QuickPanelShowPhoneAudio=$true
+    $config | ConvertTo-Json -Depth 14 | Set-Content (Join-Path $profile 'config.json') -Encoding utf8
+}
 function Start-Child([string]$Command, [string[]]$Arguments, [switch]$IsCandidate) {
     $info = [Diagnostics.ProcessStartInfo]::new($Command)
     $info.UseShellExecute = $false
@@ -101,25 +123,32 @@ function Record([string]$Value) {
 function Measure-LockState([switch]$WithUidEstimate) {
     & (Join-Path $PSScriptRoot 'Get-AndroidPowerSample.ps1') -Adb $Adb -Transport $Transport -WithUidEstimate:$WithUidEstimate
 }
+function Publish-UiReceipt([string]$Name,$Content) {
+    $temporary=Join-Path $root ($Name+'.pending')
+    [IO.File]::WriteAllText($temporary,($Content | ConvertTo-Json -Depth 6))
+    [IO.File]::Move($temporary,(Join-Path $root $Name))
+}
 if ($LockDuringSoak -and !$SoakChecks) { throw 'A live soak check is required for the screen-off measurement.' }
+if ($BackgroundDuringSoak -and !$SoakChecks) {throw 'Background evidence requires a live soak check.'}
 $rsa = [Security.Cryptography.RSA]::Create(3072)
-$hostTest = $instrument = $server = $null
+$hostTest = $instrument = $server = $uiWorker = $null
 try {
     Record "FULL_SHA256 $((Get-FileHash -LiteralPath $FullProduct).Hash)"
-    $hostTest = Start-Child (Get-Command dotnet).Source @([IO.Path]::GetFullPath($Checks),'--srap-live-pcm',$profile,$Output)
+    $entry = if ($NearbyPairing) { '--srap-live-nearby' } else { '--srap-live-pcm' }
+    $hostTest = Start-Child (Get-Command dotnet).Source @([IO.Path]::GetFullPath($Checks),$entry,$profile,$Output)
     $errors = $hostTest.StandardError.ReadToEndAsync()
     $pin = $null
     do {
         $line = Read-Line $hostTest 20
         if ($null -eq $line) { throw 'Windows probe exited before invitation.' }
         if ($line -match '^PUBLIC_PIN ([0-9A-F]{64})$') { $pin = $Matches[1] }
-    } until ($line -eq 'INVITE')
+    } until ($line -eq $(if ($NearbyPairing) { 'NEARBY' } else { 'INVITE' }))
     if (!$pin) { throw 'Windows public pin unavailable.' }
     $wrap = [Convert]::ToBase64String($rsa.ExportSubjectPublicKeyInfo()).TrimEnd('=').Replace('+','-').Replace('/','_')
     $aliasFlag = if ($AliasChecks) { 'yes' } else { 'no' }
     $clipboardFlag = if ($ClipboardChecks) { 'yes' } else { 'no' }
     $confirmFileFlag = if ($FilesChecks -and $ConfirmFixtureFile) { 'yes' } else { 'no' }
-    $suiteSeconds = [Math]::Min(660, 360 + $ConnectedWindowSeconds + $(if ($SoakChecks) { $SoakSeconds } else { 0 }))
+    $suiteSeconds = 360 + $ConnectedWindowSeconds + $(if ($SoakChecks) { $SoakSeconds } else { 0 })
     $captureFlag = if ($CapturePackage) { $CapturePackage } else { 'none' }
     $restartFlag = if ($CheckServiceRestart) { 'yes' } else { 'no' }
     $mediaFlag = if ($MediaChecks) { 'yes' } else { 'no' }
@@ -128,6 +157,15 @@ try {
     $wifiFlag = if ($CheckWifiReturn) { 'yes' } else { $phoneArgs += @('-w','-r'); 'no' }
     $phoneArgs += @('-e','wifiReturn',$wifiFlag,'-e','alias',$aliasFlag,'-e','clipboard',$clipboardFlag,'-e','confirmFixtureFile',$confirmFileFlag,'-e','captureSource',$captureFlag,'-e','restart',$restartFlag,'-e','media',$mediaFlag,'-e','temporaryMediaConsent',$consentFlag,'-e','seconds',[string]$suiteSeconds,'-e','pin',$pin,
         '-e','run',$run,'-e','wrap',$wrap,'org.sonicroute.app.test/org.sonicroute.app.test.LanInteropRunner')
+    if ($PrivateUiCapture) {
+        $phoneArgs=$phoneArgs[0..($phoneArgs.Count-2)]+@('-e','liveUi','yes','-e','uiMedia',$(if($UiMedia){'yes'}else{'no'}),$phoneArgs[-1])
+    }
+    if ($BackgroundDuringSoak) {
+        $phoneArgs=$phoneArgs[0..($phoneArgs.Count-2)]+@('-e','backgroundSoak','yes',$phoneArgs[-1])
+    }
+    if ($NearbyPairing) {
+        $phoneArgs=$phoneArgs[0..($phoneArgs.Count-2)]+@('-e','nearby','yes',$phoneArgs[-1])
+    }
     $instrument = Start-Child $Adb $phoneArgs
     $instrumentErrors = $instrument.StandardError.ReadToEndAsync()
     do {
@@ -137,10 +175,32 @@ try {
             $null = & $Adb -t $Transport shell am start -W --windowingMode 1 -n org.sonicroute.app/.MainActivity
             if ($LASTEXITCODE -ne 0) { throw 'Android product activity failed to launch.' }
         }
-    } until ($line -match '^INSTRUMENTATION_STATUS: wrapped=([a-zA-Z0-9+/=]+)$')
-    $plaintext = $rsa.Decrypt([Convert]::FromBase64String($Matches[1]), [Security.Cryptography.RSAEncryptionPadding]::OaepSHA256)
-    try { $hostTest.StandardInput.WriteLine([Text.Encoding]::UTF8.GetString($plaintext)); $hostTest.StandardInput.Flush() }
-    finally { [Array]::Clear($plaintext) }
+    } until (($NearbyPairing -and $line -match '^INSTRUMENTATION_STATUS: nearby_service=(sr-[a-f0-9]{8}(?:-[0-9]+)?)$') -or
+             (!$NearbyPairing -and $line -match '^INSTRUMENTATION_STATUS: wrapped=([a-zA-Z0-9+/=]+)$'))
+    if ($NearbyPairing) {
+        $hostTest.StandardInput.WriteLine($Matches[1])
+        $hostTest.StandardInput.Flush()
+        do {
+            $line=Read-Line $hostTest 35
+            if ($null -eq $line) {throw ('Nearby discovery or pairing failed. '+$errors.Result)}
+            if ($line -notmatch '^COMPARE ') {Record $line}
+        } until ($line -match '^COMPARE ([a-f0-9]{64})$')
+        $windowsCode=$Matches[1]
+        do {
+            $line=Read-PhoneLine 25
+            if ($null -eq $line -or $line -match 'interop=failed|INSTRUMENTATION_CODE:') {throw 'Phone comparison did not become visible.'}
+        } until ($line -match '^INSTRUMENTATION_STATUS: nearby_compare=([a-f0-9]{64})$')
+        if ($Matches[1] -cne $windowsCode) {throw 'The two independently calculated comparison codes differ.'}
+        & $Adb -t $Transport shell "run-as org.sonicroute.app sh -c 'echo $windowsCode > cache/interop-$run.nearby'"
+        if ($LASTEXITCODE) {throw 'Unable to deliver the comparison for this test session.'}
+        $hostTest.StandardInput.WriteLine('APPROVE')
+        $hostTest.StandardInput.Flush()
+        Record 'PASS nearby pairing compared both local codes, approved both participants and used no clipboard.'
+    } else {
+        $plaintext = $rsa.Decrypt([Convert]::FromBase64String($Matches[1]), [Security.Cryptography.RSAEncryptionPadding]::OaepSHA256)
+        try { $hostTest.StandardInput.WriteLine([Text.Encoding]::UTF8.GetString($plaintext)); $hostTest.StandardInput.Flush() }
+        finally { [Array]::Clear($plaintext) }
+    }
     while ($null -ne ($line = Read-Line $hostTest 80)) { Record $line }
     if (!$hostTest.WaitForExit(6000) -or $hostTest.ExitCode -ne 0) { Record $errors.Result; throw 'Windows PCM interoperability failed.' }
     do {
@@ -168,25 +228,84 @@ try {
             } until ($notice -eq 'INSTRUMENTATION_STATUS: peer=disconnected')
             Record 'PRIVATE_UI_READY Original Full exited cleanly; its isolated profile can be opened on the private desktop.'
         }
-        $readyInfo = [ordered]@{Pid=$server.Id; CandidateId=$run; CandidateRoot=$root; Executable=$FullProduct; TrustedData=$profile; PhoneTransport=$Transport; PrivateDesktop=[bool]$PrivateUiHandoff}
+        $readyInfo = [ordered]@{Pid=$server.Id; CandidateId=$run; CandidateRoot=$root; Executable=$FullProduct; FullSha256=(Get-FileHash -LiteralPath $FullProduct).Hash; TrustedData=$profile; PhoneTransport=$Transport; PrivateDesktop=[bool]$PrivateUiHandoff}
         $readyInfo | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'ui-window.json')
+        if ($PrivateUiCapture) {
+            $arguments=@('-NoProfile','-NonInteractive','-File',$PrivateUiCapture,'-Handoff',(Join-Path $root 'ui-window.json'),'-Seconds',[string]$ConnectedWindowSeconds)
+            if ($UiMedia) { $arguments+='-Media' }
+            $uiWorker=Start-Child (Get-Command pwsh).Source $arguments
+            $uiOutput=$uiWorker.StandardOutput.ReadToEndAsync()
+            $uiErrors=$uiWorker.StandardError.ReadToEndAsync()
+        }
         if (!$PrivateUiHandoff) {Record 'CONNECTED_UI_READY Android and Native Full share a real trusted session.'}
         $finishAt = [DateTime]::UtcNow.AddSeconds($ConnectedWindowSeconds)
         if ($PrivateUiHandoff) {
             do {
                 $remaining = [int][Math]::Ceiling(($finishAt-[DateTime]::UtcNow).TotalSeconds)
                 if ($remaining -le 0) {throw 'No authenticated private desktop session.'}
-                $notice = Read-PhoneLine $remaining
+                if ($uiWorker) {
+                    $read=$instrument.StandardOutput.ReadLineAsync()
+                    $which=[Threading.Tasks.Task]::WhenAny([Threading.Tasks.Task[]]@($read,$uiWorker.WaitForExitAsync())).WaitAsync([TimeSpan]::FromSeconds($remaining)).GetAwaiter().GetResult()
+                    if (![object]::ReferenceEquals($which,$read)) {throw ('Private desktop exited before the phone reconnected. '+$uiErrors.Result)}
+                    $notice=$read.GetAwaiter().GetResult()
+                } else { $notice = Read-PhoneLine $remaining }
                 if ($null -eq $notice) {throw 'Android ended before the private desktop connected.'}
             } until ($notice -eq 'INSTRUMENTATION_STATUS: peer=connected')
             [DateTime]::UtcNow.ToString('o') | Set-Content -LiteralPath (Join-Path $root 'ui-peer-live.txt')
             Record 'PASS Android independently observed the same trusted PC reconnect on the private desktop.'
         }
+        $phoneShot=$false
+        $mediaChecked=$false
         while (!(Test-Path -LiteralPath (Join-Path $root 'ui-window.done')) -and [DateTime]::UtcNow -lt $finishAt) {
             if (!$PrivateUiHandoff -and $server.HasExited) { throw 'The authenticated product instance left before UI inspection.' }
-            Start-Sleep -Milliseconds 250
+            if ($uiWorker -and $uiWorker.HasExited -and $uiWorker.ExitCode -ne 0) { throw ('Private window verification failed. '+$uiErrors.Result) }
+            if ($uiWorker -and !$phoneShot -and (Test-Path -LiteralPath (Join-Path $root 'ui-phone.requested'))) {
+                $phoneShot=$true
+                $imageDir=Join-Path $root 'ui/android'
+                $null=New-Item -ItemType Directory -Path $imageDir -Force
+                $expected=@('connected-peer.png')
+                if ($UiMedia) { $expected+='connected-owned-wav.png' }
+                $seen=@{}
+                $mediaReady=$false
+                & $Adb -t $Transport shell run-as org.sonicroute.app touch "cache/interop-$run.ui"
+                if ($LASTEXITCODE -ne 0) {throw 'Phone was unavailable for the paired window request.'}
+                do {
+                    $remaining=[int][Math]::Ceiling(($finishAt-[DateTime]::UtcNow).TotalSeconds)
+                    if ($remaining -le 0) {throw 'Phone frames exceeded the private window deadline.'}
+                    $notice=Read-PhoneLine ([Math]::Min(45,$remaining))
+                    if ($null -eq $notice -or $notice -match 'interop=failed|peer=disconnected') {throw 'Phone identity or visible surface was lost during capture.'}
+                    if ($notice -match '^INSTRUMENTATION_STATUS: windows_media_ready=(yes|no)$') {$mediaReady=$Matches[1] -eq 'yes'}
+                    if ($notice -match '^INSTRUMENTATION_STATUS: image=(connected-(?:peer|owned-wav)\.png)$') {
+                        $name=$Matches[1]
+                        if ($name -notin $expected -or $seen.ContainsKey($name)) {throw 'Unexpected repeated phone frame.'}
+                        $destination=Join-Path $imageDir $name
+                        & $Adb -t $Transport exec-out run-as org.sonicroute.app cat "cache/ui-$run/$name" > $destination
+                        if ($LASTEXITCODE -ne 0) {throw 'The requested phone frame could not be read.'}
+                        $bytes=[IO.File]::ReadAllBytes($destination)
+                        if ($bytes.Length -lt 2048 -or [Convert]::ToHexString($bytes,0,8) -ne '89504E470D0A1A0A') {throw 'Incomplete phone window pixels.'}
+                        $seen[$name]=@{sha256=(Get-FileHash -LiteralPath $destination).Hash;receivedUtc=[DateTimeOffset]::UtcNow.ToString('o')}
+                    }
+                } until ($notice -match '^INSTRUMENTATION_STATUS: phone_ui=(peer|peer_and_owned_wav)$')
+                if (!$seen.ContainsKey('connected-peer.png')) {throw 'Missing verified phone connection window.'}
+                if (($Matches[1] -eq 'peer_and_owned_wav') -ne $seen.ContainsKey('connected-owned-wav.png')) {throw 'Phone media frame and its confirmation differed.'}
+                Publish-UiReceipt 'ui-phone.done' @{role='verified paired peer';source='foreground Android Activity PixelCopy';soleOwnedPlaying=$mediaReady;files=$seen}
+            }
+            if ($uiWorker -and !$mediaChecked -and (Test-Path -LiteralPath (Join-Path $root 'ui-media.requested'))) {
+                $mediaChecked=$true
+                & $Adb -t $Transport shell run-as org.sonicroute.app touch "cache/interop-$run.ui-verify"
+                if ($LASTEXITCODE -ne 0) {throw 'Phone unavailable for media identity readback.'}
+                do {
+                    $remaining=[int][Math]::Ceiling(($finishAt-[DateTime]::UtcNow).TotalSeconds)
+                    if ($remaining -le 0) {throw 'Media identity readback deadline expired.'}
+                    $notice=Read-PhoneLine ([Math]::Min(18,$remaining))
+                    if ($null -eq $notice -or $notice -match 'interop=failed|peer=disconnected') {throw 'Phone disconnected before media identity readback.'}
+                } until ($notice -match '^INSTRUMENTATION_STATUS: windows_media_verified=(yes|no)$')
+                Publish-UiReceipt 'ui-media-confirmed.json' @{soleOwnedPlaying=($Matches[1] -eq 'yes');checkedUtc=[DateTimeOffset]::UtcNow.ToString('o')}
+            }
+            Start-Sleep -Milliseconds 400
         }
         if ($PrivateUiHandoff -and !(Test-Path -LiteralPath (Join-Path $root 'ui-window.done'))) { throw 'Private desktop capture did not finish in time.' }
+        if ($uiWorker -and (!$phoneShot -or !$uiWorker.WaitForExit(12000) -or $uiWorker.ExitCode -ne 0)) {throw 'Both ends did not complete the requested paired screenshot.'}
     }
     if ($CheckWifiReturn) {
         $phoneFile = Join-Path $profile 'android-phone.json'
@@ -255,7 +374,11 @@ try {
         $extra += ,@($MediaChecks, '--srap-live-media',$selection)
     }
     if ($ScreenChecks) { $extra += ,@($ScreenChecks, '--srap-live-screen') }
-    if ($CaptureChecks) { $extra += ,@($CaptureChecks, '--srap-live-capture') }
+    if ($CaptureChecks) {
+        $captureArgs=@($CaptureChecks, '--srap-live-capture')
+        if ($CapturePackage) { $captureArgs+=$CapturePackage }
+        $extra += ,$captureArgs
+    }
     if ($FilesChecks) { $extra += ,@($FilesChecks, '--srap-live-files') }
     if ($AliasChecks) { $extra += ,@($AliasChecks, '--srap-live-alias',[string]$Transport,'keep-adb') }
     if ($SoakChecks) { $extra += ,@($SoakChecks, '--srap-live-soak',[string]$SoakSeconds) }
@@ -265,7 +388,8 @@ try {
         $extraProcess = Start-Child (Get-Command dotnet).Source $arguments
         try {
             $extraErrors = $extraProcess.StandardError.ReadToEndAsync()
-            while ($null -ne ($line = Read-Line $extraProcess 185)) {
+            $readTimeout=if ($probe[1] -eq '--srap-live-soak') { [Math]::Min(665,[Math]::Max(185,$SoakSeconds+60)) } else {185}
+            while ($null -ne ($line = Read-Line $extraProcess $readTimeout)) {
                 Record $line
                 if ($TemporaryMediaConsent -and $probe[1] -eq '--srap-live-media' -and $line -eq 'MEDIA_FIXTURE_KEY_REQUIRED') {
                     & $Adb -t $Transport shell run-as org.sonicroute.app touch "cache/interop-$run.media-lookup"
@@ -300,13 +424,49 @@ try {
                 }
                 if ($CapturePackage -and $probe[1] -eq '--srap-live-capture') {
                     if ($line -eq 'CAPTURE_GRANT_REQUIRED') {
-                        $null = & $Adb -t $Transport shell am start -W --windowingMode 1 -n org.sonicroute.app/.MainActivity
+                        $null = & $Adb -t $Transport shell am start -W --activity-single-top --windowingMode 1 -n org.sonicroute.app/.MainActivity
                         if ($LASTEXITCODE -ne 0) { throw 'The product did not regain foreground for the capture consent.' }
                         & $Adb -t $Transport shell run-as org.sonicroute.app touch "cache/interop-$run.capture"
                         if ($LASTEXITCODE -ne 0) { throw 'The capture fixture could not open its scoped consent dialog.' }
+                        do {
+                            $phoneNotice=Read-PhoneLine 18
+                            if ($null -eq $phoneNotice -or $phoneNotice -match 'interop=failed|INSTRUMENTATION_CODE:') {throw "System audio chooser was not observed. $phoneNotice"}
+                            if ($phoneNotice -match '^INSTRUMENTATION_STATUS: capture_failure=[a-zA-Z0-9_-]+$') {Record $phoneNotice}
+                            if ($phoneNotice -eq 'INSTRUMENTATION_STATUS: capture=audio_runtime_permission_required') {Record 'PHONE_AUDIO_PERMISSION_FOCUSED User action required on the phone.'}
+                            if ($phoneNotice -eq 'INSTRUMENTATION_STATUS: capture=system_consent_focused') {Record "PHONE_AUDIO_SYSTEM_CHOOSER_FOCUSED User action required on the phone for the dedicated $CapturePackage test audio."}
+                            if ($phoneNotice -eq 'INSTRUMENTATION_STATUS: capture=system_chooser_png') {
+                                $png=Join-Path $root 'phone-audio-system-chooser.png'
+                                & $Adb -t $Transport exec-out run-as org.sonicroute.app cat "cache/interop-$run.chooser.png" > $png
+                                $bytes=[IO.File]::ReadAllBytes($png)
+                                if ($LASTEXITCODE -or $bytes.Length -lt 2048 -or [Convert]::ToHexString($bytes,0,8) -ne '89504E470D0A1A0A') {throw 'Incomplete phone system chooser picture.'}
+                                & $Adb -t $Transport shell run-as org.sonicroute.app rm "cache/interop-$run.chooser.png"
+                            }
+                        } until ($phoneNotice -eq 'INSTRUMENTATION_STATUS: capture=system_consent_required')
+                        $consentBy=[datetime]::UtcNow.AddSeconds(165)
+                        do {
+                            $remaining=[int][Math]::Ceiling(($consentBy-[datetime]::UtcNow).TotalSeconds)
+                            if ($remaining -le 0) {throw 'User selection of the dedicated test player was not observed in time.'}
+                            $scopeNotice=Read-PhoneLine $remaining
+                            if ($null -eq $scopeNotice -or $scopeNotice -match 'interop=failed|INSTRUMENTATION_CODE:') {throw "Phone left before scoped selection. $scopeNotice"}
+                            if ($scopeNotice -match '^INSTRUMENTATION_STATUS: capture_failure=[a-zA-Z0-9_-]+$') {Record $scopeNotice}
+                            if ($scopeNotice -eq 'INSTRUMENTATION_STATUS: capture=scope_waiting_for_app_ui') {
+                                Record 'PHONE_AUDIO_SCOPE_RETURN System selection completed. Opening the app-owned source selection.'
+                                $null=& $Adb -t $Transport shell am start -W --activity-single-top --windowingMode 1 -n org.sonicroute.app/.MainActivity
+                            }
+                        } until ($scopeNotice -match '^INSTRUMENTATION_STATUS: capture=(?:explicit|verified)_fixture_app_selected$')
                     } elseif ($line -eq "CAPTURE_PACKAGE $CapturePackage") {
+                        & $Adb -t $Transport shell run-as org.sonicroute.app test -f "cache/interop-$run.source.png"
+                        if ($LASTEXITCODE -eq 0) {
+                            $sourcePng=Join-Path $root 'phone-audio-source-search.png'
+                            & $Adb -t $Transport exec-out run-as org.sonicroute.app cat "cache/interop-$run.source.png" > $sourcePng
+                            $sourceBytes=[IO.File]::ReadAllBytes($sourcePng)
+                            if ($LASTEXITCODE -or $sourceBytes.Length -lt 2048 -or [Convert]::ToHexString($sourceBytes,0,8) -ne '89504E470D0A1A0A') {throw 'Incomplete phone source search picture.'}
+                            & $Adb -t $Transport shell run-as org.sonicroute.app rm "cache/interop-$run.source.png"
+                        }
                         $null = & $Adb -t $Transport shell am start -W --grant-read-uri-permission -a android.intent.action.VIEW -d $captureUri -t audio/wav -n $component
                         if ($LASTEXITCODE -ne 0) { throw 'Unable to play the generated recording in the selected app.' }
+                        $extraProcess.StandardInput.WriteLine('OWNED_WAV_OPENED')
+                        $extraProcess.StandardInput.Flush()
                     }
                 }
                 if ($ConfirmFixtureFile -and $probe[1] -eq '--srap-live-files' -and $line -match '^FILES_OFFER name=(SonicRoute-transfer-[a-f0-9]{12}\.bin) bytes=1048593 sha256=[0-9A-F]{64}\.') {
@@ -341,16 +501,37 @@ try {
         else { throw 'Phone clipboard verification or restoration was not observed.' }
     }
     if ($TemporaryMediaConsent) {
-        if ($result.Result -notmatch 'INSTRUMENTATION_RESULT: remote_media=pause_and_resume_callbacks_confirmed' -or $result.Result -notmatch 'INSTRUMENTATION_RESULT: media_sharing=restored_off') {
-            throw 'Remote callbacks and restoration of the temporary phone sharing setting were not both confirmed.'
+        if ($result.Result -notmatch 'INSTRUMENTATION_RESULT: media_sharing=(restored_off|preserved_on|untouched)') {throw 'The original phone media sharing setting was not confirmed.'}
+        Record "Android confirmed the prior media sharing preference: $($Matches[1])."
+        if ($MediaChecks) {
+            if ($result.Result -notmatch 'INSTRUMENTATION_RESULT: remote_media=pause_and_resume_callbacks_confirmed') {throw 'The owned Windows playback callbacks were not confirmed.'}
+            Record 'Android verified pause/play callbacks and resumed its test WAV.'
         }
-        Record 'Android verified actual pause/play callbacks, resumed its test WAV, and restored media sharing to off.'
+    }
+    if ($BackgroundDuringSoak) {
+        if ($result.Result -notmatch 'INSTRUMENTATION_RESULT: soak_visibility=background_event_wait') {throw 'Android did not confirm its foreground window left focus and the pinned session remained connected.'}
+        Record 'The Android Activity moved to the background and the fixture waited on a scoped file event.'
     }
     Record 'Android confirmed pairing, connection, and test cleanup.'
 } finally {
     if ($server -and !$server.HasExited) { try { $null = Control 'exit' } catch { Write-Warning 'Isolated product exit failed.' } }
     if ($instrument -and !$instrument.HasExited) {
         $null = & $Adb -t $Transport shell run-as org.sonicroute.app touch "cache/interop-$run.done"
+        if (!$CheckWifiReturn -and !$instrument.WaitForExit(12000)) {Write-Warning 'The phone fixture is still finishing its scoped cleanup.'}
+    }
+    if ($CapturePackage -and $instrument -and $instrument.HasExited) {
+        foreach ($diagnostic in ($instrument.StandardOutput.ReadToEnd() -split '\r?\n')) {
+            if ($diagnostic -match '^INSTRUMENTATION_(?:STATUS: (?:capture=[a-z_]+|capture_failure=[a-zA-Z0-9_-]+|peer=(?:connected|disconnected))|RESULT: (?:interop=[a-zA-Z0-9_-]+|shortMsg=Process crashed\.)|CODE: -?\d+)$') {
+                Record $diagnostic
+            }
+        }
+    }
+    if ($uiWorker) {
+        if (!$uiWorker.HasExited) {
+            [IO.File]::WriteAllText((Join-Path $root 'ui-window.cancel'),'Host closed the capture interval.')
+            $null=$uiWorker.WaitForExit(10000)
+        }
+        $uiWorker.Dispose()
     }
     if ($CheckWifiReturn -and $instrument -and !$restored) {
         $null = & $Adb -t $Transport shell run-as org.sonicroute.app touch "cache/interop-$run.done" 2>$null

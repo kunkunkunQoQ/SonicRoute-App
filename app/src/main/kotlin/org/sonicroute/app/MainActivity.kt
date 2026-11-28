@@ -2,7 +2,6 @@ package org.sonicroute.app
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
@@ -10,9 +9,6 @@ import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.TextAppearanceSpan
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -28,8 +24,6 @@ import android.widget.Toast
 import org.sonicroute.core.AudioOutputKind
 import org.sonicroute.core.Backend
 import org.sonicroute.core.BackendStatus
-import org.sonicroute.core.LanServicePhase
-import org.sonicroute.core.LanStopReason
 import org.sonicroute.core.OperationResult
 import org.sonicroute.core.OwnedFocusPhase
 import org.sonicroute.core.OwnedPlaybackState
@@ -51,45 +45,38 @@ class MainActivity : Activity() {
         AppAppearance.activityOverride(newBase)?.let(::applyOverrideConfiguration)
     }
     private lateinit var runtime: SonicRouteRuntime
-    private var lastSnapshot: SonicRouteRuntimeSnapshot? = null
     private var lastOutputSignature: String = ""
-    private var lastPeersSignature: String = ""
     private var updatingSystemSlider = false
     private var updatingTrackSlider = false
     private var notificationPermissionPrompted = false
     private lateinit var rulesPage: VolumeRulesPage
     private lateinit var mediaPage: MediaPlayersPage
     private lateinit var capturePage: PlaybackSharingPage
+    private lateinit var pcListeningPage: PcAudioListeningPage
     private lateinit var screenPage: ScreenSharingPage
     private lateinit var appearancePage: AppearancePage
     private lateinit var nativeRouteDialog: NativeAppRouteDialog
     private var restoreRouteDialog: Bundle? = null
     private var stoppedRouteDialog: Bundle? = null
-    private lateinit var inviteClipboard: InvitationClipboard
+    private var clearPreviousInvite: (() -> Unit)? = null
     private lateinit var navigation: RadioGroup
     private var activePage = R.id.nav_audio
     private var offsets = Bundle()
-    private var backendExpanded = false
+    private lateinit var computerPage: ComputerPage
+    private lateinit var settingsSections: SettingsSections
+    private var syncingTab = false
+    private var previewExpanded = false
+    private var bluetoothExpanded = false
+    private var backHandler: android.window.OnBackInvokedCallback? = null
     private var revealPermissions = false
-    private var connectionDetailsExpanded = false
     private var pendingOffsetPage: Int? = null
-    private var lastConsent: String? = null
+    private var lastConsent: Any? = null
     private var started = false
 
-    private val uiObserver: (SonicRouteRuntimeSnapshot) -> Unit = { snap ->
-        lastSnapshot = snap
-        render(snap)
-    }
+    private val uiObserver: (SonicRouteRuntimeSnapshot) -> Unit = ::render
 
     private lateinit var backendButtons: Map<Backend, Button>
     private lateinit var activeBackend: TextView
-    private lateinit var lanStatus: TextView
-    private lateinit var btnLanToggle: Button
-    private lateinit var btnLanPair: Button
-    private lateinit var btnLanCopyInvite: Button
-    private lateinit var lanInviteText: TextView
-    private lateinit var lanPeersStatus: TextView
-    private lateinit var lanPeersContainer: LinearLayout
     private lateinit var outputsContainer: LinearLayout
     private lateinit var bluetoothStatus: TextView
     private lateinit var btnBtPermission: Button
@@ -115,13 +102,6 @@ class MainActivity : Activity() {
         }
 
         activeBackend = findViewById(R.id.active_backend)
-        lanStatus = findViewById(R.id.lan_status)
-        btnLanToggle = findViewById(R.id.btn_lan_toggle)
-        btnLanPair = findViewById(R.id.btn_lan_pair)
-        btnLanCopyInvite = findViewById(R.id.btn_lan_copy_invite)
-        lanInviteText = findViewById(R.id.lan_invite_text)
-        lanPeersStatus = findViewById(R.id.lan_peers_status)
-        lanPeersContainer = findViewById(R.id.lan_peers_container)
         outputsContainer = findViewById(R.id.outputs_container)
         bluetoothStatus = findViewById(R.id.bluetooth_status)
         btnBtPermission = findViewById(R.id.btn_bt_permission)
@@ -134,40 +114,55 @@ class MainActivity : Activity() {
         systemVolumeSlider = findViewById(R.id.system_volume_slider)
         trackGainLabel = findViewById(R.id.track_gain_label)
         trackGainSlider = findViewById(R.id.track_gain_slider)
-        inviteClipboard = InvitationClipboard(applicationContext)
+        clearPreviousInvite = previousInvitationCleanup(applicationContext)
+        computerPage = ComputerPage(this, runtime, savedInstanceState, ::maybeRequestNotificationPermission)
+        settingsSections = SettingsSections(this, savedInstanceState)
         rulesPage = VolumeRulesPage(this, runtime)
         mediaPage = MediaPlayersPage(this, runtime)
         capturePage = PlaybackSharingPage(this, runtime, savedInstanceState)
+        pcListeningPage = PcAudioListeningPage(this, runtime)
         screenPage = ScreenSharingPage(this, runtime, savedInstanceState)
         appearancePage = AppearancePage(this, runtime::refreshAppearance)
         runtime.refreshAppearance()
         nativeRouteDialog = NativeAppRouteDialog(this, runtime) {
-            backendExpanded = true
             revealPermissions = true
-            showDisclosure(R.id.backend_options, R.id.backend_list, true)
-            navigation.check(R.id.nav_settings)
+            settingsSections.openPermissions()
+            openPage(R.id.nav_settings)
         }
         restoreRouteDialog = savedInstanceState?.getBundle("routePicker")
         findViewById<Button>(R.id.native_app_route).setOnClickListener { nativeRouteDialog.show() }
         navigation = findViewById(R.id.navigation)
         offsets = savedInstanceState?.getBundle("pageOffsets") ?: Bundle()
-        backendExpanded = savedInstanceState?.getBoolean("backendExpanded") ?: false
-        connectionDetailsExpanded = savedInstanceState?.getBoolean("connectionDetails") ?: false
-        findViewById<View>(R.id.brand_header).visibility =
-            if (resources.configuration.screenHeightDp in 1..410) View.GONE else View.VISIBLE
-        findViewById<Button>(R.id.backend_options).setOnClickListener {
-            backendExpanded = !backendExpanded
-            showDisclosure(R.id.backend_options, R.id.backend_list, backendExpanded)
+        previewExpanded = savedInstanceState?.getBoolean("previewExpanded") == true
+        bluetoothExpanded = savedInstanceState?.getBoolean("bluetoothExpanded") == true
+        findViewById<View>(R.id.open_devices).setOnClickListener { openPage(R.id.open_devices) }
+        findViewById<View>(R.id.open_rules).setOnClickListener { openPage(R.id.open_rules) }
+        findViewById<View>(R.id.page_back).setOnClickListener { openPage(parentTab(activePage)) }
+        findViewById<Button>(R.id.preview_options).setOnClickListener {
+            previewExpanded = !previewExpanded
+            setSectionExpanded(R.id.preview_options, R.id.preview_controls, previewExpanded)
         }
-        findViewById<Button>(R.id.pc_details_toggle).setOnClickListener {
-            connectionDetailsExpanded = !connectionDetailsExpanded
-            showDisclosure(R.id.pc_details_toggle, R.id.pc_details, connectionDetailsExpanded)
+        findViewById<Button>(R.id.bluetooth_options).setOnClickListener {
+            bluetoothExpanded = !bluetoothExpanded
+            setSectionExpanded(R.id.bluetooth_options, R.id.bluetooth_controls, bluetoothExpanded)
         }
-        showDisclosure(R.id.backend_options, R.id.backend_list, backendExpanded)
-        showDisclosure(R.id.pc_details_toggle, R.id.pc_details, connectionDetailsExpanded)
+        setSectionExpanded(R.id.preview_options, R.id.preview_controls, previewExpanded)
+        setSectionExpanded(R.id.bluetooth_options, R.id.bluetooth_controls, bluetoothExpanded)
         notificationPermissionPrompted = savedInstanceState?.getBoolean("notificationsRequested") ?: false
-        navigation.setOnCheckedChangeListener { _, id -> showPage(id) }
-        navigation.check(savedInstanceState?.getInt("page", R.id.nav_audio) ?: R.id.nav_audio)
+        navigation.setOnCheckedChangeListener { _, id -> if (!syncingTab) openPage(id) }
+        for (tab in listOf(R.id.nav_audio, R.id.nav_pc, R.id.nav_settings)) {
+            navigation.findViewById<View>(tab).setOnClickListener {
+                if (tab != activePage) openPage(tab)
+            }
+        }
+        val restored = when (savedInstanceState?.getString("destination")) {
+            "devices" -> R.id.open_devices
+            "rules" -> R.id.open_rules
+            "computer" -> R.id.nav_pc
+            "settings" -> R.id.nav_settings
+            else -> R.id.nav_audio
+        }
+        openPage(restored)
         findViewById<Switch>(R.id.owned_audio_focus).setOnClickListener {
             runtime.setOwnedFocusEnabled((it as Switch).isChecked)
         }
@@ -195,32 +190,6 @@ class MainActivity : Activity() {
         )
         backendButtons.forEach { (backend, button) ->
             button.setOnClickListener { runtime.selectBackend(backend) }
-        }
-
-        btnLanToggle.setOnClickListener {
-            val snap = runtime.currentSnapshot()
-            if (snap.lifecycle.lanEnabled) {
-                runtime.stopLanByUser()
-            } else {
-                maybeRequestNotificationPermission()
-                runtime.startLanByUser(openPairing = false)
-            }
-        }
-        btnLanPair.setOnClickListener {
-            val snap = runtime.currentSnapshot()
-            if (snap.lan.activeInvite != null) {
-                runtime.closePairingWindow()
-            } else {
-                maybeRequestNotificationPermission()
-                runtime.openPairingWindow()
-            }
-        }
-        btnLanCopyInvite.setOnClickListener {
-            val invite = runtime.currentSnapshot().lan.activeInvite ?: return@setOnClickListener
-            val copied = inviteClipboard.copy(invite)
-            if (!copied || Build.VERSION.SDK_INT < 33) {
-                Toast.makeText(this, if (copied) R.string.copied_invite else R.string.copy_failed, Toast.LENGTH_SHORT).show()
-            }
         }
 
         btnBtPermission.setOnClickListener {
@@ -267,7 +236,6 @@ class MainActivity : Activity() {
         super.onStart()
         started = true
         lastOutputSignature = ""
-        lastPeersSignature = ""
         runtime.attachUi(uiObserver)
         restoreRouteDialog?.let { if (activePage == R.id.nav_audio) nativeRouteDialog.show(it) }
         restoreRouteDialog = null
@@ -286,8 +254,9 @@ class MainActivity : Activity() {
         if (isChangingConfigurations) stoppedRouteDialog = nativeRouteDialog.saveState()
         nativeRouteDialog.dismiss()
         capturePage.dismissPicker()
+        pcListeningPage.dismiss()
+        screenPage.dismissPicker()
         runtime.setClipboardWindowFocused(false)
-        inviteClipboard.leave(hasWindowFocus())
         runtime.detachUi(uiObserver, isChangingConfigurations)
         super.onStop()
     }
@@ -297,12 +266,20 @@ class MainActivity : Activity() {
         capturePage.save(outState)
         screenPage.save(outState)
         (nativeRouteDialog.saveState() ?: stoppedRouteDialog)?.let { outState.putBundle("routePicker", it) }
-        outState.putInt("page", activePage)
+        outState.putString("destination", when (activePage) {
+            R.id.open_devices -> "devices"
+            R.id.open_rules -> "rules"
+            R.id.nav_pc -> "computer"
+            R.id.nav_settings -> "settings"
+            else -> "audio"
+        })
         if (pendingOffsetPage != activePage)
             offsets.putInt(activePage.toString(), findViewById<ScrollView>(R.id.content_scroll).scrollY)
         outState.putBundle("pageOffsets", offsets)
-        outState.putBoolean("backendExpanded", backendExpanded)
-        outState.putBoolean("connectionDetails", connectionDetailsExpanded)
+        computerPage.save(outState)
+        settingsSections.save(outState)
+        outState.putBoolean("previewExpanded", previewExpanded)
+        outState.putBoolean("bluetoothExpanded", bluetoothExpanded)
         outState.putBoolean("notificationsRequested", notificationPermissionPrompted)
     }
 
@@ -315,9 +292,16 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (::inviteClipboard.isInitialized) {
-            if (hasFocus) inviteClipboard.sync(runtime.currentSnapshot().lan.activeInvite, true)
-            runtime.setClipboardWindowFocused(started && hasFocus, window.decorView)
+        if (hasFocus) {
+            val cleanup = clearPreviousInvite
+            clearPreviousInvite = null
+            cleanup?.invoke()
+        }
+        if (::runtime.isInitialized) runtime.setClipboardWindowFocused(started && hasFocus, window.decorView)
+        if (hasFocus && started && ::capturePage.isInitialized) {
+            val snapshot = runtime.currentSnapshot()
+            snapshot.sharingRequest?.let { handleSharingRequest(snapshot) }
+            if (activePage == R.id.nav_pc && snapshot.playbackSharing?.needsAudioScope == true) capturePage.render(snapshot)
         }
     }
 
@@ -325,15 +309,6 @@ class MainActivity : Activity() {
         if (runtime.setSystemMediaVolumePercent(value) is OperationResult.Failure) {
             renderAudio(runtime.currentSnapshot().audio)
             Toast.makeText(this, R.string.feedback_volume, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun showDisclosure(button: Int, panel: Int, expanded: Boolean) {
-        findViewById<View>(panel).visibility = if (expanded) View.VISIBLE else View.GONE
-        findViewById<Button>(button).apply {
-            setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, if (expanded) R.drawable.ic_down else R.drawable.ic_next, 0)
-            if (Build.VERSION.SDK_INT >= 30)
-                stateDescription = getString(if (expanded) R.string.disclosure_expanded else R.string.disclosure_collapsed)
         }
     }
 
@@ -360,22 +335,70 @@ class MainActivity : Activity() {
         scroll.invalidate()
     }
 
-    private fun showPage(id: Int) {
-        val pages = mapOf(R.id.nav_audio to R.id.panel_audio, R.id.nav_devices to R.id.panel_devices, R.id.nav_rules to R.id.panel_rules,
+    private fun parentTab(id: Int) = when (id) {
+        R.id.open_devices -> R.id.nav_audio
+        R.id.open_rules -> R.id.nav_settings
+        else -> id
+    }
+
+    @Suppress("DEPRECATION")
+    @Deprecated("Used by Android 12 and earlier")
+    override fun onBackPressed() {
+        if (activePage != parentTab(activePage)) openPage(parentTab(activePage)) else super.onBackPressed()
+    }
+
+    private fun bindPageBack(inDetail: Boolean) {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (inDetail && backHandler == null) {
+            val callback = android.window.OnBackInvokedCallback { openPage(parentTab(activePage)) }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            backHandler = callback
+        } else if (!inDetail) {
+            backHandler?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
+            backHandler = null
+        }
+    }
+
+    override fun onDestroy() {
+        bindPageBack(false)
+        super.onDestroy()
+    }
+
+    private fun openPage(id: Int) {
+        val pages = mapOf(R.id.nav_audio to R.id.panel_audio, R.id.open_devices to R.id.panel_devices, R.id.open_rules to R.id.panel_rules,
             R.id.nav_pc to R.id.panel_pc, R.id.nav_settings to R.id.panel_settings)
         if (id !in pages) return
+        val tab = parentTab(id)
+        if (navigation.checkedRadioButtonId != tab) {
+            syncingTab = true
+            try { navigation.check(tab) } finally { syncingTab = false }
+        }
         val previous = activePage
         if (started && previous != id && pendingOffsetPage != previous)
             offsets.putInt(previous.toString(), findViewById<ScrollView>(R.id.content_scroll).scrollY)
         activePage = id
+        val detail = tab != id
+        findViewById<View>(R.id.page_back).visibility = if (detail) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.page_title).apply {
+            setText(when (id) {
+                R.id.open_devices -> R.string.device_page_title
+                R.id.open_rules -> R.string.nav_rules
+                R.id.nav_pc -> R.string.nav_pc
+                R.id.nav_settings -> R.string.nav_settings
+                else -> R.string.app_name
+            })
+            setCompoundDrawablesRelativeWithIntrinsicBounds(if (id == R.id.nav_audio) R.drawable.brand_header_icon else 0, 0, 0, 0)
+        }
+        bindPageBack(detail)
         if (previous == R.id.nav_audio && previous != id) nativeRouteDialog.dismiss()
         if (previous == R.id.nav_pc && previous != id) {
             capturePage.dismissPicker()
+            pcListeningPage.dismiss()
+            screenPage.dismissPicker()
             val lan = runtime.currentSnapshot().lan
             runtime.currentSnapshot().files.offer?.let { runtime.decideFileOffer(it.id, false) }
             lan.aliasBinding?.let { runtime.decideAliasBinding(it.confirmationId, false) }
             if (lan.activeInvite != null) runtime.closePairingWindow()
-            inviteClipboard.leave(hasWindowFocus())
         }
         for ((nav, panel) in pages) {
             val view = findViewById<View>(panel)
@@ -387,7 +410,7 @@ class MainActivity : Activity() {
                 view.animate().alpha(1f).setDuration(130).start()
             }
         }
-        runtime.setVisibleAudioPage(id == R.id.nav_audio, diagnostics = false, devices = id == R.id.nav_devices)
+        runtime.setVisibleAudioPage(id == R.id.nav_audio, diagnostics = false, devices = id == R.id.open_devices)
         if (started) render(runtime.currentSnapshot())
         restorePageOffset(id)
     }
@@ -420,8 +443,9 @@ class MainActivity : Activity() {
     }
 
     private fun render(snap: SonicRouteRuntimeSnapshot) {
+        if (snap.sharingRequest != null && handleSharingRequest(snap)) return
         nativeRouteDialog.render(snap)
-        val consent = snap.files.offer?.id ?: snap.lan.aliasBinding?.confirmationId ?: snap.lan.pendingPairing?.peerFingerprintSha256
+        val consent = snap.files.offer?.id ?: snap.lan.aliasBinding?.confirmationId ?: snap.lan.pendingPairing ?: snap.lan.approvedNearbyPairing
         val newConsent = consent != null && consent != lastConsent
         lastConsent = consent
         if (started && newConsent) {
@@ -432,12 +456,16 @@ class MainActivity : Activity() {
             }
             restorePageOffset(R.id.nav_pc)
         }
-        inviteClipboard.sync(snap.lan.activeInvite, hasWindowFocus())
         when (activePage) {
-            R.id.nav_pc -> renderLan(snap)
+            R.id.nav_pc -> {
+                computerPage.render(snap)
+                capturePage.render(snap)
+                pcListeningPage.render(snap)
+                screenPage.render(snap)
+            }
             R.id.nav_audio -> { renderAudio(snap.audio); mediaPage.render(snap.media) }
-            R.id.nav_devices -> renderAudio(snap.audio)
-            R.id.nav_rules -> rulesPage.render(snap.volumeRules)
+            R.id.open_devices -> renderAudio(snap.audio)
+            R.id.open_rules -> rulesPage.render(snap.volumeRules)
             R.id.nav_settings -> {
                 findViewById<Switch>(R.id.owned_audio_focus).isChecked = snap.audio.focusEnabled
                 findViewById<TextView>(R.id.owned_focus_status).text = if (snap.audio.focusEnabled) {
@@ -464,145 +492,17 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun renderLan(snap: SonicRouteRuntimeSnapshot) {
-        capturePage.render(snap)
-        screenPage.render(snap)
-        val state = snap.lan
-        val offer = snap.files.offer
-        val needsConsent = offer != null || state.pendingPairing != null || state.aliasBinding != null
-        val consent = findViewById<View>(R.id.pc_consent) ?: if (needsConsent) {
-            findViewById<android.view.ViewStub>(R.id.pc_consent_stub).inflate()
-        } else null
-        consent?.findViewById<View>(R.id.file_offer_box)?.visibility = if (offer != null) View.VISIBLE else View.GONE
-        if (offer != null) {
-            findViewById<TextView>(R.id.file_offer_text).text = getString(R.string.incoming_file, offer.peer,
-                offer.name, android.text.format.Formatter.formatFileSize(this, offer.size), offer.folder, offer.fingerprint)
-            findViewById<Button>(R.id.file_offer_accept).setOnClickListener { runtime.decideFileOffer(offer.id, true) }
-            findViewById<Button>(R.id.file_offer_reject).setOnClickListener { runtime.decideFileOffer(offer.id, false) }
-        }
-        val lc = snap.lifecycle
-        btnLanToggle.setText(if (lc.lanEnabled) R.string.action_lan_stop else R.string.action_lan_start)
-        btnLanPair.setText(if (state.activeInvite != null) R.string.action_pair_close else R.string.action_pair_open)
-        val firstPair = state.trustedPeers.isEmpty()
-        btnLanToggle.isActivated = !firstPair && !lc.lanEnabled
-        btnLanPair.isActivated = firstPair && state.activeInvite == null
-        val actions = btnLanToggle.parent as ViewGroup
-        val trailingAction = if (firstPair) btnLanToggle else btnLanPair
-        if (actions.getChildAt(actions.childCount - 1) !== trailingAction) actions.bringChildToFront(trailingAction)
-
-        val online = state.connectedPeers.distinctBy { it.fingerprintSha256 }.size
-        val activeShare = snap.screenSharing != null || snap.playbackSharing != null
-        val sharingDetails = online > 0 || activeShare
-        findViewById<View>(R.id.pc_sharing_hint).visibility = if (sharingDetails) View.GONE else View.VISIBLE
-        findViewById<View>(R.id.share_screen_status).visibility = if (sharingDetails) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.capture_playback_status).visibility = if (sharingDetails) View.VISIBLE else View.GONE
-        val receiverState = when (lc.phase) {
-            LanServicePhase.OFF -> getString(when (lc.lastStopReason) {
-                LanStopReason.PROCESS_RECLAIMED -> R.string.pc_interrupted
-                LanStopReason.USER_STOPPED -> R.string.pc_closed
-                LanStopReason.FGS_START_DENIED -> R.string.pc_failed
-                LanStopReason.NONE -> R.string.pc_off
-            })
-            LanServicePhase.WAITING_FOR_LAN -> getString(R.string.pc_wait_wifi)
-            LanServicePhase.LISTENING_IDLE -> getString(R.string.pc_ready)
-            LanServicePhase.LISTENING_PAIRING -> getString(R.string.pc_pairing)
-            LanServicePhase.CONNECTED -> getString(R.string.pc_online, online)
-        }
-        val issue = state.lastError?.let { reason ->
-            getString(when {
-                reason.startsWith("nsd_") -> R.string.pc_error_discovery
-                reason == "trust_store_write_failed" -> R.string.pc_error_trust
-                reason == "network_callback_unavailable" -> R.string.pc_error_network
-                else -> R.string.pc_error_receiver
-            })
-        }
-        lanStatus.text = if (issue == null) receiverState else getString(R.string.pc_state_err, receiverState, issue)
-        val unavailable = getString(R.string.none_label)
-        val endpoint = state.localIp?.takeIf { state.port > 0 }?.let { "$it:${state.port}" } ?: unavailable
-        val discovery = state.nsdServiceName?.takeIf { state.nsdRegistered } ?: getString(R.string.lan_nsd_off)
-        findViewById<TextView>(R.id.pc_details).text = getString(R.string.pc_details_value,
-            state.androidFingerprintSha256.ifEmpty { unavailable }, endpoint, discovery,
-            getString(if (snap.foregroundServiceRunning) R.string.lan_fgs_active else R.string.lan_fgs_off))
-
-        val invite = state.activeInvite
-        if (invite != null) {
-            btnLanCopyInvite.visibility = View.VISIBLE
-            lanInviteText.visibility = View.VISIBLE
-            lanInviteText.setText(R.string.lan_invite_display)
-        } else {
-            btnLanCopyInvite.visibility = View.GONE
-            lanInviteText.visibility = View.GONE
-        }
-
-        val pending = state.pendingPairing
-        if (pending != null) {
-            consent?.findViewById<View>(R.id.lan_pending_box)?.visibility = View.VISIBLE
-            findViewById<TextView>(R.id.lan_pending_text).text = getString(
-                R.string.lan_pending_confirm,
-                pending.displayName,
-                pending.peerFingerprintSha256
-            )
-            fun decide(allow: Boolean) {
-                if (runtime.currentSnapshot().lan.pendingPairing === pending) runtime.decidePendingPairing(allow)
-            }
-            findViewById<Button>(R.id.btn_pair_confirm).setOnClickListener { decide(true) }
-            findViewById<Button>(R.id.btn_pair_reject).setOnClickListener { decide(false) }
-        } else {
-            consent?.findViewById<View>(R.id.lan_pending_box)?.visibility = View.GONE
-        }
-        val alias = state.aliasBinding
-        consent?.findViewById<View>(R.id.alias_box)?.visibility = if (alias == null) View.GONE else View.VISIBLE
-        if (alias != null) {
-            findViewById<TextView>(R.id.alias_prompt).text = getString(
-                if (alias.awaitingProof) R.string.alias_waiting else R.string.alias_confirm,
-                alias.displayName, alias.peerFingerprintSha256)
-            findViewById<Button>(R.id.alias_allow).apply {
-                visibility = if (alias.awaitingProof) View.GONE else View.VISIBLE
-                setOnClickListener { runtime.decideAliasBinding(alias.confirmationId, true) }
-            }
-            findViewById<Button>(R.id.alias_reject).apply {
-                setText(if (alias.awaitingProof) android.R.string.cancel else R.string.action_pair_reject)
-                setOnClickListener { runtime.decideAliasBinding(alias.confirmationId, false) }
-            }
-        }
-
-        val connectedFps = state.connectedPeers.map { it.fingerprintSha256 }.toSet()
-        lanPeersStatus.text = if (state.trustedPeers.isEmpty()) getString(R.string.pc_empty)
-            else getString(R.string.pc_counts, state.trustedPeers.size, connectedFps.size)
-        val peersSig = state.trustedPeers.joinToString { "${it.fingerprintSha256}:${it.displayName}:${it.fingerprintSha256 in connectedFps}" }
-        if (peersSig == lastPeersSignature) return
-        lastPeersSignature = peersSig
-        lanPeersContainer.removeAllViews()
-        val sameName = state.trustedPeers.groupBy { it.displayName.trim().lowercase() }
-        for (peer in state.trustedPeers) {
-            val onlineLabel = getString(if (peer.fingerprintSha256 in connectedFps) R.string.lan_peer_online else R.string.lan_peer_offline)
-            val peersWithName = sameName.getValue(peer.displayName.trim().lowercase())
-            val shortKey = if (peersWithName.size == 1) null else {
-                val pin = peer.fingerprintSha256
-                val distinguishingLength = peersWithName.filter { it !== peer }.maxOfOrNull {
-                    pin.commonPrefixWith(it.fingerprintSha256, ignoreCase = true).length + 1
-                } ?: 0
-                pin.take(maxOf(8, distinguishingLength)).uppercase().chunked(4).joinToString(" ")
-            }
-            val deviceLabel = shortKey?.let { getString(R.string.pc_named_device, peer.displayName, it) } ?: peer.displayName
-            val detail = shortKey?.let { getString(R.string.pc_peer_key, onlineLabel, it) } ?: onlineLabel
-            lanPeersContainer.addView(rowButton().apply {
-                text = SpannableStringBuilder(peer.displayName).append('\n').append(detail,
-                    TextAppearanceSpan(this@MainActivity, R.style.SonicRoute_RowDetail), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_pc, 0, R.drawable.ic_next, 0)
-                setOnClickListener {
-                    AlertDialog.Builder(this@MainActivity).setTitle(deviceLabel)
-                        .setMessage(getString(R.string.pc_peer_detail, onlineLabel, peer.fingerprintSha256))
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .setPositiveButton(R.string.action_revoke_peer) { _, _ ->
-                            AlertDialog.Builder(this@MainActivity)
-                                .setMessage(getString(R.string.revoke_confirmation, deviceLabel))
-                                .setNegativeButton(android.R.string.cancel, null)
-                                .setPositiveButton(R.string.action_revoke_peer) { _, _ -> runtime.revokePeer(peer.fingerprintSha256) }.show()
-                        }.show()
-                }
-            })
-        }
+    private fun handleSharingRequest(snap: SonicRouteRuntimeSnapshot): Boolean {
+        val request = snap.sharingRequest ?: return false
+        if (!started || !hasWindowFocus() || screenPage.pending || capturePage.pending ||
+            snap.lan.pendingPairing != null || snap.lan.aliasBinding != null || snap.files.offer != null ||
+            snap.screenSharing != null || snap.playbackSharing != null || !runtime.takeSharingRequest(request)) return false
+        if (activePage != R.id.nav_pc) openPage(R.id.nav_pc)
+        Toast.makeText(this, getString(if (request.kind == "screen") R.string.screen_request_from else R.string.audio_request_from,
+            request.name), Toast.LENGTH_LONG).show()
+        if (request.kind == "screen") screenPage.requestProjection(request.peer, request.session)
+        else capturePage.request(request.peer, request.session)
+        return true
     }
 
     private fun renderPermissions(snapshot: PermissionSnapshot) {
@@ -647,8 +547,9 @@ class MainActivity : Activity() {
             systemVolumeLabel.text = when {
                 vol.isFixedVolume -> getString(R.string.system_volume_fixed)
                 vol.dndRestricted -> getString(R.string.system_volume_dnd, vol.percent)
-                else -> getString(R.string.volume_steps, vol.streamIndex, vol.maxIndex)
+                else -> null
             }
+            systemVolumeLabel.visibility = if (systemVolumeLabel.text.isNullOrEmpty()) View.GONE else View.VISIBLE
             systemVolumeSlider.isEnabled = !vol.isFixedVolume
             if (!systemVolumeSlider.isPressed) {
                 findViewById<TextView>(R.id.volume_percent).text = getString(R.string.volume_percent, vol.percent)
@@ -718,6 +619,7 @@ class MainActivity : Activity() {
         val isPlaying = pb.state == OwnedPlaybackState.PLAYING || pb.state == OwnedPlaybackState.STARTING
         btnPlayToggle.setText(if (isPlaying) R.string.action_stop_tone else R.string.action_play_tone)
         btnPlayToggle.isEnabled = isPlaying || target != null
+        findViewById<Button>(R.id.preview_options).setText(if (pb.trackMuted) R.string.preview_options_muted else R.string.preview_options_label)
         btnMuteTrack.setText(if (pb.trackMuted) R.string.action_unmute_track else R.string.action_mute_track)
 
         val readback = if (pb.focus == OwnedFocusPhase.PAUSED) focusLabel(pb.focus) else when (pb.state) {

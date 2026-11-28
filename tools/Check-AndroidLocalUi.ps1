@@ -1,6 +1,6 @@
 #requires -Version 7.4
 param([Parameter(Mandatory)][int]$Transport, [Parameter(Mandatory)][string]$DeviceCode,
-    [Parameter(Mandatory)][ValidateSet('appearance','saf-restore','media-session','owned-focus','business-ui')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('appearance','saf-restore','media-session','owned-focus','business-ui','navigation-ui')][string]$Mode,
     [ValidateSet('record','cold','updated')][string]$Phase,
     [string]$ScreenshotDirectory,
     [Parameter(Mandatory)][string]$Report,
@@ -8,7 +8,7 @@ param([Parameter(Mandatory)][int]$Transport, [Parameter(Mandatory)][string]$Devi
 $ErrorActionPreference = 'Stop'
 if (Test-Path -LiteralPath $Report) { throw 'A fresh results path is required.' }
 if (($Mode -eq 'saf-restore') -ne [bool]$Phase) { throw 'Only SAF runs require a phase.' }
-if ($ScreenshotDirectory -and ($Mode -notin 'appearance','business-ui' -or (Test-Path -LiteralPath $ScreenshotDirectory))) {
+if ($ScreenshotDirectory -and ($Mode -notin 'appearance','business-ui','media-session','navigation-ui' -or (Test-Path -LiteralPath $ScreenshotDirectory))) {
     throw 'Phone screenshots require a supported mode and a new directory.'
 }
 if ((& $Adb -t $Transport shell getprop ro.product.device).Trim() -ne $DeviceCode) { throw 'Unexpected device.' }
@@ -38,7 +38,7 @@ try {
             $null = & $Adb -t $Transport shell am start -W --windowingMode 1 -n org.sonicroute.app/.MainActivity
             if ($LASTEXITCODE -ne 0) { throw 'The product activity did not launch.' }
         }
-        if ($ScreenshotDirectory -and $line -match '^INSTRUMENTATION_STATUS: image=((?:(?:dark|light-en|landscape-en)-nav_(?:audio|devices|pc|rules|settings)|route-(?:dialog|search-mt|search-empty|output-options|permission-entry)|rule-(?:editor|saved|menu))\.png)$') {
+        if ($ScreenshotDirectory -and $line -match '^INSTRUMENTATION_STATUS: image=((?:(?:(?:dark|light-en|landscape-en)-)?nav_(?:audio|devices|pc|rules|settings)|route-(?:dialog|app-list|app-filtered|search-mt|search-package|search-empty|output-options|permission-entry)|rule-(?:editor|saved|menu)|owned-wav-(?:playing|paused))\.png)$') {
             $name = $Matches[1]
             if (!$images.Add($name)) { throw 'Duplicate screenshot.' }
             $image = Join-Path $ScreenshotDirectory $name
@@ -53,7 +53,9 @@ try {
         throw "Phone UI check failed ($Mode $Phase)."
     }
     if ($ScreenshotDirectory) {
-        $expected=if ($Mode -eq 'appearance') {15} elseif ($images.Contains('route-permission-entry.png')) {8} else {7}
+        $expected=if ($Mode -eq 'navigation-ui') {5} elseif ($Mode -eq 'media-session') {2} elseif ($Mode -eq 'appearance') {
+            if ($images.Contains('dark-nav_devices.png')) {15} else {9}
+        } elseif ($images.Contains('route-permission-entry.png')) {10} else {9}
         if ($images.Count -ne $expected) { throw "Expected $expected phone screenshots, received $($images.Count)." }
         & $Adb -t $Transport shell run-as org.sonicroute.app rmdir "cache/ui-$evidence"
     }

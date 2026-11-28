@@ -9,14 +9,20 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.ArrayAdapter
 import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.RadioButton
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -25,102 +31,158 @@ import org.sonicroute.core.AppCatalogSnapshot
 import org.sonicroute.core.AudioOutputSink
 import org.sonicroute.core.Backend
 import org.sonicroute.core.BackendStatus
-import org.sonicroute.platform.NativeAppOutput
-import org.sonicroute.platform.LauncherCatalogState
 import org.sonicroute.core.NativeSavedRoute
+import org.sonicroute.platform.LauncherCatalogState
+import org.sonicroute.platform.LocalMediaState
+import org.sonicroute.platform.NativeAppOutput
+import org.sonicroute.platform.NativeAppRoutingState
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 
 internal class NativeAppRouteDialog(private val activity: Activity, private val runtime: SonicRouteRuntime,
     private val openPermissions: () -> Unit) {
+    private var session: RouteDialogSession? = null
+    private var permissionDraft: Bundle? = null
+
+    fun show(saved: Bundle? = null) {
+        if (session != null) return
+        val draft = saved ?: permissionDraft
+        permissionDraft = null
+        val opened = RouteDialogSession(activity, runtime, { selection ->
+            permissionDraft = selection
+            openPermissions()
+        }, { session = null })
+        session = opened
+        opened.show(draft)
+    }
+
+    fun dismiss() { session?.dismiss() }
+    fun saveState() = session?.saveState()
+    fun render(snapshot: SonicRouteRuntimeSnapshot) { session?.render(snapshot) }
+}
+
+private class RouteDialogSession(private val activity: Activity, private val runtime: SonicRouteRuntime,
+    private val openPermissions: (Bundle?) -> Unit, private val closed: () -> Unit) {
     private var dialog: AlertDialog? = null
-    private lateinit var apps: Spinner
-    private lateinit var search: EditText
-    private lateinit var clearSearch: View
-    private lateinit var emptySearch: TextView
-    private lateinit var outputs: Spinner
+    private lateinit var search: RouteAppSearch
+    private val icons = InstalledAppIcons(activity)
+    private lateinit var appPicker: View
+    private lateinit var targetPicker: View
+    private lateinit var chosenApp: Button
+    private lateinit var outputs: ActionStrip
     private lateinit var status: TextView
     private lateinit var permissionsAction: Button
+    private lateinit var more: Button
+    private lateinit var morePanel: View
     private lateinit var rules: Spinner
     private lateinit var ruleControls: View
     private lateinit var useRule: Button
     private lateinit var saveRule: Button
-    private var candidates = emptyList<AppCatalogEntry>()
-    private var renderedCatalog: AppCatalogSnapshot? = null
-    private var preferredPackage: String? = null
-    private var preferredUid: Int? = null
+    private var appPackage: String? = null
+    private var appUid: Int? = null
+    private var selectedApp: AppCatalogEntry? = null
+    private var selectedOutput: NativeAppOutput? = null
     private var devices = emptyList<NativeAppOutput>()
     private var observedOutputs: List<AudioOutputSink>? = null
+    private var observedCatalog: AppCatalogSnapshot? = null
+    private var observedRoute: NativeAppRoutingState? = null
+    private var ignoredOutcome: NativeAppRoutingState? = null
     private var selectedOutputRemoved = false
+    private var moreExpanded = false
     private var savedRules = emptyList<NativeSavedRoute>()
+    private val hasVendorSettings = listOf(Build.MANUFACTURER, Build.BRAND).any {
+        it.lowercase() in setOf("xiaomi", "redmi", "poco")
+    }
 
-    fun show(saved: Bundle? = null) {
-        if (dialog != null) return
+    fun show(saved: Bundle?) {
         val snapshot = runtime.currentSnapshot()
-        candidates = emptyList()
+        val route = snapshot.nativeAppRoute
+        observedRoute = route
         observedOutputs = snapshot.audio.outputs
         devices = runtime.nativeAppOutputs()
-        preferredPackage = saved?.getString("app") ?: snapshot.nativeAppRoute.packageName
-        preferredUid = saved?.getInt("uid", -1)?.takeIf { it >= 0 }
-        val rememberedOutput = saved?.getInt("output", 0) ?: 0
-        val restoredOutput = devices.firstOrNull { it.id == rememberedOutput && it.type == saved?.getInt("type") && it.address == saved?.getString("address") }
-        selectedOutputRemoved = saved?.getBoolean("outputRemoved") == true || rememberedOutput != 0 && restoredOutput == null
+        appPackage = if (route.active) route.packageName else saved?.getString("app")
+        appUid = saved?.takeIf { it.getString("app") == appPackage }?.getInt("uid", -1)?.takeIf { it >= 0 }
+        val rememberedId = saved?.getInt("output", 0) ?: 0
+        val rememberedType = saved?.getInt("type")
+        val rememberedAddress = saved?.getString("address")
+        val sameApp = !route.active || saved?.getString("app") == route.packageName
+        val restoreTarget = saved != null && sameApp && rememberedId != 0 && (!route.active || rememberedId == route.targetId)
+        selectedOutputRemoved = sameApp && saved?.getBoolean("outputRemoved") == true
+        selectedOutput = when {
+            selectedOutputRemoved -> null
+            restoreTarget -> devices.firstOrNull {
+                it.id == rememberedId && it.type == rememberedType && it.address == rememberedAddress
+            }
+            route.active -> devices.firstOrNull { it.id == route.targetId }
+            else -> null
+        }
+        if (selectedOutput == null && (restoreTarget || route.active)) selectedOutputRemoved = true
+        ignoredOutcome = route.takeIf { !it.active && (saved == null || saved.getBoolean("ignoreOutcome")) }
+        moreExpanded = saved?.getBoolean("more") == true
+
         val view = activity.layoutInflater.inflate(R.layout.native_app_route_dialog, null)
-        apps = view.findViewById(R.id.route_app)
-        search = view.findViewById(R.id.route_app_search)
-        clearSearch = view.findViewById(R.id.route_search_clear)
-        emptySearch = view.findViewById(R.id.route_search_empty)
+        appPicker = view.findViewById(R.id.route_app_picker)
+        targetPicker = view.findViewById(R.id.route_target_picker)
+        chosenApp = view.findViewById(R.id.route_selected_app)
+        chosenApp.setOnClickListener { changeApp(null) }
+        search = RouteAppSearch(activity, view, saved, icons) { requested ->
+            val current = runtime.currentSnapshot().audio.appCatalog.entries.singleOrNull {
+                !it.isSelf && it.packageName == requested.packageName && it.uid == requested.uid
+            }
+            if (current == null) Toast.makeText(activity, R.string.native_route_ident, Toast.LENGTH_SHORT).show()
+            else changeApp(current)
+        }
         outputs = view.findViewById(R.id.route_output)
+        rebuildOutputs()
         status = view.findViewById(R.id.route_result)
         permissionsAction = view.findViewById<Button>(R.id.route_permissions).apply {
-            setOnClickListener { dismiss(); openPermissions() }
+            setOnClickListener {
+                val draft = saveState()
+                dismiss()
+                openPermissions(draft)
+            }
+        }
+        bindOptions(view)
+
+        val window = AlertDialog.Builder(activity).setTitle(R.string.audio_app_output).setView(view)
+            .setPositiveButton(R.string.native_route_apply, null)
+            .setNegativeButton(R.string.audio_close, null).create()
+        dialog = window
+        window.setOnDismissListener { finish(window) }
+        window.show()
+        window.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { button ->
+            val active = runtime.currentSnapshot().nativeAppRoute.active
+            if (button.tag == R.string.native_route_restore && active) runtime.restoreLocalAppRoute()
+            if (button.tag == R.string.native_route_apply && !active) {
+                val app = selectedApp ?: return@setOnClickListener
+                val output = outputForSubmission() ?: return@setOnClickListener
+                if (!runtime.routeLocalApp(app.packageName, app.uid, output)) {
+                    status.text = activity.getString(R.string.native_route_ident)
+                    status.visibility = View.VISIBLE
+                }
+            }
+        }
+        runtime.setAppPickerOpen(true)
+        render(runtime.currentSnapshot())
+    }
+
+    private fun bindOptions(view: View) {
+        more = view.findViewById(R.id.route_more_options)
+        morePanel = view.findViewById(R.id.route_more_panel)
+        more.setOnClickListener {
+            moreExpanded = !moreExpanded
+            render(runtime.currentSnapshot())
         }
         rules = view.findViewById(R.id.route_rules_list)
         ruleControls = view.findViewById(R.id.route_rule_controls)
         useRule = view.findViewById(R.id.route_rule_use)
-        savedRules = emptyList()
-        search.setText(saved?.getString("query").orEmpty())
-        clearSearch.setOnClickListener { search.text.clear() }
-        search.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                updateAppChoices()
-                render(runtime.currentSnapshot())
-            }
-        })
-        search.setOnEditorActionListener { _, action, _ ->
-            if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
-            activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(search.windowToken, 0)
-            if (candidates.size == 1) apps.setSelection(1)
-            else if (candidates.isNotEmpty()) apps.performClick()
-            true
-        }
-        apps.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                selectedApp()?.let { preferredPackage = it.packageName; preferredUid = it.uid }
-                render(runtime.currentSnapshot())
-            }
-        }
-        val existingRoute = snapshot.nativeAppRoute
-        setOutputChoices(if (saved != null) restoredOutput else
-            devices.firstOrNull { existingRoute.active && it.id == existingRoute.targetId })
-        outputs.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (position > 0) selectedOutputRemoved = false
-                render(runtime.currentSnapshot())
-            }
-        }
         saveRule = view.findViewById<Button>(R.id.route_rule_save).apply {
-            isEnabled = candidates.isNotEmpty() && devices.isNotEmpty()
             setOnClickListener {
-                val app = selectedApp() ?: return@setOnClickListener
-                val target = currentOutputForSubmission() ?: return@setOnClickListener
-                if (!runtime.saveNativeRouteRule(app.packageName, app.uid, target, deviceName(target))) {
-                    Toast.makeText(activity, R.string.native_rule_unavailable, Toast.LENGTH_LONG).show()
-                } else rules.setSelection(savedRules.indexOfFirst { it.packageName == app.packageName }.coerceAtLeast(0))
+                val app = selectedApp ?: return@setOnClickListener
+                val target = outputForSubmission() ?: return@setOnClickListener
+                if (runtime.saveNativeRouteRule(app.packageName, app.uid, target, deviceName(target))) {
+                    rules.setSelection(savedRules.indexOfFirst { it.packageName == app.packageName }.coerceAtLeast(0))
+                } else Toast.makeText(activity, R.string.native_rule_unavailable, Toast.LENGTH_LONG).show()
             }
         }
         useRule.setOnClickListener {
@@ -131,14 +193,14 @@ internal class NativeAppRouteDialog(private val activity: Activity, private val 
         }
         rules.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+            override fun onItemSelected(parent: AdapterView<*>?, row: View?, position: Int, id: Long) {
                 render(runtime.currentSnapshot())
             }
         }
         view.findViewById<Button>(R.id.route_rule_delete).setOnClickListener {
             savedRules.getOrNull(rules.selectedItemPosition)?.let { runtime.removeNativeRouteRule(it.packageName) }
         }
-        if (listOf(Build.MANUFACTURER, Build.BRAND).any { it.lowercase() in setOf("xiaomi", "redmi", "poco") }) {
+        if (hasVendorSettings) {
             view.findViewById<Button>(R.id.route_vendor_volume).apply {
                 visibility = View.VISIBLE
                 setOnClickListener {
@@ -148,122 +210,187 @@ internal class NativeAppRouteDialog(private val activity: Activity, private val 
                 }
             }
         }
-        val window = AlertDialog.Builder(activity).setTitle(R.string.native_route_title).setView(view)
-            .setPositiveButton(R.string.native_route_apply, null)
-            .setNeutralButton(R.string.native_route_restore, null)
-            .setNegativeButton(android.R.string.cancel, null).create()
-        dialog = window
-        window.setOnDismissListener {
-            dialog = null
-            candidates = emptyList()
-            devices = emptyList()
-            observedOutputs = null
-            renderedCatalog = null
-            preferredPackage = null
-            preferredUid = null
-            runtime.setAppPickerOpen(false)
-        }
-        window.show()
-        window.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val app = selectedApp() ?: return@setOnClickListener
-            val device = currentOutputForSubmission() ?: return@setOnClickListener
-            if (!runtime.routeLocalApp(app.packageName, app.uid, device)) status.setText(R.string.native_route_ident)
-        }
-        window.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { runtime.restoreLocalAppRoute() }
-        runtime.setAppPickerOpen(true)
-        render(runtime.currentSnapshot())
     }
 
-    fun dismiss() { dialog?.dismiss() }
+    fun dismiss() {
+        val window = dialog ?: return
+        window.setOnDismissListener(null)
+        window.dismiss()
+        // Activity recreation can open the next picker before a queued dialog callback runs.
+        finish(window)
+    }
+
+    private fun finish(window: AlertDialog) {
+        if (dialog !== window) return
+        dialog = null
+        search.dismiss()
+        icons.close()
+        closed()
+        runtime.setAppPickerOpen(false)
+    }
 
     fun saveState(): Bundle? {
         if (dialog?.isShowing != true) return null
         return Bundle().apply {
-            putString("query", search.text.toString())
-            putString("app", preferredPackage)
-            putInt("uid", preferredUid ?: -1)
+            search.save(this)
+            putString("app", appPackage)
+            putInt("uid", appUid ?: -1)
+            putBoolean("more", moreExpanded)
+            putBoolean("ignoreOutcome", ignoredOutcome === runtime.currentSnapshot().nativeAppRoute)
             putBoolean("outputRemoved", selectedOutputRemoved)
-            selectedOutput()?.let { putInt("output", it.id); putInt("type", it.type); putString("address", it.address) }
+            selectedOutput?.let { putInt("output", it.id); putInt("type", it.type); putString("address", it.address) }
         }
+    }
+
+    private fun changeApp(app: AppCatalogEntry?) {
+        val snapshot = runtime.currentSnapshot()
+        if (snapshot.nativeAppRoute.active) return
+        selectedApp = app
+        appPackage = app?.packageName
+        appUid = app?.uid
+        selectedOutput = null
+        selectedOutputRemoved = false
+        ignoredOutcome = snapshot.nativeAppRoute
+        render(snapshot)
     }
 
     fun render(snapshot: SonicRouteRuntimeSnapshot) {
         val window = dialog?.takeIf { it.isShowing } ?: return
         val route = snapshot.nativeAppRoute
-        val catalog = snapshot.audio
-        if (observedOutputs !== catalog.outputs) {
-            observedOutputs = catalog.outputs
-            refreshDeviceChoices()
+        val audio = snapshot.audio
+        if (observedOutputs !== audio.outputs) {
+            observedOutputs = audio.outputs
+            refreshOutputs()
         }
-        if (renderedCatalog !== catalog.appCatalog) {
-            renderedCatalog = catalog.appCatalog
-            if (preferredUid != null && catalog.catalogState == LauncherCatalogState.READY &&
-                catalog.appCatalog.entries.none { !it.isSelf && it.packageName == preferredPackage && it.uid == preferredUid }) {
-                dismiss()
-                Toast.makeText(activity, R.string.native_route_ident, Toast.LENGTH_SHORT).show()
-                return
+        val switchedApp = route.active && appPackage != route.packageName
+        val nextActiveTarget = route.active && (observedRoute?.active != true ||
+            route.packageName != observedRoute?.packageName || route.targetId != observedRoute?.targetId)
+        observedRoute = route
+        if (switchedApp) {
+            appPackage = route.packageName
+            appUid = null
+        }
+        if (nextActiveTarget) {
+            selectedOutput = devices.firstOrNull { it.id == route.targetId }
+            selectedOutputRemoved = selectedOutput == null
+        }
+        if (observedCatalog !== audio.appCatalog || switchedApp) {
+            observedCatalog = audio.appCatalog
+            selectedApp = audio.appCatalog.entries.singleOrNull {
+                !it.isSelf && it.packageName == appPackage && (appUid == null || it.uid == appUid)
             }
-            updateAppChoices()
+            if (selectedApp != null) appUid = selectedApp?.uid
+            else if (appPackage != null && audio.catalogState == LauncherCatalogState.READY && !route.active) {
+                appPackage = null
+                appUid = null
+                selectedOutput = null
+                selectedOutputRemoved = false
+                Toast.makeText(activity, R.string.native_route_ident, Toast.LENGTH_SHORT).show()
+            }
         }
-        val noMatch = catalog.catalogState == LauncherCatalogState.READY && search.text.isNotBlank() && candidates.isEmpty()
-        emptySearch.visibility = if (noMatch) View.VISIBLE else View.GONE
-        apps.visibility = if (noMatch) View.GONE else View.VISIBLE
-        val choices = selectedApp() != null && selectedOutput() != null
-        saveRule.isEnabled = choices
+        val choosing = appPackage == null
+        appPicker.visibility = if (choosing) View.VISIBLE else View.GONE
+        targetPicker.visibility = if (choosing) View.GONE else View.VISIBLE
+        search.update(audio.appCatalog, audio.catalogState, snapshot.media, choosing)
+        val identity = selectedApp ?: appPackage
+        if (!choosing && (chosenApp.tag != identity || chosenApp.isEnabled == route.active)) {
+            val label = selectedApp?.let { activity.appChoiceLabel(it) } ?: appPackage.orEmpty()
+            chosenApp.tag = identity
+            chosenApp.text = label
+            chosenApp.isEnabled = !route.active
+            chosenApp.contentDescription = if (route.active) label else activity.getString(R.string.audio_change_app) + " · " + label
+            chosenApp.setTag(R.id.app_picker_list, null)
+            chosenApp.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, if (route.active) 0 else R.drawable.ic_next, 0)
+            selectedApp?.let { icons.bind(chosenApp, it) }
+        }
+        for (i in 0 until outputs.childCount) {
+            (outputs.getChildAt(i) as RadioButton).apply {
+                isEnabled = !route.active
+                isChecked = tag == selectedOutput
+            }
+        }
         val permissions = snapshot.permissions
-        val ready = permissions.active in setOf(Backend.SHIZUKU_SHELL, Backend.SHIZUKU_ROOT, Backend.DIRECT_ROOT) &&
-            permissions.backends[permissions.active]?.status == BackendStatus.READY
+        val ready = when (permissions.active) {
+            Backend.STANDARD -> false
+            Backend.SHIZUKU_SHELL, Backend.SHIZUKU_ROOT, Backend.DIRECT_ROOT -> permissions.backends[permissions.active]?.status == BackendStatus.READY
+        }
+        val choices = selectedApp != null && selectedOutput != null
         permissionsAction.visibility = if (!ready && !route.active) View.VISIBLE else View.GONE
+        renderOptions(snapshot, ready, choices)
+        window.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+            val action = if (route.active) R.string.native_route_restore else R.string.native_route_apply
+            if (tag != action) { tag = action; setText(action) }
+            visibility = if (route.active || ready && !choosing) View.VISIBLE else View.GONE
+            isEnabled = if (route.active) route.phase != "restoring" else ready && choices
+        }
+        val message = message(snapshot, ready)
+        if (status.text.toString() != message) status.text = message
+        status.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun renderOptions(snapshot: SonicRouteRuntimeSnapshot, ready: Boolean, choices: Boolean) {
         val preference = snapshot.nativeRouteRules
         if (savedRules != preference.saved) {
             val previous = savedRules.getOrNull(rules.selectedItemPosition)?.packageName
             savedRules = preference.saved
-            setChoices(rules, savedRules.map { "${it.appLabel} (${it.packageName}) → ${it.outputLabel}" },
-                savedRules.indexOfFirst { it.packageName == (preference.armed ?: previous) })
+            rules.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_item,
+                savedRules.map { it.appLabel + " (" + it.packageName + ") → " + it.outputLabel }).apply {
+                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            rules.setSelection(savedRules.indexOfFirst { it.packageName == (preference.armed ?: previous) }.coerceAtLeast(0))
         }
         ruleControls.visibility = if (savedRules.isEmpty()) View.GONE else View.VISIBLE
-        val chosen = savedRules.getOrNull(rules.selectedItemPosition)?.packageName
-        val watching = chosen != null && chosen == preference.armed
+        val selected = savedRules.getOrNull(rules.selectedItemPosition)?.packageName
+        val watching = selected != null && selected == preference.armed
         useRule.setText(if (watching) R.string.native_rule_pause else R.string.native_rule_use)
-        useRule.isEnabled = watching || ready && !route.active && chosen != null
-        apps.isEnabled = !route.active
-        search.isEnabled = !route.active
-        clearSearch.isEnabled = !route.active
-        outputs.isEnabled = !route.active
-        window.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = !route.active && ready && choices
-        window.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = route.active && route.phase != "restoring"
-        val message = when {
-            route.phase == "applying" -> R.string.native_route_checking
-            route.phase == "restoring" -> R.string.native_route_restoring
-            selectedOutputRemoved -> R.string.route_choose_replacement
-            route.phase == "verified" -> R.string.native_route_verified
-            route.phase == "restored" -> R.string.native_route_restored
-            preference.armed != null && !route.active -> R.string.native_rule_waiting
-            route.reason == "already_on_output" -> R.string.native_route_already
-            route.reason == "no_active_media" -> R.string.native_route_playback_missing
-            route.reason in setOf("ambiguous_app_identity", "app_removed") -> R.string.native_route_ident
-            route.reason in setOf("unverified_caller", "direct_peer_identity_unverified", "backend_connection_timed_out") -> R.string.native_route_root_identity
-            route.reason == "target_disconnected" -> R.string.native_route_no_target
-            route.reason == "policy_release_failed" -> R.string.native_route_release_failed
-            route.reason == "direct_lease_expired" -> R.string.native_route_root_expired
-            route.reason in setOf("device_readback_unavailable", "target_readback_failed") -> R.string.native_route_no_readback
-            route.reason in setOf("policy_released_readback_changed", "release_readback_unavailable") -> R.string.native_route_changed
-            catalog.catalogState == LauncherCatalogState.FAILED -> R.string.app_catalog_failed
-            catalog.catalogState != LauncherCatalogState.READY -> R.string.app_catalog_loading
-            !ready || route.reason == "routing_permission_required" -> R.string.native_route_needs_backend
-            route.phase == "error" -> R.string.native_route_platform
-            route.phase == "released" -> R.string.native_route_released
-            candidates.isEmpty() && !noMatch || devices.isEmpty() -> R.string.native_route_empty
-            selectedApp() == null -> R.string.route_select_app
-            selectedOutput() == null -> R.string.route_select_output
-            else -> R.string.native_route_ready
+        useRule.isEnabled = watching || ready && !snapshot.nativeAppRoute.active && selected != null
+        saveRule.visibility = if (choices) View.VISIBLE else View.GONE
+        val hasOptions = choices || hasVendorSettings || savedRules.isNotEmpty()
+        more.visibility = if (hasOptions) View.VISIBLE else View.GONE
+        val expanded = hasOptions && moreExpanded
+        if (more.tag != expanded) {
+            more.tag = expanded
+            more.setDisclosureExpanded(morePanel, expanded)
         }
-        status.text = buildString {
-            append(activity.getString(message))
-            if (route.phase == "verified" && permissions.active == Backend.DIRECT_ROOT) {
-                append('\n'); append(activity.getString(R.string.native_route_root_lease))
+    }
+
+    private fun message(snapshot: SonicRouteRuntimeSnapshot, ready: Boolean): String {
+        val route = snapshot.nativeAppRoute
+        val relevant = route.active || route.packageName == appPackage && route !== ignoredOutcome
+        val reason = route.reason.takeIf { relevant }
+        val phase = route.phase.takeIf { relevant }
+        val text = when {
+            phase == "applying" -> R.string.native_route_checking
+            phase == "restoring" -> R.string.native_route_restoring
+            selectedOutputRemoved -> R.string.route_choose_replacement
+            phase == "verified" -> R.string.native_route_verified
+            phase == "restored" -> R.string.native_route_restored
+            reason == "already_on_output" -> R.string.native_route_already
+            reason == "no_active_media" -> R.string.native_route_playback_missing
+            reason in setOf("ambiguous_app_identity", "app_removed") -> R.string.native_route_ident
+            reason in setOf("unverified_caller", "direct_peer_identity_unverified", "backend_connection_timed_out") -> R.string.native_route_root_identity
+            reason == "target_disconnected" -> R.string.native_route_no_target
+            reason == "policy_release_failed" -> R.string.native_route_release_failed
+            reason == "direct_lease_expired" -> R.string.native_route_root_expired
+            reason in setOf("device_readback_unavailable", "target_readback_failed") -> R.string.native_route_no_readback
+            reason in setOf("policy_released_readback_changed", "release_readback_unavailable") -> R.string.native_route_changed
+            reason == "routing_permission_required" -> R.string.native_route_needs_backend
+            phase == "error" -> R.string.native_route_platform
+            phase == "released" -> R.string.native_route_released
+            snapshot.nativeRouteRules.armed != null -> R.string.native_rule_waiting
+            snapshot.audio.catalogState == LauncherCatalogState.FAILED -> R.string.app_catalog_failed
+            snapshot.audio.catalogState != LauncherCatalogState.READY -> R.string.app_catalog_loading
+            appPackage != null && devices.isEmpty() -> R.string.audio_outputs_empty
+            ready && selectedApp != null && selectedOutput != null -> R.string.native_route_ready
+            else -> return ""
+        }
+        return buildString {
+            append(activity.getString(text))
+            if (phase == "verified" && snapshot.permissions.active == Backend.DIRECT_ROOT) {
+                append('\n')
+                append(activity.getString(R.string.native_route_root_lease))
             }
-            if (route.originalDeviceIds.isNotEmpty()) {
+            if (relevant && route.originalDeviceIds.isNotEmpty()) {
                 append('\n')
                 append(activity.getString(R.string.native_route_observed, route.originalDeviceIds.joinToString(),
                     route.actualDeviceIds.joinToString().ifEmpty { "—" }))
@@ -271,59 +398,183 @@ internal class NativeAppRouteDialog(private val activity: Activity, private val 
         }
     }
 
-    private fun selectedApp() = candidates.getOrNull(apps.selectedItemPosition - 1)
-
-    private fun updateAppChoices() {
-        val query = search.text.toString().trim()
-        clearSearch.visibility = if (search.text.isNotEmpty()) View.VISIBLE else View.GONE
-        candidates = renderedCatalog?.entries.orEmpty().filter { !it.isSelf &&
-            (query.isEmpty() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)) }
-        val index = candidates.indexOfFirst { it.packageName == preferredPackage && (preferredUid == null || it.uid == preferredUid) }
-        setChoices(apps, listOf(activity.getString(R.string.route_select_app)) + candidates.map { "${it.label}\n${it.packageName}" }, index + 1)
-    }
-
-    private fun selectedOutput() = devices.getOrNull(outputs.selectedItemPosition - 1)
-
-    private fun setOutputChoices(selected: NativeAppOutput?) {
+    private fun rebuildOutputs() {
+        outputs.removeAllViews()
         val names = devices.map(::deviceName)
         val counts = names.groupingBy { it }.eachCount()
-        val labels = devices.mapIndexed { index, device ->
-            val name = names[index]
-            if (counts.getValue(name) == 1) name else activity.getString(R.string.native_route_target, name, device.id)
+        devices.forEachIndexed { index, device ->
+            outputs.addView(RadioButton(activity).apply {
+                val name = names[index]
+                text = if (counts[name] == 1) name else activity.getString(R.string.native_route_target, name, device.id)
+                minimumHeight = resources.getDimensionPixelSize(R.dimen.touch_min_height)
+                tag = device
+                setOnClickListener {
+                    val snapshot = runtime.currentSnapshot()
+                    if (!snapshot.nativeAppRoute.active) {
+                        selectedOutput = device
+                        selectedOutputRemoved = false
+                        ignoredOutcome = snapshot.nativeAppRoute
+                    }
+                    render(snapshot)
+                }
+            })
         }
-        setChoices(outputs, listOf(activity.getString(R.string.route_select_output)) + labels, devices.indexOf(selected) + 1)
     }
 
-    private fun refreshDeviceChoices() {
+    private fun refreshOutputs() {
         val current = runtime.nativeAppOutputs()
         if (devices == current) return
-        val prior = selectedOutput()
-        val preserved = prior?.let { old -> current.firstOrNull { it.id == old.id && it.type == old.type && it.address == old.address } }
-        if (prior != null && preserved == null) selectedOutputRemoved = true
+        selectedOutput?.let { old ->
+            selectedOutput = current.firstOrNull { it.id == old.id && it.type == old.type && it.address == old.address }
+            if (selectedOutput == null) selectedOutputRemoved = true
+        }
         devices = current
-        setOutputChoices(preserved)
+        rebuildOutputs()
     }
 
-    private fun currentOutputForSubmission(): NativeAppOutput? {
-        val chosen = selectedOutput() ?: return null
-        refreshDeviceChoices()
+    private fun outputForSubmission(): NativeAppOutput? {
+        val chosen = selectedOutput ?: return null
+        refreshOutputs()
         render(runtime.currentSnapshot())
-        return selectedOutput()?.takeIf { it.id == chosen.id && it.type == chosen.type && it.address == chosen.address }
+        return selectedOutput?.takeIf { it.id == chosen.id && it.type == chosen.type && it.address == chosen.address }
     }
 
-    private fun setChoices(spinner: Spinner, items: List<String>, selected: Int) {
-        val appList = spinner === apps
-        spinner.adapter = ArrayAdapter(activity, if (appList) R.layout.route_app_option else android.R.layout.simple_spinner_item, items).apply {
-            setDropDownViewResource(if (appList) R.layout.route_app_option else android.R.layout.simple_spinner_dropdown_item)
+    private fun deviceName(device: NativeAppOutput): String = when (device.type) {
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> activity.getString(R.string.native_route_earpiece)
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> activity.getString(R.string.native_route_speaker)
+        AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> activity.getString(R.string.native_route_wired)
+        else -> device.name.ifBlank { activity.getString(R.string.native_route_external) }
+    }
+}
+
+/** Direct matches use the existing catalog. The full list recycles rows when the user opens it. */
+private class RouteAppSearch(private val activity: Activity, view: View, saved: Bundle?, private val icons: InstalledAppIcons,
+    private val choose: (AppCatalogEntry) -> Unit) {
+    private val input = view.findViewById<EditText>(R.id.route_app_search)
+    private val clear = view.findViewById<View>(R.id.route_search_clear)
+    private val results = view.findViewById<LinearLayout>(R.id.route_app_results)
+    private val empty = view.findViewById<TextView>(R.id.route_search_empty)
+    private val browse = view.findViewById<Button>(R.id.route_browse_apps)
+    private var catalog: AppCatalogSnapshot? = null
+    private var media: LocalMediaState? = null
+    private var catalogState = LauncherCatalogState.IDLE
+    private var apps = emptyList<AppCatalogEntry>()
+    private var playingPackages = emptyList<String>()
+    private var matches = emptyList<AppCatalogEntry>()
+    private var choosing = false
+    private var list: InstalledAppPicker? = null
+    private var restoreList = saved?.getInt("browsePosition", -1) ?: -1
+    private var restoreQuery = saved?.getString("browseQuery")
+
+    init {
+        input.setText(saved?.getString("query").orEmpty())
+        clear.setOnClickListener { input.text.clear() }
+        browse.setOnClickListener { showList() }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) { if (choosing) filter() }
+        })
+        input.setOnEditorActionListener { _, action, _ ->
+            if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
+            hideKeyboard()
+            if (input.text.isNotBlank() && matches.size == 1) choose(matches.single())
+            else if (matches.size > INLINE_LIMIT || input.text.isBlank()) showList()
+            true
         }
-        if (selected >= 0) spinner.setSelection(selected)
     }
 
-    private fun deviceName(device: NativeAppOutput): String =
-        when (device.type) {
-            AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> activity.getString(R.string.native_route_earpiece)
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> activity.getString(R.string.native_route_speaker)
-            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> activity.getString(R.string.native_route_wired)
-            else -> device.name.ifBlank { activity.getString(R.string.native_route_external) }
+    fun update(current: AppCatalogSnapshot, state: LauncherCatalogState, players: LocalMediaState, show: Boolean) {
+        if (!show) {
+            if (choosing) dismiss()
+            choosing = false
+            return
         }
+        var changed = !choosing || state != catalogState
+        choosing = true
+        catalogState = state
+        if (current !== catalog) {
+            catalog = current
+            apps = current.entries.filterNot { it.isSelf }
+            icons.invalidate()
+            list?.update(apps)
+            changed = true
+        }
+        if (players !== media) {
+            media = players
+            val packages = players.players.filter { it.playing }.map { it.packageName }.distinct()
+            if (packages != playingPackages) {
+                playingPackages = packages
+                changed = true
+            }
+        }
+        if (changed) filter()
+        if (restoreList >= 0 && state == LauncherCatalogState.READY) {
+            val position = restoreList
+            restoreList = -1
+            showList(position)
+        }
+    }
+
+    private fun filter() {
+        val query = input.text.toString().trim()
+        clear.visibility = if (input.text.isNotEmpty()) View.VISIBLE else View.GONE
+        matches = apps.matchingApps(query)
+        val inline = if (query.isBlank()) playingPackages.mapNotNull { pkg -> apps.singleOrNull { it.packageName == pkg } }
+            .take(INLINE_LIMIT) else matches.take(INLINE_LIMIT)
+        results.removeAllViews()
+        for (app in inline) {
+            val row = activity.rowButton().apply {
+                text = activity.appChoiceLabel(app)
+                icons.bind(this, app)
+                setOnClickListener { hideKeyboard(); choose(app) }
+            }
+            results.addView(row)
+        }
+        empty.setText(if (query.isEmpty()) R.string.audio_catalog_empty else R.string.route_search_empty)
+        empty.visibility = if (catalogState == LauncherCatalogState.READY && matches.isEmpty()) View.VISIBLE else View.GONE
+        browse.text = if (query.isEmpty()) activity.getString(R.string.audio_browse_apps)
+            else activity.getString(R.string.audio_all_matches, matches.size)
+        browse.visibility = if (matches.isNotEmpty() && (query.isBlank() || matches.size > INLINE_LIMIT)) View.VISIBLE else View.GONE
+    }
+
+    private fun showList(position: Int = 0) {
+        if (matches.isEmpty() || list != null || !choosing) return
+        hideKeyboard()
+        val picker = InstalledAppPicker(activity, R.string.native_route_app, apps, restoreQuery ?: input.text.toString(), icons,
+            selected = choose, dismissed = { list = null })
+        restoreQuery = null
+        list = picker
+        picker.show(position)
+    }
+
+    private fun hideKeyboard() {
+        activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken, 0)
+    }
+
+    fun save(state: Bundle) {
+        state.putString("query", input.text.toString())
+        list?.takeIf { it.dialog.isShowing }?.let {
+            state.putInt("browsePosition", it.position)
+            state.putString("browseQuery", it.query)
+        }
+    }
+
+    fun dismiss() {
+        list?.dialog?.dismiss()
+        list = null
+    }
+
+    private companion object { const val INLINE_LIMIT = 3 }
+}
+
+internal fun Activity.appChoiceLabel(app: AppCatalogEntry): CharSequence {
+    if (app.label.isBlank() || app.label == app.packageName) return app.packageName
+    return SpannableStringBuilder(app.label).apply {
+        append('\n')
+        val start = length
+        append(app.packageName)
+        setSpan(RelativeSizeSpan(.84f), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(ForegroundColorSpan(getColor(R.color.sonic_secondary)), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
 }

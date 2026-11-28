@@ -5,10 +5,12 @@ import android.app.Instrumentation
 import android.app.LocaleManager
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.RadioGroup
 import org.sonicroute.app.MainActivity
@@ -38,19 +40,33 @@ internal class AppearanceInterop(private val instrument: Instrumentation, privat
         val gallery = evidence?.let { PhoneUiEvidence(instrument, it) }
         var orientation: Int? = null
         var code = Activity.RESULT_CANCELED
+        var stage = "launch"
         try {
             val first = pages.launch()
             orientation = ui { first.requestedOrientation }
             ui { first.findViewById<RadioGroup>(R.id.navigation).check(R.id.nav_settings) }
             fun choose(button: Int, option: String, ready: (MainActivity) -> Boolean) {
+                stage = "option-$option"
                 ui { check(pages.current!!.findViewById<View>(button).performClick()) }
+                var optionBounds: Rect? = null
                 await {
-                    instrument.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(option)?.any { raw ->
-                        var node: AccessibilityNodeInfo? = raw
-                        while (node != null && !node.isClickable) node = node.parent
-                        node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-                    } == true
+                    val root = instrument.uiAutomation.rootInActiveWindow
+                    val row = root?.findAccessibilityNodeInfosByText(option)?.firstOrNull { node ->
+                        if (node.text?.toString() != option || !node.isVisibleToUser || node.packageName != "org.sonicroute.app") return@firstOrNull false
+                        var list: AccessibilityNodeInfo? = node.parent
+                        while (list != null && list.className?.toString()?.endsWith("ListView") != true) list = list.parent
+                        list != null
+                    }
+                    optionBounds = row?.let { Rect().apply { it.getBoundsInScreen(this) } }
+                    optionBounds?.isEmpty == false
                 }
+                val bounds = requireNotNull(optionBounds)
+                val down = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                    try { instrument.sendPointerSync(event) } finally { event.recycle() }
+                }
+                stage = "apply-$option"
                 await { ui { pages.current?.let { ready(it) && it.findViewById<RadioGroup>(R.id.navigation).checkedRadioButtonId == R.id.nav_settings } == true } }
             }
             for (theme in listOf(AppTheme.DARK, AppTheme.LIGHT)) {
@@ -86,7 +102,7 @@ internal class AppearanceInterop(private val instrument: Instrumentation, privat
             check(systemLocales == after)
             receipt.putString("appearance", "dark/light and zh-CN/en resource and tab readback passed")
             code = Activity.RESULT_OK
-        } catch (e: Exception) { receipt.putString("failure", e.cause?.message ?: e.message ?: e.javaClass.simpleName) }
+        } catch (e: Exception) { receipt.putString("failure", "$stage-${e.cause?.message ?: e.message ?: e.javaClass.simpleName}") }
         finally {
             ui {
                 orientation?.let { pages.current?.requestedOrientation = it }
@@ -100,18 +116,6 @@ internal class AppearanceInterop(private val instrument: Instrumentation, privat
     }
 
     private fun photographPages(gallery: PhoneUiEvidence, scene: String) {
-        val destinations = listOf(R.id.nav_audio, R.id.nav_devices, R.id.nav_pc, R.id.nav_rules, R.id.nav_settings)
-        for (destination in destinations) {
-            ui { pages.current!!.findViewById<RadioGroup>(R.id.navigation).check(destination) }
-            await {
-                val root = instrument.uiAutomation.rootInActiveWindow
-                root?.packageName == "org.sonicroute.app" && ui {
-                    pages.current?.let { it.hasWindowFocus() &&
-                        it.findViewById<RadioGroup>(R.id.navigation).checkedRadioButtonId == destination } == true
-                }
-            }
-            val name = instrument.targetContext.resources.getResourceEntryName(destination)
-            gallery.save("$scene-$name")
-        }
+        photographNavigation(instrument, pages, gallery, "$scene-")
     }
 }

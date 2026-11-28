@@ -1,0 +1,27 @@
+<resources>
+    <style name="SonicRoute.ConsentText" parent="SonicRoute.Body">
+        <item name="android:textColor">@color/sonic_ink</item>
+        <item name="android:textIsSelectable">true</item>
+        <item name="android:accessibilityLiveRegion">polite</item>
+        <item name="android:layout_marginBottom">8dp</item>
+    </style>
+    <string name="pc_connection_options">Connection options</string>
+    <plurals name="pc_manage_pairing">
+        <item quantity="one">Manage pairing · %1$d computer</item>
+        <item quantity="other">Manage pairing · %1$d computers</item>
+    </plurals>
+    <string name="pc_pair_new">Pair another computer</string>
+    <string name="pc_discovery_help">In SonicRoute on your computer, open the Android connection page and find nearby phones.</string>
+    <string name="pc_discovery_named">In SonicRoute on your computer, find nearby phones on the Android connection page and choose %1$s.</string>
+    <string name="pc_compare_code">Check that %1$s shows this code.</string>
+    <string name="pc_codes_match">Codes match · Pair</string>
+    <string name="pc_wait_for_peer_confirmation">Confirmed. Waiting for %1$s to finish pairing.</string>
+    <string name="pc_invalid_code">The code for %1$s could not be verified. Start pairing again.</string>
+    <string name="pc_open_wifi">Open Wi-Fi settings</string>
+    <string name="pc_reconnect_steps">How to reconnect</string>
+    <string name="pc_reconnect_instructions">Connect both devices to the same network. In SonicRoute on your computer, open Devices, select this phone and choose Reconnect.</string>
+    <string name="pc_unpaired">Use the same local network as your computer.</string>
+    <string name="pc_starting">Starting the receiver…</string>
+    <string name="pc_connected_to">Connected to %1$s</string>
+    <string name="rules_empty_summary">Set the media volume when an audio device connects or disconnects.</string>
+</resources>

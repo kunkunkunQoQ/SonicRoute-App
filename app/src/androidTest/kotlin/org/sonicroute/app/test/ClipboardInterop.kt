@@ -36,6 +36,9 @@ internal class ClipboardInterop(private val page: Activity, private val runtime:
             if (manager.hasPrimaryClip() || manager.primaryClipDescription != null) { finish("skipped_nonempty"); return }
             if (!runtime.currentSnapshot().clipboardSharingEnabled) {
                 page.findViewById<View>(R.id.nav_settings).performClick()
+                if (page.findViewById<View>(R.id.clipboard_share)?.isShown != true) {
+                    check(page.findViewById<View>(R.id.settings_sharing_toggle)?.performClick() == true)
+                }
                 val toggle = page.findViewById<Switch>(R.id.clipboard_share)
                 check(toggle.isShown && !toggle.isChecked && toggle.performClick())
                 check(runtime.currentSnapshot().clipboardSharingEnabled)

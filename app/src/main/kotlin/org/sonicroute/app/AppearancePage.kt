@@ -3,6 +3,9 @@ package org.sonicroute.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Build
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.TextAppearanceSpan
 import android.widget.Button
 import org.sonicroute.platform.AppAppearance
 import org.sonicroute.platform.AppLanguage
@@ -35,9 +38,20 @@ internal class AppearancePage(private val activity: Activity, private val langua
         render()
     }
     fun render() {
-        theme.text = activity.getString(R.string.appearance_value, activity.getString(R.string.appearance_theme), themes[AppAppearance.theme(activity).ordinal])
-        language.text = activity.getString(R.string.appearance_value, activity.getString(R.string.appearance_language), languages[AppAppearance.language(activity).ordinal])
+        showCurrent(theme, R.string.appearance_theme, themes[AppAppearance.theme(activity).ordinal])
+        showCurrent(language, R.string.appearance_language, languages[AppAppearance.language(activity).ordinal])
     }
+
+    private fun showCurrent(button: Button, label: Int, value: String) {
+        val text = activity.getString(R.string.appearance_value, activity.getString(label), value)
+        if (button.text.toString() == text) return
+        button.text = SpannableString(text).apply {
+            val start = text.lastIndexOf(value)
+            if (start >= 0) setSpan(TextAppearanceSpan(activity, R.style.SonicRoute_RowDetail),
+                start, start + value.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
     private fun choose(title: Int, values: Array<String>, current: Int, selected: (Int) -> Unit) {
         AlertDialog.Builder(activity).setTitle(title).setSingleChoiceItems(values, current) { dialog, index ->
             dialog.dismiss()

@@ -54,6 +54,9 @@ internal class SharedFolderRestoreInterop(private val instrument: Instrumentatio
             while (!ui { runtime.currentSnapshot().files.folder == name } && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(80)
             val writable = ui {
                 first.findViewById<RadioGroup>(R.id.navigation).check(R.id.nav_settings)
+                if (!first.findViewById<View>(R.id.select_shared_folder).isShown) {
+                    check(first.findViewById<View>(R.id.settings_sharing_toggle).performClick())
+                }
                 val files = runtime.currentSnapshot().files
                 check(files.folder == name && files.hasSavedSelection && !files.selectionFailed)
                 check(first.findViewById<View>(R.id.revoke_shared_folder).isShown)

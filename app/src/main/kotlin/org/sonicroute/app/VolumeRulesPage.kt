@@ -32,7 +32,7 @@ internal class VolumeRulesPage(private val activity: Activity, private val runti
         container.removeAllViews()
         empty.visibility = if (rules.isEmpty()) View.VISIBLE else View.GONE
         scope.visibility = if (rules.isEmpty()) View.GONE else View.VISIBLE
-        add.isEnabled = rules.size < OutputEvent.entries.size
+        add.visibility = if (rules.size < OutputEvent.entries.size) View.VISIBLE else View.GONE
         for (rule in rules) {
             val row = activity.rowButton().apply {
                 text = activity.getString(R.string.rule_summary, eventName(rule.event), rule.percent,

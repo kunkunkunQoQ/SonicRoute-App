@@ -49,8 +49,16 @@ fun main(args: Array<String>) {
     var completion: ((OperationResult<MediaPlayerSnapshot>) -> Unit)? = null
     var cancelCount = 0
     var captureClosed = 0
+    var openedScope: String? = null
     var catalogReads = 0
     var packageReads = 0
+    fun reader(scope: String): OperationResult<PlaybackCapture> {
+        openedScope = scope
+        return OperationResult.Done(object : PlaybackCapture {
+            override fun read(buffer: ByteArray, offset: Int, count: Int): Int { buffer[offset] = 7; return 4 }
+            override fun close() { captureClosed++ }
+        })
+    }
     val ops = object : SrapOperationBridge by base {
         override fun currentPermissionSnapshot() = snapshot
         override fun readMedia(sessionId: String, revision: Long): OperationResult<List<MediaPlayerSnapshot>> {
@@ -72,11 +80,8 @@ fun main(args: Array<String>) {
             return OperationResult.Done(AutoCloseable { cancelCount++ })
         }
         override fun grantsCapture(session: String, peer: String) = session == "session" && peer == "peer"
-        override fun openCapture(session: String, revision: Long, peer: String, app: String) =
-            OperationResult.Done(object : PlaybackCapture {
-                override fun read(buffer: ByteArray, offset: Int, count: Int): Int { buffer[offset] = 7; return 4 }
-                override fun close() { captureClosed++ }
-            })
+        override fun openCapture(session: String, revision: Long, peer: String, app: String) = reader("other_app:$app")
+        override fun openDeviceCapture(session: String, revision: Long, peer: String) = reader("device_media")
     }
     val media = SrapMediaRequests(ops)
     val replies = mutableListOf<OperationResult<JsonObject>>()
@@ -150,7 +155,40 @@ fun main(args: Array<String>) {
     snapshot = initial
     capture.revalidate()
     check(captureClosed == 1 && credit(2) is OperationResult.Failure)
+    val vectorFile = File(args[0]).resolveSibling("srap-capture-v1.txt")
+    val captureVectors = vectorFile.readLines(Charsets.UTF_8).filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split('|') }
+    check(captureVectors.map { it.first() }.toSet() == setOf("audio.capture.app", "audio.capture.device") && captureVectors.size == 2)
+    val blocked = CapabilityEntry(CapabilityStatus.NEEDS_AUTHORIZATION, reason = "local_playback_capture_consent")
+    val ungranted = initial.capabilityEntries + mapOf(Capability.CAPTURE_APP to blocked, Capability.CAPTURE_DEVICE to blocked)
+    for ((index, row) in captureVectors.withIndex()) {
+        check(row.size == 5)
+        val deviceMedia = row[0] == "audio.capture.device"
+        val capability = if (deviceMedia) Capability.CAPTURE_DEVICE else Capability.CAPTURE_APP
+        val scope = if (deviceMedia) "device_media" else "other_app:example.music"
+        val limits = (StrictJson.parse(row[2]) as JsonObject).fields.mapValues { (_, value) -> (value as JsonString).value }
+        check(row[1] == scope && limits == mapOf("pcm" to SrapPcmInput.FORMAT, "mode" to "playback_capture",
+            "grant" to if (deviceMedia) "8" else "7", "autoplay" to "pc_output_v1"))
+        val request = StrictJson.parse(row[3]) as JsonObject
+        val other = StrictJson.parse(captureVectors[1 - index][3]) as JsonObject
+        val revision = initial.capabilityRevision + index + 1L
+        snapshot = initial.copy(capabilityRevision = revision, capabilityEntries = ungranted)
+        openedScope = null
+        check(capture.open("session", "peer", revision, request) is OperationResult.Failure)
+        snapshot = snapshot.copy(capabilityEntries = ungranted + (capability to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = scope, limits = limits)))
+        check(capture.open("other-session", "peer", revision, request) is OperationResult.Failure)
+        check(capture.open("session", "other-peer", revision, request) is OperationResult.Failure)
+        check(capture.open("session", "peer", revision - 1, request) is OperationResult.Failure)
+        check(capture.open("session", "peer", revision, other) is OperationResult.Failure)
+        val mixed = JsonObject(request.fields + other.fields)
+        check(capture.open("session", "peer", revision, mixed) is OperationResult.Failure)
+        check(openedScope == null)
+        val response = (capture.open("session", "peer", revision, request) as OperationResult.Done).value
+        check(response == StrictJson.parse(row[4]) && openedScope == scope)
+        snapshot = snapshot.copy(capabilityEntries = ungranted)
+        capture.revalidate()
+        check(captureClosed == index + 2 && credit(0) is OperationResult.Failure)
+    }
     media.close()
     capture.close()
-    println("PASS owned-track focus sharing/loss/resume, PCM, capture grant/revocation, media commands, 16-player boundary and two package-state vectors")
+    println("PASS owned-track focus, PCM, isolated app/device capture grants and revocation, media commands, 16-player boundary and package-state vectors")
 }

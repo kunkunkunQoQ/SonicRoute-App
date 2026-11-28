@@ -1,0 +1,20 @@
+<resources>
+    <string name="pc_connection_options">连接选项</string>
+    <plurals name="pc_manage_pairing">
+        <item quantity="other">配对管理 · %1$d 台电脑</item>
+    </plurals>
+    <string name="pc_pair_new">配对新电脑</string>
+    <string name="pc_discovery_help">在电脑端 SonicRoute 的 Android 连接页查找附近手机。</string>
+    <string name="pc_discovery_named">在电脑端 SonicRoute 的 Android 连接页查找附近手机，选择「%1$s」。</string>
+    <string name="pc_compare_code">请核对电脑「%1$s」上显示的验证码。</string>
+    <string name="pc_codes_match">验证码一致，配对</string>
+    <string name="pc_wait_for_peer_confirmation">已确认，等待电脑「%1$s」完成配对。</string>
+    <string name="pc_invalid_code">无法核验电脑「%1$s」的验证码，请重新配对。</string>
+    <string name="pc_open_wifi">打开 Wi-Fi 设置</string>
+    <string name="pc_reconnect_steps">查看重连步骤</string>
+    <string name="pc_reconnect_instructions">让手机和电脑连入同一局域网。在电脑端 SonicRoute 的「设备」里选中这部手机，点「重新连接」。</string>
+    <string name="pc_unpaired">手机与电脑需在同一局域网。</string>
+    <string name="pc_starting">正在开启接收…</string>
+    <string name="pc_connected_to">已连接到 %1$s</string>
+    <string name="rules_empty_summary">音频设备接入或断开时，自动调整媒体音量。</string>
+</resources>

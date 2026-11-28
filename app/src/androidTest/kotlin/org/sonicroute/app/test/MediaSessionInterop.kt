@@ -5,6 +5,10 @@ import android.app.Instrumentation
 import android.os.Bundle
 import android.os.SystemClock
 import android.widget.RadioGroup
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
 import org.sonicroute.app.R
 import org.sonicroute.core.MediaPlayerSnapshot
 import org.sonicroute.core.OperationResult
@@ -13,7 +17,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /** Exercises only a new session backed by this test's muted WAV player. */
-internal class MediaSessionInterop(private val instrument: Instrumentation) {
+internal class MediaSessionInterop(private val instrument: Instrumentation, private val evidence: String? = null) {
     private fun <T> ui(action: () -> T): T = instrument.onMain(action)
 
     private fun await(checkNow: () -> Boolean) {
@@ -31,6 +35,7 @@ internal class MediaSessionInterop(private val instrument: Instrumentation) {
         val owned = OwnedWavSession(instrument)
         try {
             val page = pages.launch()
+            val gallery = evidence?.let { PhoneUiEvidence(instrument, it) }
             val runtime = ui {
                 page.findViewById<RadioGroup>(R.id.navigation).check(R.id.nav_audio)
                 SonicRouteRuntime.getInstance(context).also { it.refreshForeground() }
@@ -56,11 +61,13 @@ internal class MediaSessionInterop(private val instrument: Instrumentation) {
             change("play", true)
             val first = ui { owned.position }
             await { ui { owned.position != first && owned.playing } }
+            gallery?.saveMediaCard("owned-wav-playing", page) { mediaCard(page, runtime, owned, true) }
             step = "verified-pause"
             change("pause", false)
             val stopped = ui { owned.position }
             SystemClock.sleep(120)
             check(ui { owned.position == stopped && !owned.playing && owned.plays == 1 && owned.pauses == 1 })
+            gallery?.saveMediaCard("owned-wav-paused", page) { mediaCard(page, runtime, owned, false) }
             result.putString("media_session", "passed-owned-wav-play-pause")
             code = Activity.RESULT_OK
         } catch (e: Exception) {
@@ -71,4 +78,26 @@ internal class MediaSessionInterop(private val instrument: Instrumentation) {
             instrument.finish(code, result)
         }
     }
+}
+
+internal fun mediaCard(page: Activity, runtime: SonicRouteRuntime, owned: OwnedWavSession, playing: Boolean): Pair<View, View>? {
+    val player = runtime.currentSnapshot().media.players.singleOrNull(owned::owns) ?: return null
+    if (owned.playing != playing || player.playing != playing) return null
+    val status = page.getString(if (playing) R.string.media_playing else R.string.media_paused)
+    val action = page.getString(if (playing) R.string.media_pause else R.string.media_play) + " · " + player.appLabel
+    for (id in listOf(R.id.media_sessions, R.id.media_other_sessions)) {
+        val rows = page.findViewById<LinearLayout>(id)
+        if (!rows.isShown) continue
+        for (index in 0 until (rows.childCount - 2)) {
+            val title = rows.getChildAt(index) as? TextView ?: continue
+            if (!title.isShown || title.text.toString() != player.title) continue
+            val description = rows.getChildAt(index + 1) as? TextView ?: continue
+            val controls = rows.getChildAt(index + 2) as? ViewGroup ?: continue
+            if (description.isShown && status in description.text.toString().split(" · ") && controls.isShown &&
+                (0 until controls.childCount).any { controls.getChildAt(it).contentDescription?.toString() == action }) {
+                return title to controls
+            }
+        }
+    }
+    return null
 }

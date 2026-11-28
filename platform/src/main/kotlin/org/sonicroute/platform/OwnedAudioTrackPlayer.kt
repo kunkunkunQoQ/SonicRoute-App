@@ -391,7 +391,7 @@ internal class OwnedAudioTrackPlayer(
                 while (!Thread.currentThread().isInterrupted) {
                     val packet = source.take() ?: return
                     writeFully(gen, activeTrack, packet, SrapPcmInput.HEADER)
-                    source.written()
+                    source.written(packet)
                 }
                 return
             }

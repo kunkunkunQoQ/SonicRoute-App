@@ -1,0 +1,16 @@
+<resources>
+    <string name="audio_app_output">应用输出</string>
+    <string name="audio_players_empty">暂无活跃的播放器。</string>
+    <string name="audio_players_access">控制播放器需要通知使用权。</string>
+    <string name="preview_options_label">试听设置</string>
+    <string name="preview_options_muted">试听已静音</string>
+    <string name="audio_bluetooth_devices">蓝牙设备</string>
+    <string name="audio_browse_apps">浏览已安装的应用</string>
+    <string name="audio_all_matches">查看全部 %1$d 个结果</string>
+    <string name="audio_change_app">更换应用</string>
+    <string name="audio_route_more">更多选项</string>
+    <string name="audio_route_access">设置 Shizuku 或 Root 权限</string>
+    <string name="audio_catalog_empty">暂无可选应用。</string>
+    <string name="audio_outputs_empty">暂无可用的音频输出。</string>
+    <string name="audio_close">关闭</string>
+</resources>

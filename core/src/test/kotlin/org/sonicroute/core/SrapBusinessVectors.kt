@@ -33,6 +33,7 @@ internal fun readBusinessVectors(path: String): Map<String, BusinessVector> {
         }
         check(vectors.put(fields[0], vector) == null)
     }
-    check(vectors.keys == setOf("file.binary", "display.annexb", "file.unsafe_name", "volume.index", "volume.mixed", "volume.scope"))
+    check(vectors.keys == setOf("file.binary", "display.annexb", "file.unsafe_name", "volume.index", "volume.mixed", "volume.scope",
+        "sharing.screen", "sharing.audio", "sharing.mixed", "listen.request"))
     return vectors
 }
