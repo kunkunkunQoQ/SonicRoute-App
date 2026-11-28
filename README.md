@@ -1,44 +1,85 @@
-# SonicRoute for Android
+# 🎧 音跃 SonicRoute · 安卓版
 
-本仓库是 SonicRoute 安卓端的源码和协议文档入口。Windows 客户端与 Native AOT Full/Lite 构建保存在 [SonicRoute 桌面仓库](https://github.com/kunkunkunQoQ/SonicRoute)。
+[![适用系统为 Android 10 及以上](https://img.shields.io/badge/Android-10%2B-337A4B?logo=android&logoColor=white)](#install) [![开源许可证为 GPL 第 3 版](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-GPL--3.0-326DA8)](LICENSE)
 
-本版可独立管理手机音频，也可通过已配对的局域网电脑使用音频、媒体、文件和屏幕共享。实现、实机验收范围和已知限制见[双端交接与续测说明](docs/verified-handoff-20261128.md)。
+**耳机连在电脑上，也能用它听手机里的音乐。** SonicRoute 还可以把电脑声音送到手机，或把手机画面投到电脑。离开电脑后，你仍可在手机上调节媒体音量，设置耳机接入或断开时的音量。
 
-第一次连接时，将手机和电脑连入同一局域网。手机打开「电脑 → 配对电脑」，Windows 打开「设备 → 连接设备 → Android」，点选手机。核对两边的八位号码后，分别点确认。以后开启手机接收即可用同一设备档案重连。
+[安装安卓版](#install) · [第一次连接电脑](#pair) · [常见问题](#faq) · [SonicRoute 电脑版](https://github.com/kunkunkunQoQ/SonicRoute)
 
-已连接时，在手机「电脑」页直接点投屏、在电脑播放手机声音，或在手机播放电脑声音。Windows 设备行也能发起投屏与收听手机。Android 在本机显示系统共享选择框。若 ROM 没有提供所选应用的声音身份，需再明确一次音频范围。手机首次收听电脑声音时，Windows 会在该手机的设备行提示授权。
+<p>
+  <a href="docs/images/source-app.png"><img src="docs/images/source-app.png" width="350" align="top" alt="来源应用窗口按包名搜索，结果显示 MT 管理器的名称和安装图标"></a>
+  <a href="docs/images/share-scope.png"><img src="docs/images/share-scope.png" width="212" align="top" alt="小米的系统共享窗口，应用范围已选为共享一个应用"></a>
+</p>
 
-## 早期版本沿革
+<sub>小米 13 实机界面。左图是「声音 → 应用输出」中的应用搜索。右图是点「在电脑播放手机声音」时弹出的 Android 授权窗口。</sub>
 
-SonicRoute 的独立 Android 工程当前已完成阶段 0、阶段 3 本地公开音频基线、阶段 2A SRAP v1.0 局域网安全协议以及后台连接生命周期与功耗优化：首页支持普通权限、Shizuku Shell、Shizuku Root 与直接 Root 四后端核验，提供默认关闭的 Android Keystore TLS 1.3/1.2 服务端、NSD `_sonicroute._tcp` 发现、120 秒一次性 ECDSA P-256 配对、持久化信任管理与动态能力同步；通过按需 `connectedDevice|mediaPlayback` 前台服务（`START_NOT_STICKY`、零 WakeLock）、四层生命周期隔离、Wi-Fi/以太网专属网络恢复及音频观察者功耗门控，实现退后台/切应用/锁屏持续可用、主动关闭彻底释放与进程回收安全降级，同时支持本地音频输出与蓝牙监测、自有音轨路由真实回读、三类音量作用域隔离及跨后端音频可行性探针。
+<a name="install"></a>
 
-## 外观与语言
+## 🚀 安装与快速上手
 
-「设置 → 外观」可选择跟随系统、浅色或深色主题，以及系统默认、简体中文或 English。语言同时用于手机界面和局域网连接通知。Android 13 及以上也可在系统的应用语言设置中修改。Android 10 至 12 将选择保存在 SonicRoute 内。[Android 应用语言设置](https://developer.android.com/guide/topics/resources/app-languages)
+安卓版支持 **Android 10 及以上**。目前本仓库提供源码，尚未发布可直接下载的正式 APK。
 
-测试 APK 的 `LanInteropRunner` 支持 `-e mode appearance`。它从设置页实选深浅主题和两种语言，检查页签与通知资源并恢复原偏好。
+1. [下载安卓源码 ZIP](https://github.com/kunkunkunQoQ/SonicRoute-App/archive/refs/heads/main.zip)，解压后用 Android Studio 打开含 `settings.gradle.kts` 的目录。
+2. 等待项目同步，选择已连接的安卓手机，运行 `app` 即可安装。也可以用下方命令生成 APK，再传到手机上安装。
+3. 打开 SonicRoute，在「声音」页调节手机媒体音量。点「音频设备」可以查看当前输出，用试听音确认声音从哪里播放。
 
-## 构建与启动
+<details>
+<summary>用命令行生成 APK</summary>
 
-使用 JDK 17 或 21、Android SDK Platform 35、Build Tools 35.0.1，以及 Platform Tools。最低支持 Android 10（API 29），编译和目标 SDK 为 35。当前应用 ID 为 `org.sonicroute.app`，版本为 `0.1.0`。
+准备 JDK 17 或 21、Android SDK Platform 35 和 Build Tools 35.0.1，在项目根目录运行对应命令。
 
-```powershell
-.\gradlew.bat :core:check :app:assembleDebug :app:lintDebug
-adb -s <serial> install -r app/build/outputs/apk/debug/app-debug.apk
-adb -s <serial> shell am start -W -n org.sonicroute.app/.MainActivity
-```
+| 系统 | 构建命令 |
+| --- | --- |
+| Windows | `.\gradlew.bat :app:assembleDebug` |
+| macOS 或 Linux | `./gradlew :app:assembleDebug` |
 
-macOS/Linux 使用 `./gradlew`。Shizuku 需测试者单独安装并启动。所有运行依赖仅包含 Kotlin 标准库与官方 Shizuku 接入（`api` / `provider` 13.1.5）及其必要传递依赖。
+生成的安装包位于 `app/build/outputs/apk/debug/app-debug.apk`。[完整构建环境](docs/dependencies.md)
 
-## 文档
+</details>
 
-- [Windows 源码审查与功能映射](docs/windows-android-audit.md)
-- [架构与原生 UI](docs/architecture.md)
-- [协议和接口规范（SRAP v1.0）](docs/protocol.md)
-- [SRAP v1.0 黄金测试样本](docs/protocol-fixtures/srap-v1.txt)
-- [权限能力矩阵](docs/permissions.md)
-- [构建与运行依赖](docs/dependencies.md)
-- [分阶段开发和验收](docs/roadmap.md)
-- [本版开发交接](docs/verified-handoff-20261128.md)
-- [Codex 阶段 1 接收回执](docs/codex-windows-stage1-response.md)
-- [Codex 阶段 2A 联调与阶段 2B 配合清单](docs/codex-handoff-stage2a.md)
+<a name="pair"></a>
+
+### 第一次连接电脑
+
+1. 把手机和电脑连到同一局域网。手机打开「电脑」，点「配对电脑」。如果已配对过其他电脑，展开「配对管理」，点「配对新电脑」。
+2. 在支持 App 互联的 **Windows Full 版**打开「设备 → 连接设备 → Android」，查找附近手机，选中手机上显示的名称。
+3. 核对两端显示的 **8 位数字**，一致时分别确认。以后只要手机「接收」开着，回到同一网络就会尝试重连，无需开启无线调试。[电脑版与互联说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md)
+
+## ✨ 常用功能
+
+| 想做什么 | 在哪里操作 |
+| --- | --- |
+| 用电脑耳机听手机音乐 | 手机「电脑 → 在电脑播放手机声音」。确认共享后，电脑自动沿用已选的可用输出，首次使用系统默认输出。想换耳机或音箱时再到 Windows 切换。手机会继续播放。 |
+| 用手机听电脑声音 | 手机「电脑 → 在手机播放电脑声音」。第一次由电脑在这部手机的设备行允许共享。只有一台电脑在线时，手机会自动选中它。 |
+| 把手机画面投到电脑 | 在手机「电脑」页点「共享应用画面或整个屏幕」，按系统提示选择内容。Android 10 至 13 的按钮叫「共享整个屏幕」。也可从 Windows 的手机设备行发起投屏。 |
+| 为某个应用选择手机上的输出 | 在「声音 → 应用输出」按名称或包名搜索，选中应用和设备。此功能需要手机系统和所选权限方式支持，应用应正在播放媒体。 |
+| 拔下耳机后自动调低音量 | 在「设置 → 自动化」添加规则，例如为「有线耳机断开」设置 20% 媒体音量。SonicRoute 在手机上运行时就能执行这条规则。 |
+| 与电脑交换文件或文本 | 在「设置 → 电脑共享」选择手机本地存储中可写的文件夹，电脑发来的文件在手机确认后保存。开启剪贴板同步后，手机上的 SonicRoute 需在前台并获得焦点才能同步纯文本。 |
+
+<details>
+<summary>查看手机上的音频设备与自动化规则</summary>
+
+<p>
+  <a href="docs/images/audio-devices.png"><img src="docs/images/audio-devices.png" width="230" align="top" alt="音频设备页显示当前输出、可试听的手机扬声器以及蓝牙设备入口"></a>
+  <a href="docs/images/volume-rules.png"><img src="docs/images/volume-rules.png" width="230" align="top" alt="自动化页中，蓝牙音频设备断开时将媒体音量设为百分之二十的规则已启用"></a>
+</p>
+
+</details>
+
+<a name="faq"></a>
+
+## ❓ 常见问题
+
+**需要 Root 或 Shizuku 吗？** 调节手机媒体音量、配对、收听电脑声音和经系统授权投屏都可以从普通权限开始。改变第三方应用在手机上的实际输出，取决于系统是否允许切换并能读回结果。可在「设置 → 权限方式」选择 Shizuku Shell、Shizuku Root 或直接 Root。使用 Shizuku 时需自行安装并启动它。[权限与兼容性](docs/permissions.md)
+
+**为什么点「在电脑播放手机声音」会出现系统投屏窗口？** Android 的播放捕获使用系统投屏授权。Android 10 至 13 提供整屏选项，Android 14 及以上还可提供单应用选项。如果系统没有告诉 SonicRoute 你选中了哪个应用，手机会再让你指定声音来源，也可以选择共享所有可录制的媒体声音。部分播放器会禁止录制其声音。[声音共享说明](docs/media-transport.md)
+
+**可以单独调低某个手机应用的音量吗？** 首页的滑块调节整台手机的媒体音量。在支持「声音助手」的小米机型上，可以从 SonicRoute 打开系统声音设置，使用系统的分应用音量功能。其他机型的可用范围取决于厂商提供的接口。[应用输出与独立音量](docs/native-app-routing.md)
+
+## 📚 文档与反馈
+
+- **连接与共享**　[配对协议](docs/protocol.md) · [屏幕共享](docs/screen-transport.md) · [文件传输](docs/files-transport.md) · [剪贴板](docs/srap-clipboard.md)
+- **兼容与开发**　[真机实测与已知限制](docs/verified-handoff-20261128.md) · [工程架构](docs/architecture.md) · [构建依赖](docs/dependencies.md) · [开发路线图](docs/roadmap.md)
+- **反馈问题**　请注明手机型号、Android 版本，以及问题发生在「声音」还是「电脑」页。[安卓端问题反馈](https://github.com/kunkunkunQoQ/SonicRoute-App/issues)
+
+SonicRoute 采用 GNU 通用公共许可证第 3 版。[许可证全文](LICENSE)
