@@ -38,17 +38,24 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
         var cleanup: (() -> Unit)? = null
         var page: Activity? = null
         try {
-            val pkg = args.getString("player")
-            require(pkg in setOf("bin.mt.plus", "cn.wenyu.bodian"))
-            val targetId = requireNotNull(args.getString("target")).toInt()
-            val runId = requireNotNull(args.getString("run")).also { require(it.matches(Regex("[a-f0-9]{32}"))) }
+            val copy = args.getString("operation") == "local-copy"
+            val pkg = if (copy) instrument.context.packageName else requireNotNull(args.getString("player")).also {
+                require(it in setOf("bin.mt.plus", "cn.wenyu.bodian"))
+            }
+            val requestedTarget = args.getString("target")
+            val useSourcePort = copy && args.getString("scenario") in setOf("same_output", "backend_denied", "idle_cancel")
+            val targetId = if (useSourcePort && requestedTarget == null) 0
+                else requireNotNull(requestedTarget).toInt().also { require(it > 0) }
             val backend = when (args.getString("backend")) {
                 "shizuku_root" -> Backend.SHIZUKU_ROOT
                 "shizuku_shell" -> Backend.SHIZUKU_SHELL
                 "direct_root" -> Backend.DIRECT_ROOT
                 else -> error("unknown_backend")
             }
-            val mark = File(instrument.targetContext.cacheDir, "route-$runId.sampled")
+            val mark = if (copy) null else {
+                val runId = requireNotNull(args.getString("run")).also { require(it.matches(Regex("[a-f0-9]{32}"))) }
+                File(instrument.targetContext.cacheDir, "route-$runId.sampled")
+            }
             val monitor = instrument.addMonitor(MainActivity::class.java.name, null, false)
             status("launch", "ready")
             val activity = requireNotNull(instrument.waitForMonitorWithTimeout(monitor, 25_000))
@@ -64,11 +71,12 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
             stage = "backend"
             val initial = ui { runtime.currentSnapshot() }
             check(!initial.nativeAppRoute.active && !initial.lifecycle.lanEnabled && initial.permissions.active in setOf(Backend.STANDARD, backend))
+            if (copy) check(initial.nativeRouteRules.armed == null)
             cleanup = {
                 ui { if (runtime.currentSnapshot().nativeAppRoute.active) runtime.restoreLocalAppRoute() }
-                await(5000) { ui { !runtime.currentSnapshot().nativeAppRoute.active } }
+                check(await(6000) { ui { !runtime.currentSnapshot().nativeAppRoute.active } })
                 ui { if (runtime.currentSnapshot().permissions.active != initial.permissions.active) runtime.selectBackend(initial.permissions.active) }
-                mark.delete()
+                mark?.delete()
             }
             ui {
                 press(R.id.nav_settings)
@@ -85,6 +93,12 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
             check(ui { runtime.currentSnapshot().audio.catalogState == org.sonicroute.platform.LauncherCatalogState.IDLE })
             ui { press(R.id.native_app_route) }
             check(await(8000) { ui { runtime.currentSnapshot().audio.appCatalog.entries.any { it.packageName == pkg } } })
+            if (copy) {
+                stage = "local-copy"
+                LocalCopyInterop(instrument, runtime).run(args.getString("scenario") ?: "allow", pkg, targetId, result)
+                result.putString("interop", "passed")
+                return
+            }
             stage = "apply"
             ui {
                 val app = runtime.currentSnapshot().audio.appCatalog.entries.single { it.packageName == pkg && !it.isSelf }
@@ -96,7 +110,7 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
             result.putString("routeReason", route.reason.take(96))
             check(route.phase == "verified" && route.actualDeviceIds.toSet() == setOf(targetId) && targetId !in route.originalDeviceIds)
             status("route", "verified")
-            check(await(12_000) { mark.exists() })
+            check(await(12_000) { checkNotNull(mark).exists() })
             stage = "restore"
             ui { runtime.restoreLocalAppRoute() }
             check(await(10_000) { ui { !runtime.currentSnapshot().nativeAppRoute.active } })
@@ -107,6 +121,7 @@ internal class NativeRouteInterop(private val instrument: Instrumentation, priva
         } catch (e: Exception) {
             val problem = e.cause ?: e
             result.putString("interop", "failed-$stage-${problem.javaClass.simpleName}")
+            if (stage == "local-copy") result.putString("copyFailure", problem.message?.take(160))
         } finally {
             runCatching { cleanup?.invoke() }.onFailure { result.putString("interop", "cleanup-failed") }
             page?.let { a -> ui { a.finish() } }

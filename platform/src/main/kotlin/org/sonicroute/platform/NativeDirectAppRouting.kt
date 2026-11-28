@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 internal class NativeDirectAppRouting(private val context: Context, private val app: AppCatalogEntry, private val signer: String, private val output: NativeAppOutput?,
+                                      private val operation: Int,
                                       private val observer: INativeAppRouteObserver, private val connected: () -> Unit,
                                       private val disconnected: () -> Unit) : AutoCloseable {
     private val lock = Any()
@@ -76,7 +77,7 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
             failureReason = "backend_closed"
             synchronized(lock) {
                 if (closed.get() || restoreRequested) return
-                out.writeByte(if (output == null) wire.OBSERVE else wire.APPLY)
+                out.writeByte(operation)
                 wire.text(out, app.packageName); out.writeInt(app.uid); wire.text(out, signer)
                 if (output != null) { out.writeInt(output.id); out.writeInt(output.type); wire.text(out, output.address) }
                 out.flush()
@@ -86,7 +87,7 @@ internal class NativeDirectAppRouting(private val context: Context, private val 
             while (!closed.get()) {
                 if (input.read() != wire.STATE) return
                 val phase = wire.text(input)
-                require(phase in wire.phases)
+                require(wire.acceptsResult(operation, phase))
                 val reason = wire.text(input)
                 val original = wire.ids(input)
                 val actual = wire.ids(input)

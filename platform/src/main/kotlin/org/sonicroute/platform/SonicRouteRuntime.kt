@@ -541,13 +541,20 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     fun cancelNativeAppOutputRead() = nativeAppRouting.cancelRead()
 
-    fun routeLocalApp(packageName: String, selectedUid: Int, output: NativeAppOutput): Boolean {
+    fun routeLocalApp(packageName: String, selectedUid: Int, output: NativeAppOutput) =
+        startLocalAppOutput(packageName, selectedUid, output, localCopy = false)
+
+    fun copyLocalAppAudio(packageName: String, selectedUid: Int, output: NativeAppOutput) =
+        startLocalAppOutput(packageName, selectedUid, output, localCopy = true)
+
+    private fun startLocalAppOutput(packageName: String, selectedUid: Int, output: NativeAppOutput, localCopy: Boolean): Boolean {
         if (!audioPageVisible || !lifecycleMachine.snapshot().uiAttached || nativeAppRouting.state.active) return false
         val app = lastAudioState.appCatalog.entries.singleOrNull {
             !it.isSelf && it.packageName == packageName && it.uid == selectedUid
         } ?: return false
         nativeRouteRules.disarm(false)
-        nativeAppRouting.apply(app, output, lastPermissionSnapshot)
+        if (localCopy) nativeAppRouting.playCopy(app, output, lastPermissionSnapshot)
+        else nativeAppRouting.apply(app, output, lastPermissionSnapshot)
         return true
     }
 

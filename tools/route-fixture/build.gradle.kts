@@ -2,6 +2,7 @@ plugins { id("com.android.application") }
 android {
     namespace = "org.sonicroute.fixture.route"
     compileSdk = rootProject.extra["androidCompileSdk"] as Int
+    buildToolsVersion = rootProject.extra["androidBuildTools"] as String
     defaultConfig {
         applicationId = "org.sonicroute.fixture.route"
         minSdk = rootProject.extra["androidMinSdk"] as Int

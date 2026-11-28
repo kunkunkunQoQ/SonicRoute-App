@@ -74,7 +74,8 @@ data class NativeFlingerTrack(val streamType: Int, val usage: Int, val physicalO
                         val fields = cols.groupValues[4].split(whitespace, 10)
                         val port = fields.firstOrNull()?.toIntOrNull()?.takeIf { it > 0 } ?: return emptyMap()
                         val streamType = fields.getOrNull(6)?.toIntOrNull() ?: return emptyMap()
-                        val usage = fields.getOrNull(7)?.toIntOrNull() ?: return emptyMap()
+                        // AudioFlinger prints ST in decimal and Usg in hexadecimal (GAME is "e").
+                        val usage = fields.getOrNull(7)?.toIntOrNull(16) ?: return emptyMap()
                         found.getOrPut(session) { mutableListOf() }.add(NativeFlingerTrack(streamType, usage, ports, port, active))
                     }
                 }

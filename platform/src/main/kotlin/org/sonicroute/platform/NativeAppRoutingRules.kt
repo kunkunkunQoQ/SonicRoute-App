@@ -164,8 +164,10 @@ internal class NativeAppRoutingRules(private val context: Context, private val r
         main.postDelayed(check, 300)
     }
 
-    private fun mediaCandidate(config: AudioPlaybackConfiguration): Boolean =
-        config.audioAttributes.usage == AudioAttributes.USAGE_MEDIA || config.audioAttributes.usage == AudioAttributes.USAGE_UNKNOWN
+    private fun mediaCandidate(config: AudioPlaybackConfiguration): Boolean = when (config.audioAttributes.usage) {
+        AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN -> true
+        else -> false
+    }
 
     private fun evaluate() {
         val rule = armed ?: return

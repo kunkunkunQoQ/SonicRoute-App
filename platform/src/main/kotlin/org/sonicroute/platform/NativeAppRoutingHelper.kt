@@ -48,12 +48,12 @@ object NativeAppRoutingHelper {
             out.writeInt(wire.MAGIC); out.write(nonce); out.write(signers); out.flush()
             nonce.fill(0)
             val operation = input.readUnsignedByte()
-            require(operation == wire.APPLY || operation == wire.OBSERVE)
+            require(operation == wire.APPLY || operation == wire.OBSERVE || operation == wire.COPY)
             val pkg = wire.text(input)
             val uid = input.readInt()
             val signer = wire.text(input)
             require(wire.validPackage(pkg) && signer.matches(Regex("[0-9a-f]{64}")))
-            val output = if (operation == wire.APPLY) {
+            val output = if (operation != wire.OBSERVE) {
                 val id = input.readInt()
                 val type = input.readInt()
                 require(id > 0 && type > 0)
@@ -65,7 +65,7 @@ object NativeAppRoutingHelper {
             val observer = object : INativeAppRouteObserver.Stub() {
                 override fun routeState(phase: String, reason: String, originalDeviceIds: IntArray, actualDeviceIds: IntArray) {
                     runCatching {
-                        require(phase in wire.phases)
+                        require(wire.acceptsResult(operation, phase))
                         out.writeByte(wire.STATE); wire.text(out, phase); wire.text(out, reason)
                         wire.ids(out, originalDeviceIds); wire.ids(out, actualDeviceIds); out.flush()
                     }
@@ -77,6 +77,7 @@ object NativeAppRoutingHelper {
             deadline.postDelayed(expire, wire.LEASE_MS)
             try {
                 if (output == null) service.readOwned(owner, pkg, uid, signer, observer)
+                else if (operation == wire.COPY) service.applyCopyOwned(owner, pkg, uid, signer, output.id, output.type, output.address, observer)
                 else service.applyOwned(owner, pkg, uid, signer, output.id, output.type, output.address, observer)
                 if (input.read() == wire.RESTORE && output != null) {
                     service.restoreOwned(owner, observer)

@@ -2,7 +2,19 @@
 
 在「声音 → 应用输出」搜索并选择应用。SonicRoute 读取它正在使用的物理输出；点一个设备即开始切换。视频在后台暂停时，可以点「打开」返回该应用继续播放。系统确认输出后才会勾选设备。「更多选项」显示请求目标和切换前后的设备 ID。「恢复输出」释放本次策略并复核仍在播放的轨道。拔出设备、目标包移除或权限后端停止时会清理这次操作。
 
-普通权限可管理 SonicRoute 自己的音轨。第三方路由需要用户在手机本地选择并授权 Shizuku Shell、Shizuku Root 或直接 Root。服务逐次校验实际权限 `MODIFY_AUDIO_ROUTING`、当前用户下的唯一包 UID、现有 MEDIA 播放器及输出的设备 ID、类型和地址。策略固定为 UID 与 MEDIA 的交集，只指向一个物理输出。获取到原播放器的真实设备 ID 后才能报告切换或恢复。系统拒绝调用或缺少读回时，面板会报告原因并释放资源。该入口只供手机本地 UI 使用。[Android 播放器及设备读回](https://android.googlesource.com/platform/frameworks/base/+/master/media/java/android/media/AudioPlaybackConfiguration.java)
+普通权限可管理 SonicRoute 自己的音轨。要给第三方应用单独换设备，在手机选择并授权 Shizuku Shell、Shizuku Root 或直接 Root。服务校验实际权限 `MODIFY_AUDIO_ROUTING`、当前用户下包名与签名对应的唯一 UID，以及设备 ID、类型和地址。原生策略将所选应用的媒体或游戏音轨送到一个物理输出，其他应用沿用原有输出。只有原播放器的活动音轨在目标端口得到回读，界面才报告切换成功。手机可以独立使用这个入口。系统或播放器坚持原输出时，界面会报告读回结果并释放策略。[Android 播放器及设备读回](https://android.googlesource.com/platform/frameworks/base/+/master/media/java/android/media/AudioPlaybackConfiguration.java)
+
+输出列表来自手机当下可用的媒体设备，包括扬声器、听筒、A2DP、BLE 媒体耳机、有线与 USB 输出。仅提供通话通道的蓝牙 SCO 设备由 Android 通信路由管理。检测到通话或语音通信模式时会结束本地副本。Android 12 起可直接监听通信模式，旧系统在播放或路由事件中复查。[Android 通信设备接口](https://developer.android.com/reference/android/media/AudioManager#setCommunicationDevice(android.media.AudioDeviceInfo))
+
+### 同时播放到另一个设备
+
+在「更多选项」点「同时播放到其他设备」，然后选耳机或扬声器。原生切换未生效时，也可以直接点「同时在…播放」。这是手机本地的捕获转发，源应用继续使用原输出。「停止同时播放」只结束第二路。
+
+服务用所选 UID 和媒体、游戏用途注册 `LOOP_BACK | RENDER` 混音，读取该混音允许捕获的音频，再用自有 `AudioTrack` 送到所选设备。源应用禁止捕获时会提示限制。只有在目标设备上读回播放轨道、写入非零采样且播放头已消费到该帧，面板才显示正在同时播放。设备断开、权限后端关闭或用户停止时会释放会话。实际听感和蓝牙延迟仍需通过物理设备确认。[Android 播放捕获](https://developer.android.com/media/platform/av-capture) · [Android 设备路由](https://developer.android.com/reference/android/media/AudioRouting)
+
+Shizuku 的本地 AIDL 方法为 `applyCopyRoute`（事务 4），直接 Root 的本机私有管道使用 `COPY`（操作码 5）。副本确认回执 `copy_verified` 携带已核实的原物理端口及唯一的第二个端口。原生切换继续以 `verified` 表示原播放器已换到目标端口。两种操作均由本机界面发起。
+
+### 直接 Root 与本机偏好
 
 直接 Root 通过已授权的系统 `su` 启动自带的固定 `app_process` 类。启动参数只含系统 PackageManager 提供并校验过的标准安装 APK 路径与常量。应用创建一次性本机 Unix socket，随机质询经子进程私有标准输入发送。双方核对内核对端 UID、已安装包与所加载 APK 的当前签名、质询回执及唯一调用应用。每个子进程只接收一次应用/输出选择及一次可选恢复。私有通道关闭或最长五分钟到期即清理。Root 授权管理器如未主动终止已经运行的进程，手机可通过「恢复输出」或切换后端立即释放。
 
@@ -15,6 +27,8 @@
 ## 验证
 
 - JVM 运行 `:core:checkNativeAppRouteEvidence`。覆盖原播放器身份、单/多设备读回、来源证明、严格字段、启动路径及恢复拒绝条件。
+- Android 10/11 某些版本没有 Java 音轨设备或 session 接口。此时交叉核对系统音频策略中的活动客户端、UID、媒体用途、物理设备类型及地址。实际 Android 10 模拟器在测试源活动时回读了对应的 session 和扬声器。缺少可靠归属的样本会提示无法确认。
+- 新增第二路播放的离线检查覆盖非零数据、部分写入、播放头消费以及原生切换和副本回执的区分。带外设的实机验收需要一个正在播放的第三方应用和两个不同输出，分别从原设备和第二个设备听到该应用，停止第二路后再次确认原设备继续播放。当前尚缺这项新版的实体蓝牙实听记录。
 - 2026-11-28 小米 13、Shizuku Root、MT 管理器播放 WAV，独立 AudioService 和 AudioFlinger 三次确认同一活动播放器及 session 在 A2DP 端口 23887→听筒端口 2→A2DP 端口 23887。端口按当次枚举。原始读回和跨厂商权限审计保存在本地验收资料中。
 - 真机使用获准的实际第三方播放器与不同的物理输出。记录切换前、切换后和恢复后相同 UID、播放器/会话及实际输出。可用系统 `media.audio_flinger` 的活动轨道及其输出线程交叉验证。历史波点音乐案例发生在 2026-11-07，当时的数值只属于那次观测，详见本地历史记录 E2（应用路由）和 E4（独立音量）。
 - 独立无声夹具仅用于调试轨道生命周期。显式运行 `gradlew.bat -ProuteFixture :routefixture:assembleDebug` 生成单独 APK。夹具无需音频焦点、网络或录音权限，最多播放 90 秒。

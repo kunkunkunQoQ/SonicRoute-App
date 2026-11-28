@@ -14,10 +14,17 @@ object NativeAppRoutingPipe {
     const val RESTORE = 2
     const val STATE = 3
     const val OBSERVE = 4
+    const val COPY = 5
     const val LEASE_MS = 300000L
     const val PLAYBACK_WAIT_MS = 30000L
-    val phases = setOf("waiting_playback", "verified", "released", "restored", "observed", "error")
-    fun ongoing(phase: String) = phase == "verified" || phase == "waiting_playback"
+    val phases = setOf("waiting_playback", "verified", "copy_verified", "released", "restored", "observed", "error")
+    fun ongoing(phase: String) = phase == "verified" || phase == "copy_verified" || phase == "waiting_playback"
+    fun acceptsResult(operation: Int, phase: String): Boolean = when (operation) {
+        OBSERVE -> phase == "observed" || phase == "error" || phase == "released"
+        APPLY -> phase == "waiting_playback" || phase == "verified" || phase == "restored" || phase == "released" || phase == "error"
+        COPY -> phase == "waiting_playback" || phase == "copy_verified" || phase == "released" || phase == "error"
+        else -> false
+    }
     private val path = Regex("/data/app/[A-Za-z0-9+~._=/\u002d]+/base[.]apk")
     private val packageName = Regex("[A-Za-z][A-Za-z0-9_]*(?:[.][A-Za-z][A-Za-z0-9_]*)+")
     fun validPackage(name: String) = name.length <= 255 && packageName.matches(name)

@@ -1,4 +1,23 @@
 <resources>
+    <string name="native_copy_choose_output">Choose an additional output</string>
+    <string name="native_copy_choose_action">Also play on another device…</string>
+    <string name="native_copy_back">Back to switching outputs</string>
+    <string name="native_copy_action">Also play on %1$s</string>
+    <string name="native_copy_hint">The original output will keep playing. Choose an additional output.</string>
+    <string name="native_copy_starting">Preparing the additional output…</string>
+    <string name="native_copy_waiting">Resume playback within 30 seconds. The original output stays active.</string>
+    <string name="native_copy_playing">Also playing on %1$s. The original output is preserved.</string>
+    <string name="native_copy_stop">Stop additional output</string>
+    <string name="native_copy_stopping">Stopping the additional output…</string>
+    <string name="native_copy_stopped">Additional playback stopped.</string>
+    <string name="native_copy_same_output">The app is already playing on this device. Choose another output.</string>
+    <string name="native_copy_source_changed">The app’s playback device changed. Additional playback stopped.</string>
+    <string name="native_copy_interrupted">A call or voice chat started. Additional playback stopped.</string>
+    <string name="native_copy_source_blocked">This app restricts audio capture, so additional playback is unavailable.</string>
+    <string name="native_copy_root_lease">Direct root sessions last up to five minutes.</string>
+    <string name="native_copy_access">This system or permission backend does not allow capture of this app’s audio.</string>
+    <string name="native_copy_silent">No eligible audio was received. Check that the app is playing and allows capture.</string>
+    <string name="native_copy_failed">Playback could not be confirmed on this device. Additional playback stopped.</string>
     <string name="native_route_app">Source app</string>
     <string name="native_rule_title">Saved app outputs</string>
     <string name="native_rule_save">Save this app and output</string>
@@ -36,4 +55,6 @@
     <string name="native_route_platform">Android or the selected backend could not apply this route.</string>
     <string name="native_route_release_failed">Android could not confirm that it released the policy. The routing service has closed.</string>
     <string name="native_route_observed">Device IDs　Target %1$s · Before %2$s · Observed %3$s</string>
+    <string name="native_route_shell_permission">Android has not granted audio routing to Shizuku Shell. On a rooted phone, you can select a root backend.</string>
+    <string name="native_route_system_permission">Android has not granted audio routing to this backend.</string>
 </resources>

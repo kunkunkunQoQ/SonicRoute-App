@@ -73,6 +73,8 @@ fun main() {
     check(physical[60801] == listOf(NativeFlingerTrack(3, 1, a2dp, 245, true)))
     val dump = lines.joinToString("\n")
     check(NativeFlingerTrack.read(dump.reader(), 10777, setOf(60801)) == physical)
+    val gameDump = dump.replace("  3   1  0", "  3   e  0")
+    check(NativeFlingerTrack.read(gameDump.reader(), 10777, setOf(60801))[60801]?.single()?.usage == 14)
     check(NativeFlingerTrack.read((dump + "\n" + "z".repeat(65537)).reader(), 10777, setOf(60801)).isEmpty())
     check(NativeFlingerTrack.confirmOutputs(setOf(5), setOf(7), true).isEmpty())
     check(NativeFlingerTrack.confirmOutputs(setOf(5), emptySet(), true).isEmpty())
@@ -128,5 +130,7 @@ fun main() {
         check(checkProbe({ 0 }, release).exceptionOrNull() is NativeProbePolicy.ReleaseFailure)
         check(calls == listOf("register", "sample", "release"))
     }
-    println("Native app route checks passed: live player identity, physical route and restore, signed root endpoint, bounded IPC, and verified probe release.")
+    checkLocalCopyEvidence()
+    checkLegacyPolicyPlayback()
+    println("Native app route checks passed, including player identity, route and restore, the signed root endpoint, bounded IPC, policy release and local copy evidence fixtures.")
 }

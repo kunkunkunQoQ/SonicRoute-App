@@ -126,6 +126,9 @@ internal class BusinessUiInterop(private val instrument: Instrumentation, privat
             check(find("android:id/button1")?.isVisibleToUser != true) { "redundant_apply_button_visible" }
             val accessEntry = find(appId("route_permissions"))
             if (accessEntry != null && accessEntry.isVisibleToUser) {
+                check(find(appId("route_copy"))?.isVisibleToUser != true && textLabel(speaker)?.isEnabled == false) {
+                    "app_output_controls_enabled_without_routing_access"
+                }
                 tap(accessEntry)
                 await("permission_section_did_not_open") {
                     instrument.onMain { page.findViewById<RadioGroup>(R.id.navigation).checkedRadioButtonId == R.id.nav_settings &&
