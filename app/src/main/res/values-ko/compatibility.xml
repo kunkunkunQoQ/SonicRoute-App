@@ -2,4 +2,6 @@
     <string name="about_export_compatibility">호환성 로그 내보내기</string>
     <string name="about_compatibility_saved">호환성 로그를 저장했습니다</string>
     <string name="about_compatibility_failed">호환성 로그를 저장할 수 없습니다</string>
+    <string name="capture_scope_choose">전송할 단일 앱 또는 캡처 가능한 모든 미디어 오디오를 선택하세요.</string>
+    <string name="capture_silenced">Android가 %1$s의 오디오 캡처를 일시 중지했습니다. 잠금을 해제하거나 앱의 재생 캡처 정책을 확인하세요.</string>
 </resources>

@@ -2,4 +2,6 @@
     <string name="about_export_compatibility">导出兼容性日志</string>
     <string name="about_compatibility_saved">兼容性日志已保存</string>
     <string name="about_compatibility_failed">无法保存兼容性日志</string>
+    <string name="capture_scope_choose">请选择要共享声音的单个应用，或共享全部可录制的手机媒体声音。</string>
+    <string name="capture_silenced">Android 暂停了%1$s的声音捕获。请解锁手机，或检查该应用是否允许录制播放声音。</string>
 </resources>

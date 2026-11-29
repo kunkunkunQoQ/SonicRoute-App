@@ -232,15 +232,15 @@ class PermissionSession(
                 },
                 Capability.CAPTURE_APP to if (isStandard) {
                     CapabilityEntry(
-                        CapabilityStatus.NOT_IMPLEMENTED,
-                        reason = "stage4_mediaprojection_pending",
+                        CapabilityStatus.NEEDS_AUTHORIZATION,
+                        reason = "local_playback_capture_consent",
                         scope = "same_user_allowed_apps"
                     )
                 } else {
                     CapabilityEntry(
-                        CapabilityStatus.NOT_IMPLEMENTED,
-                        reason = "stage4_uid_capture_pending",
-                        scope = "uid_loopback"
+                        CapabilityStatus.NEEDS_AUTHORIZATION,
+                        reason = "local_playback_capture_consent",
+                        scope = "same_user_allowed_apps"
                     )
                 },
                 Capability.VIRTUAL_DISPLAY to CapabilityEntry(

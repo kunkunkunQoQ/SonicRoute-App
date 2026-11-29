@@ -8,8 +8,10 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Handler
@@ -17,10 +19,12 @@ import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import org.sonicroute.core.*
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class SharedPlaybackState(val app: String?, val peer: String, val recording: Boolean,
-    val needsAudioScope: Boolean, val grantId: Long, val ready: Boolean, val requestedVolume: Int, val sentVolume: Int?)
+    val needsAudioScope: Boolean, val grantId: Long, val ready: Boolean, val requestedVolume: Int, val sentVolume: Int?,
+    val silenced: Boolean = false)
 data class PlaybackCaptureSource(val app: String, val uid: Int, val signer: String, val updatedAt: Long)
 
 /** One local projection and one authenticated computer. Unknown video scope never enables an AudioRecord. */
@@ -36,8 +40,10 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
         val app get() = source?.app
         lateinit var callback: MediaProjection.Callback
         var reader: PlaybackCapture? = null
+        @Volatile var silenced = false
     }
     private val main = Handler(Looper.getMainLooper())
+    private val mainExecutor = Executor { task -> main.post(task) }
     private var generation = 0L
     @Volatile private var grant: Grant? = null
     private val packageEvents = object : BroadcastReceiver() {
@@ -48,7 +54,7 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
     private var listeningForPackage = false
     private val expire = Runnable { if (grant?.reader == null) stop() }
     val state get() = grant?.let { SharedPlaybackState(it.app, it.peer, it.reader != null, it.needsAudioScope, it.id,
-        it.ready, it.volume.requestedPercent, it.volume.sentPercent) }
+        it.ready, it.volume.requestedPercent, it.volume.sentPercent, it.silenced) }
 
     fun setVolume(id: Long, percent: Int): Boolean {
         val g = grant?.takeIf { it.id == id && it.ready } ?: return false
@@ -95,7 +101,12 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
             main.postDelayed(expire, 90_000)
             when {
                 selected != null -> authorize(next, selected)
-                android.os.Build.VERSION.SDK_INT < 34 -> authorize(next, null)
+                android.os.Build.VERSION.SDK_INT < 34 -> {
+                    // Android 10-13 system consent does not expose an app picker; let the user pick
+                    // a single app UID or whole-device media before opening AudioRecord.
+                    next.needsAudioScope = true
+                    changed()
+                }
                 else -> {
                     val handle = ProjectionScopeReader.resolve(context, backend, token, data) { scope ->
                         if (grant !== next) return@resolve
@@ -166,7 +177,11 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
                 addMatchingUsage(AudioAttributes.USAGE_GAME)
                 addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 val source = g.source
-                if (source != null) addMatchingUid(source.uid) else excludeUid(Process.myUid())
+                if (source != null) addMatchingUid(source.uid)
+                else {
+                    excludeUid(Process.myUid())
+                    excludeUid(Process.SHELL_UID)
+                }
             }.build()
             var mono = false
             val audio = try {
@@ -177,14 +192,48 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
                 startRecorder(config, AudioFormat.CHANNEL_IN_MONO)
             }
             allocated = audio
+            g.silenced = false
+            val sessionId = audio.audioSessionId
+            val recordingCallback = object : AudioManager.AudioRecordingCallback() {
+                override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
+                    if (grant !== g) return
+                    val silencedNow = configs?.any { it.clientAudioSessionId == sessionId && it.isClientSilenced } == true
+                    if (g.silenced != silencedNow) {
+                        g.silenced = silencedNow
+                        if (silencedNow) {
+                            CompatibilityEvents.record(CompatibilityEvents.Feature.CAPTURE, CompatibilityEvents.Result.SILENCED)
+                        }
+                        changed()
+                    }
+                }
+            }
+            val callbackRegistered = runCatching {
+                audio.registerAudioRecordingCallback(mainExecutor, recordingCallback)
+                true
+            }.getOrDefault(false)
             val reader = object : PlaybackCapture {
                 private val closed = AtomicBoolean()
                 override val sendVolume = g.volume
                 override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
                     if (closed.get()) return -1
                     val stereoBytes = count and 3.inv()
-                    if (!mono) return audio.read(buffer, offset, stereoBytes, AudioRecord.READ_BLOCKING)
-                    val input = audio.read(buffer, offset, stereoBytes / 2, AudioRecord.READ_BLOCKING)
+                    if (stereoBytes <= 0) return 0
+                    if (!mono) {
+                        var attempt = 0
+                        while (!closed.get()) {
+                            val read = audio.read(buffer, offset, stereoBytes, AudioRecord.READ_BLOCKING)
+                            if (read != 0 || ++attempt >= 4) return read
+                        }
+                        return -1
+                    }
+                    val monoBytes = (stereoBytes / 2) and 1.inv()
+                    if (monoBytes <= 0) return 0
+                    var input = 0
+                    var attempt = 0
+                    while (!closed.get()) {
+                        input = audio.read(buffer, offset, monoBytes, AudioRecord.READ_BLOCKING)
+                        if (input != 0 || ++attempt >= 4) break
+                    }
                     if (input <= 0) return input
                     val frames = input / 2
                     for (i in frames - 1 downTo 0) {
@@ -200,6 +249,7 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
                 }
                 override fun close() {
                     if (!closed.compareAndSet(false, true)) return
+                    if (callbackRegistered) runCatching { audio.unregisterAudioRecordingCallback(recordingCallback) }
                     runCatching { audio.stop() }
                     runCatching { audio.release() }
                     main.post { if (grant === g) stop() }

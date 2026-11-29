@@ -4,7 +4,7 @@ import android.os.SystemClock
 
 internal object CompatibilityEvents {
     enum class Feature { SCREEN, CAPTURE, ROUTE, VOLUME }
-    enum class Result { STARTED, RESIZED, MONO, UNAVAILABLE, DENIED, READBACK_MISMATCH, STOPPED }
+    enum class Result { STARTED, RESIZED, MONO, SILENCED, UNAVAILABLE, DENIED, READBACK_MISMATCH, STOPPED }
 
     private data class Entry(val seconds: Long, val feature: Feature, val result: Result)
     private val entries = ArrayDeque<Entry>(24)

@@ -2,4 +2,6 @@
     <string name="about_export_compatibility">Export compatibility log</string>
     <string name="about_compatibility_saved">Compatibility log saved</string>
     <string name="about_compatibility_failed">Couldn\'t save the compatibility log</string>
+    <string name="capture_scope_choose">Choose a single app or all capturable phone media audio to send.</string>
+    <string name="capture_silenced">Android paused audio capture for %1$s. Unlock the phone or check the source app\'s playback policy.</string>
 </resources>

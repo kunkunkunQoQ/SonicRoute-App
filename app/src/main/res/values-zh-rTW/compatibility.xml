@@ -2,4 +2,6 @@
     <string name="about_export_compatibility">匯出相容性記錄</string>
     <string name="about_compatibility_saved">相容性記錄已儲存</string>
     <string name="about_compatibility_failed">無法儲存相容性記錄</string>
+    <string name="capture_scope_choose">請選擇要分享聲音的單一應用程式，或分享全部可擷取的手機媒體聲音。</string>
+    <string name="capture_silenced">Android 暫停了%1$s的聲音擷取。請解鎖手機，或檢查該應用程式是否允許擷取播放聲音。</string>
 </resources>

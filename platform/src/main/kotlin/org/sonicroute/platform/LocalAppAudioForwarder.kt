@@ -89,14 +89,22 @@ internal class LocalAppAudioForwarder(
             val bufferSize = maxOf(min, 2 * CHUNK_SAMPLES * Short.SIZE_BYTES)
             for (target in targets) {
                 val out = checked("copy_output_unverified") {
-                    val builder = AudioTrack.Builder()
-                        .setAudioAttributes(ownedMediaAttributes())
-                        .setAudioFormat(LocalAppAudioPolicy.pcmFormat())
-                        .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-                        .setTransferMode(AudioTrack.MODE_STREAM)
-                        .setBufferSizeInBytes(bufferSize)
-                    if (Build.VERSION.SDK_INT >= 34) LocalAppAudioPolicy.shellAudioContext(ctx)?.let { builder.setContext(it) }
-                    builder.build()
+                    fun buildTrack(performanceMode: Int): AudioTrack {
+                        val builder = AudioTrack.Builder()
+                            .setAudioAttributes(ownedMediaAttributes())
+                            .setAudioFormat(LocalAppAudioPolicy.pcmFormat())
+                            .setPerformanceMode(performanceMode)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .setBufferSizeInBytes(bufferSize)
+                        if (Build.VERSION.SDK_INT >= 34) LocalAppAudioPolicy.shellAudioContext(ctx)?.let { builder.setContext(it) }
+                        return builder.build()
+                    }
+                    val fast = runCatching { buildTrack(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY) }.getOrNull()
+                    if (fast != null && fast.state == AudioTrack.STATE_INITIALIZED) fast
+                    else {
+                        runCatching { fast?.release() }
+                        buildTrack(AudioTrack.PERFORMANCE_MODE_NONE)
+                    }
                 }
                 val sink = Sink(target, out)
                 builtSinks += sink

@@ -2,4 +2,6 @@
     <string name="about_export_compatibility">互換性ログをエクスポート</string>
     <string name="about_compatibility_saved">互換性ログを保存しました</string>
     <string name="about_compatibility_failed">互換性ログを保存できませんでした</string>
+    <string name="capture_scope_choose">送信する単一のアプリ、またはキャプチャ可能なすべてのメディア音声を選択してください。</string>
+    <string name="capture_silenced">Android が%1$sの音声キャプチャを一時停止しました。ロックを解除するか、アプリの録音ポリシーを確認してください。</string>
 </resources>

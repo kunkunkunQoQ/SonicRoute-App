@@ -2,4 +2,6 @@
     <string name="about_export_compatibility">Exporter le journal de compatibilité</string>
     <string name="about_compatibility_saved">Journal de compatibilité enregistré</string>
     <string name="about_compatibility_failed">Impossible d’enregistrer le journal de compatibilité</string>
+    <string name="capture_scope_choose">Choisissez une seule application ou tout l’audio multimédia capturable à envoyer.</string>
+    <string name="capture_silenced">Android a mis en pause la capture audio pour %1$s. Déverrouillez le téléphone ou vérifiez la politique de capture de l’application.</string>
 </resources>

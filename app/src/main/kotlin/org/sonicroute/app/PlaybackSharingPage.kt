@@ -51,8 +51,13 @@ internal class PlaybackSharingPage(private val page: Activity, private val runti
             val target = peerNames.label(snap.lan, sharing.peer)
             val app = it.app?.let { name -> snap.audio.appCatalog.entries.find { entry -> entry.packageName == name }?.label ?: name }
             when {
-                it.needsAudioScope -> page.getString(if (canChoose(snap)) R.string.capture_scope_needed else R.string.app_catalog_loading)
+                it.needsAudioScope -> page.getString(
+                    if (!canChoose(snap)) R.string.app_catalog_loading
+                    else if (Build.VERSION.SDK_INT < 34) R.string.capture_scope_choose
+                    else R.string.capture_scope_needed
+                )
                 !it.ready -> page.getString(R.string.capture_resolving)
+                it.recording && it.silenced -> page.getString(R.string.capture_silenced, app ?: page.getString(R.string.capture_device))
                 it.recording -> page.getString(R.string.capture_active, app ?: page.getString(R.string.capture_device), target)
                 else -> page.getString(R.string.capture_waiting, app ?: page.getString(R.string.capture_device), target)
             }
@@ -109,7 +114,9 @@ internal class PlaybackSharingPage(private val page: Activity, private val runti
             orientation = android.widget.LinearLayout.VERTICAL
             val pad = resources.getDimensionPixelSize(R.dimen.screen_padding)
             setPadding(pad, pad / 2, pad, 0)
-            addView(TextView(context, null, 0, R.style.SonicRoute_Body).apply { setText(R.string.capture_scope_needed) })
+            addView(TextView(context, null, 0, R.style.SonicRoute_Body).apply {
+                setText(if (Build.VERSION.SDK_INT < 34) R.string.capture_scope_choose else R.string.capture_scope_needed)
+            })
         }
         val icons = if (recent.isEmpty()) null else InstalledAppIcons(page)
         fun row(label: String, app: org.sonicroute.core.AppCatalogEntry? = null, click: () -> Unit) {

@@ -2,4 +2,6 @@
     <string name="about_export_compatibility">Kompatibilitätsprotokoll exportieren</string>
     <string name="about_compatibility_saved">Kompatibilitätsprotokoll gespeichert</string>
     <string name="about_compatibility_failed">Kompatibilitätsprotokoll konnte nicht gespeichert werden</string>
+    <string name="capture_scope_choose">Wählen Sie eine einzelne App oder alle aufnehmbaren Medien-Audios zum Senden.</string>
+    <string name="capture_silenced">Android hat die Audioaufnahme für %1$s pausiert. Entsperren Sie das Telefon oder prüfen Sie die App-Freigaberichtlinie.</string>
 </resources>
