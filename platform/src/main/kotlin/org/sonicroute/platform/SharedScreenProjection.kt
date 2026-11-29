@@ -1,8 +1,10 @@
 package org.sonicroute.platform
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -24,9 +26,15 @@ import java.nio.ByteBuffer
 data class SharedScreenState(val peer: String, val connected: Boolean, val fullDisplayOnly: Boolean = Build.VERSION.SDK_INT < 34)
 
 /** One Android consent result, one destination session and at most one virtual display. */
-class SharedScreenProjection internal constructor(private val context: Context, private val changed: () -> Unit) {
+class SharedScreenProjection internal constructor(
+    private val context: Context,
+    private val onAudioScopeResolved: (session: String, peer: String, token: MediaProjection, scope: ProjectionScopeReader.Scope) -> Unit = { _, _, _, _ -> },
+    private val onProjectionStopped: (token: MediaProjection) -> Unit = {},
+    private val changed: () -> Unit
+) {
     private class Grant(val session: String, val peer: String, val token: MediaProjection, val width: Int, val height: Int, val dpi: Int) {
         lateinit var callback: MediaProjection.Callback
+        var scopeObserver: ProjectionScopeReader.ExternalScopeObserver? = null
         var encoder: ScreenEncoder? = null
     }
     private val main = Handler(Looper.getMainLooper())
@@ -40,7 +48,8 @@ class SharedScreenProjection internal constructor(private val context: Context, 
             "autoview" to "pc_viewer_v1"))
     else CapabilityEntry(CapabilityStatus.NEEDS_AUTHORIZATION, reason = "local_screen_consent", scope = "one_projection")
 
-    fun begin(session: String, peer: String, result: Int, data: Intent, width: Int, height: Int, dpi: Int): Boolean {
+    fun begin(session: String, peer: String, result: Int, data: Intent, width: Int, height: Int, dpi: Int,
+              backend: Backend = Backend.STANDARD): Boolean {
         if (grant != null || result != Activity.RESULT_OK || width <= 0 || height <= 0 || dpi <= 0 ||
             !SonicRouteConnectionService.promoteProjection(this)) return false
         var projection: MediaProjection? = null
@@ -59,6 +68,11 @@ class SharedScreenProjection internal constructor(private val context: Context, 
             token.registerCallback(g.callback, main)
             generation++
             grant = g
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                g.scopeObserver = ProjectionScopeReader.observeDisplay(context, backend, token, data) { scope ->
+                    if (grant === g) onAudioScopeResolved(g.session, g.peer, g.token, scope)
+                }
+            }
             main.postDelayed(expire, 60_000)
             changed()
             true
@@ -75,7 +89,7 @@ class SharedScreenProjection internal constructor(private val context: Context, 
         if (g.encoder != null) return OperationResult.Failure(ProtocolError.BUSY)
         val frames = ScreenFrames(g.width, g.height) { main.post { if (grant === g) stop() } }
         return try {
-            val enc = ScreenEncoder(context, g.token, g.dpi, frames)
+            val enc = ScreenEncoder(context, g.token, g.dpi, frames, g.scopeObserver)
             g.encoder = enc
             enc.start()
             main.removeCallbacks(expire)
@@ -94,6 +108,9 @@ class SharedScreenProjection internal constructor(private val context: Context, 
         grant = null
         generation++
         main.removeCallbacks(expire)
+        runCatching { g.scopeObserver?.close() }
+        g.scopeObserver = null
+        runCatching { onProjectionStopped(g.token) }
         g.encoder?.close()
         runCatching { g.token.unregisterCallback(g.callback) }
         runCatching { g.token.stop() }
@@ -103,7 +120,7 @@ class SharedScreenProjection internal constructor(private val context: Context, 
 }
 
 private class ScreenEncoder(context: Context, private val token: MediaProjection, private val dpi: Int,
-    private val frames: ScreenFrames) {
+    private val frames: ScreenFrames, private val scopeObserver: ProjectionScopeReader.ExternalScopeObserver?) {
     private val thread = HandlerThread("SonicRoute screen encoder")
     private val displayManager = context.getSystemService(DisplayManager::class.java)
     private lateinit var handler: Handler
@@ -170,9 +187,16 @@ private class ScreenEncoder(context: Context, private val token: MediaProjection
             surface = encoder.createInputSurface()
             encoder.start()
             if (existing == null) {
-                display = token.createVirtualDisplay("SonicRoute", width, height, dpi,
+                scopeObserver?.awaitReady(1_500L)
+                if (closed) {
+                    releaseCodec()
+                    return
+                }
+                val created = token.createVirtualDisplay("SonicRoute", width, height, dpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, handler)
                     ?: throw IllegalStateException("display_unavailable")
+                display = created
+                scopeObserver?.onDisplayCreated(created.display.displayId)
             } else {
                 existing.resize(width, height, dpi)
                 existing.surface = surface

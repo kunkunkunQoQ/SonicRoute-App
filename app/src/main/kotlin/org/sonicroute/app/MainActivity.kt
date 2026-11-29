@@ -432,6 +432,7 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         capturePage.permissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        screenPage.permissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         if (requestCode == REQ_BT_CONNECT) {
             val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
             if (!granted) {

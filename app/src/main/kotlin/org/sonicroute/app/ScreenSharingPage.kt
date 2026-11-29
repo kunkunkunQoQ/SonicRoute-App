@@ -1,8 +1,10 @@
 package org.sonicroute.app
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -100,6 +102,24 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
         if (runtime.captureSessionForPeer(pin) != sid) { failed(); return }
         peer = pin
         session = sid
+        if (page.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) launchProjection()
+        else page.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), RECORD)
+    }
+
+    fun permissionResult(code: Int, granted: Boolean) {
+        if (code != RECORD) return
+        if (!granted) Toast.makeText(page, R.string.capture_permission, Toast.LENGTH_LONG).show()
+        launchProjection()
+    }
+
+    private fun launchProjection() {
+        val pin = peer
+        val sid = session
+        if (pin == null || sid == null || runtime.captureSessionForPeer(pin) != sid) {
+            clear()
+            failed()
+            return
+        }
         runCatching {
             val manager = page.getSystemService(MediaProjectionManager::class.java)
             val intent = if (Build.VERSION.SDK_INT >= 34)
@@ -137,5 +157,5 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
     fun save(bundle: Bundle) { bundle.putString("screenPeer", peer); bundle.putString("screenSession", session) }
     private fun clear() { peer = null; session = null }
     private fun failed() { Toast.makeText(page, R.string.screen_failed, Toast.LENGTH_LONG).show() }
-    private companion object { const val PROJECT = 1403 }
+    private companion object { const val PROJECT = 1403; const val RECORD = 1405 }
 }

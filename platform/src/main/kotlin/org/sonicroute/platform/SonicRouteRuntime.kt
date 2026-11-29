@@ -122,7 +122,21 @@ class SonicRouteRuntime private constructor(context: Context) {
         refreshNotificationIfRunning()
         publish()
     }
-    private val sharedScreen = SharedScreenProjection(appContext) {
+    private val sharedScreen: SharedScreenProjection = SharedScreenProjection(
+        context = appContext,
+        onAudioScopeResolved = { session, peer, token, scope ->
+            if (lanController.uniqueSessionForPeer(peer) != session || !lanController.hasTrustedSession(session)) return@SharedScreenProjection
+            val target = when (scope) {
+                is ProjectionScopeReader.Scope.SingleApp -> {
+                    val pkg = runCatching { appContext.packageManager.getPackagesForUid(scope.uid)?.singleOrNull() }.getOrNull()
+                    pkg?.let { sharedCapture.source(it, scope.uid) }
+                }
+                ProjectionScopeReader.Scope.WholeDevice, ProjectionScopeReader.Scope.Unknown -> null
+            }
+            sharedCapture.attachToSharedProjection(peer, session, token, target)
+        },
+        onProjectionStopped = { token -> sharedCapture.stopIfBorrowed(token) }
+    ) {
         onLocalCapabilitiesObserved(lastLocalCapabilities)
         refreshNotificationIfRunning()
         publish()
@@ -147,7 +161,7 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     val appUpdates: AppUpdateController = AppUpdateController(::resolveAppVersion)
 
-    private val lanController = LanServerController(
+    private val lanController: LanServerController = LanServerController(
         context = appContext,
         appVersion = resolveAppVersion(),
         permissionSnapshotProvider = { lastPermissionSnapshot },
@@ -268,7 +282,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         lifecycleMachine.snapshot().uiAttached && sharedCapture.setVolume(id, percent)
     fun shareScreen(session: String, peer: String, result: Int, data: android.content.Intent, width: Int, height: Int, dpi: Int) =
         lanController.uniqueSessionForPeer(peer) == session && lanController.hasTrustedSession(session) &&
-            sharedScreen.begin(session, peer, result, data, width, height, dpi)
+            sharedScreen.begin(session, peer, result, data, width, height, dpi, lastPermissionSnapshot.active)
     fun stopSharingScreen() = sharedScreen.stop()
 
     private fun requestLocalSharing(session: String, peer: String, kind: String): OperationResult<Unit> {

@@ -31,14 +31,14 @@ data class PlaybackCaptureSource(val app: String, val uid: Int, val signer: Stri
 class SharedPlaybackCapture internal constructor(private val context: Context, private val volumeChanged: () -> Unit,
                                                 private val changed: () -> Unit) {
     private class Grant(val id: Long, val peer: String, val session: String, val token: MediaProjection,
-                        val volume: CaptureSendVolume) {
+                        val volume: CaptureSendVolume, val ownsToken: Boolean = true) {
         var source: PlaybackCaptureSource? = null
         var deviceMedia = false
         var needsAudioScope = false
         var scopeReader: AutoCloseable? = null
         val ready get() = source != null || deviceMedia
         val app get() = source?.app
-        lateinit var callback: MediaProjection.Callback
+        var callback: MediaProjection.Callback? = null
         var reader: PlaybackCapture? = null
         @Volatile var silenced = false
     }
@@ -93,10 +93,11 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
             val id = ++generation
             val volume = CaptureSendVolume { main.post { if (grant?.id == id) volumeChanged() } }
             val next = Grant(id, peer, session, token, volume)
-            next.callback = object : MediaProjection.Callback() {
+            val callback = object : MediaProjection.Callback() {
                 override fun onStop() { if (grant === next) stop() }
             }
-            token.registerCallback(next.callback, main)
+            next.callback = callback
+            token.registerCallback(callback, main)
             grant = next
             main.postDelayed(expire, 90_000)
             when {
@@ -132,6 +133,22 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
             }
             false
         }
+    }
+
+    fun attachToSharedProjection(peer: String, session: String, token: MediaProjection, target: PlaybackCaptureSource?): Boolean {
+        if (grant != null ||
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+        if (target != null && source(target.app, target.uid) != target) return false
+        val id = ++generation
+        val volume = CaptureSendVolume { main.post { if (grant?.id == id) volumeChanged() } }
+        val next = Grant(id, peer, session, token, volume, ownsToken = false)
+        grant = next
+        main.postDelayed(expire, 90_000)
+        return authorize(next, target) && grant === next
+    }
+
+    fun stopIfBorrowed(token: MediaProjection) {
+        if (grant?.let { !it.ownsToken && it.token === token } == true) stop()
     }
 
     fun chooseAudioScope(id: Long, target: PlaybackCaptureSource?): Boolean {
@@ -303,10 +320,12 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
         detachPackageListener()
         generation++
         main.removeCallbacks(expire)
-        runCatching { g.token.unregisterCallback(g.callback) }
+        if (g.ownsToken) g.callback?.let { runCatching { g.token.unregisterCallback(it) } }
         runCatching { g.reader?.close() }
-        runCatching { g.token.stop() }
-        SonicRouteConnectionService.endProjection(this)
+        if (g.ownsToken) {
+            runCatching { g.token.stop() }
+            SonicRouteConnectionService.endProjection(this)
+        }
         CompatibilityEvents.record(CompatibilityEvents.Feature.CAPTURE, CompatibilityEvents.Result.STOPPED)
         changed()
     }

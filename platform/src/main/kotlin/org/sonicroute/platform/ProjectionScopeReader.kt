@@ -22,9 +22,11 @@ import org.sonicroute.core.Backend
 import rikka.shizuku.Shizuku
 import java.lang.reflect.Proxy
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
-/** Resolves the user's choice for an audio-only projection. No render surface or image is created. */
+/** Resolves the user's choice for a projection without creating a duplicate virtual display during screen sharing. */
 object ProjectionScopeReader {
     sealed interface Scope {
         data object WholeDevice : Scope
@@ -32,22 +34,54 @@ object ProjectionScopeReader {
         data object Unknown : Scope
     }
 
+    interface ExternalScopeObserver : AutoCloseable {
+        fun awaitReady(timeoutMs: Long)
+        fun onDisplayCreated(displayId: Int)
+    }
+
     private val main = Handler(Looper.getMainLooper())
-    private var active: Read? = null
+    private var active: AutoCloseable? = null
 
     fun resolve(context: Context, backend: Backend, projection: MediaProjection, resultData: Intent,
                 onResult: (Scope) -> Unit): AutoCloseable {
         check(Looper.myLooper() == Looper.getMainLooper())
         active?.close()
         val grant = runCatching { resultData.extras?.getBinder("android.media.projection.extra.EXTRA_MEDIA_PROJECTION") }.getOrNull()
-        val allowed = Build.VERSION.SDK_INT == 36 && backend == Backend.SHIZUKU_ROOT && grant != null && runCatching {
-            Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED && Shizuku.getUid() == 0
-        }.getOrDefault(false)
+        val allowed = canInspectProjection(backend, grant)
         val read = Read(context.applicationContext, projection, onResult)
         active = read
         if (allowed && grant != null) read.start(grant) else main.post { read.finish(Scope.Unknown) }
         return read
     }
+
+    fun observeDisplay(context: Context, backend: Backend, projection: MediaProjection, resultData: Intent,
+                       onResult: (Scope) -> Unit): ExternalScopeObserver {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val grant = runCatching { resultData.extras?.getBinder("android.media.projection.extra.EXTRA_MEDIA_PROJECTION") }.getOrNull()
+        if (!canInspectProjection(backend, grant) || grant == null) {
+            return object : ExternalScopeObserver {
+                @Volatile private var closed = false
+                @Volatile private var reported = false
+                override fun awaitReady(timeoutMs: Long) = Unit
+                override fun onDisplayCreated(displayId: Int) {
+                    if (closed || reported) return
+                    reported = true
+                    main.post { if (!closed) onResult(Scope.Unknown) }
+                }
+                override fun close() { closed = true }
+            }
+        }
+        active?.close()
+        val read = ExternalRead(context.applicationContext, projection, onResult)
+        active = read
+        read.start(grant)
+        return read
+    }
+
+    private fun canInspectProjection(backend: Backend, grant: IBinder?): Boolean =
+        Build.VERSION.SDK_INT == 36 && backend == Backend.SHIZUKU_ROOT && grant != null && runCatching {
+            Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED && Shizuku.getUid() == 0
+        }.getOrDefault(false)
 
     private class Read(val context: Context, val projection: MediaProjection, val result: (Scope) -> Unit) :
         ServiceConnection, AutoCloseable {
@@ -114,6 +148,115 @@ object ProjectionScopeReader {
             main.removeCallbacks(timeout)
             runCatching { display?.release() }
             display = null
+            runCatching { projection.unregisterCallback(projectionCallback) }
+            if (bound) runCatching { Shizuku.unbindUserService(args, this, true) }
+            if (active === this) active = null
+            if (answer != null) result(answer)
+        }
+
+        override fun close() {
+            if (Looper.myLooper() == Looper.getMainLooper()) finish(null) else main.post { finish(null) }
+        }
+    }
+
+    private class ExternalRead(val context: Context, val projection: MediaProjection, val result: (Scope) -> Unit) :
+        ServiceConnection, ExternalScopeObserver {
+        private val id = UUID.randomUUID().toString()
+        private val args = Shizuku.UserServiceArgs(ComponentName(context.packageName, ProjectionScopeProbeService::class.java.name))
+            .daemon(false).tag("projection-scope-$id").processNameSuffix("projection_scope").debuggable(false).version(1)
+        private val lifetime = Binder()
+        private val readyLatch = CountDownLatch(1)
+        private var grant: IBinder? = null
+        private var probe: IProjectionScopeProbe? = null
+        private var observed = false
+        private var pendingDisplayId: Int? = null
+        private var readStarted = false
+        private var bound = false
+        @Volatile private var finished = false
+        private val bindTimeout = Runnable { finish(Scope.Unknown) }
+        private val readTimeout = Runnable { finish(Scope.Unknown) }
+        private val projectionCallback = object : MediaProjection.Callback() {
+            override fun onStop() = finish(null)
+        }
+
+        fun start(token: IBinder) {
+            grant = token
+            main.postDelayed(bindTimeout, 3_000L)
+            runCatching {
+                projection.registerCallback(projectionCallback, main)
+                bound = true
+                Shizuku.bindUserService(args, this)
+            }.onFailure { main.post { finish(Scope.Unknown) } }
+        }
+
+        override fun awaitReady(timeoutMs: Long) {
+            if (finished) return
+            runCatching { readyLatch.await(timeoutMs, TimeUnit.MILLISECONDS) }
+        }
+
+        override fun onDisplayCreated(displayId: Int) {
+            if (finished) return
+            main.post { beginRead(displayId) }
+        }
+
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            main.post {
+                val token = grant ?: return@post
+                if (finished) return@post
+                val svc = IProjectionScopeProbe.Stub.asInterface(binder)
+                Thread({
+                    val observing = runCatching { svc.observe(token, lifetime) }.getOrDefault(false)
+                    main.post ready@{
+                        if (finished) return@ready
+                        if (!observing) { finish(Scope.Unknown); return@ready }
+                        probe = svc
+                        observed = true
+                        main.removeCallbacks(bindTimeout)
+                        readyLatch.countDown()
+                        pendingDisplayId?.let { idToRead ->
+                            pendingDisplayId = null
+                            beginRead(idToRead)
+                        }
+                    }
+                }, "SonicRoute-projection-authority").apply { isDaemon = true; start() }
+            }
+        }
+
+        private fun beginRead(displayId: Int) {
+            if (finished || readStarted) return
+            if (displayId <= 0) { finish(Scope.Unknown); return }
+            if (!observed) {
+                pendingDisplayId = displayId
+                return
+            }
+            val svc = probe ?: run { finish(Scope.Unknown); return }
+            readStarted = true
+            main.postDelayed(readTimeout, 4_000L)
+            Thread({
+                val uid = runCatching { svc.readScope(displayId) }.getOrDefault(SCOPE_UNKNOWN)
+                val scope = when {
+                    uid == SCOPE_WHOLE -> Scope.WholeDevice
+                    uid >= 0 && Process.isApplicationUid(uid) &&
+                        UserHandle.getUserHandleForUid(uid) == Process.myUserHandle() -> Scope.SingleApp(uid)
+                    else -> Scope.Unknown
+                }
+                main.post { finish(scope) }
+            }, "SonicRoute-projection-result").apply { isDaemon = true; start() }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) { main.post { finish(Scope.Unknown) } }
+        override fun onBindingDied(name: ComponentName) { main.post { finish(Scope.Unknown) } }
+        override fun onNullBinding(name: ComponentName) { main.post { finish(Scope.Unknown) } }
+
+        fun finish(answer: Scope?) {
+            if (finished) return
+            finished = true
+            grant = null
+            probe = null
+            pendingDisplayId = null
+            main.removeCallbacks(bindTimeout)
+            main.removeCallbacks(readTimeout)
+            readyLatch.countDown()
             runCatching { projection.unregisterCallback(projectionCallback) }
             if (bound) runCatching { Shizuku.unbindUserService(args, this, true) }
             if (active === this) active = null
