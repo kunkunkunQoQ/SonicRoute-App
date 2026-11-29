@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import org.sonicroute.core.Backend
+import org.sonicroute.core.BackendStatus
 import org.sonicroute.core.BackendPreference
 import org.sonicroute.core.Capability
 import org.sonicroute.core.CapabilityEntry
@@ -770,6 +771,21 @@ class SonicRouteRuntime private constructor(context: Context) {
     private fun onRulesChanged() {
         audioController.setAutomationMonitoring(automation.active || nativeRouteRules.active)
         publish()
+    }
+
+    fun compatibilityReport(): String {
+        val snapshot = currentSnapshot()
+        return buildString {
+            appendLine("SonicRoute Android compatibility v1")
+            appendLine("api=${android.os.Build.VERSION.SDK_INT}")
+            appendLine("backend=${snapshot.permissions.active.wireId}")
+            for (backend in Backend.entries)
+                appendLine("${backend.wireId}=${snapshot.permissions.backends[backend]?.status ?: BackendStatus.UNCHECKED}")
+            for (capability in Capability.entries)
+                appendLine("${capability.wireId}=${snapshot.permissions.entry(capability).status.wireId}")
+            appendLine("lan=${snapshot.lifecycle.phase.name}")
+            CompatibilityEvents.appendTo(this)
+        }
     }
 
     fun setSystemMediaVolumePercent(percent: Int): OperationResult<SystemVolumeSnapshot> =

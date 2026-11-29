@@ -100,8 +100,36 @@ internal class AboutSection(
         githubButton.setOnClickListener {
             openExternal(SonicRouteRepository.GITHUB_URL)
         }
+        activity.findViewById<Button>(R.id.about_export_compatibility).setOnClickListener {
+            val destination = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                type = "text/plain"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_TITLE, "SonicRoute-Android-compatibility.txt")
+            }
+            runCatching { activity.startActivityForResult(destination, COMPATIBILITY_EXPORT) }
+                .onFailure { showCompatibilityResult(false) }
+        }
         renderStatic()
     }
+
+    fun activityResult(code: Int, result: Int, data: Intent?) {
+        if (code != COMPATIBILITY_EXPORT || result != Activity.RESULT_OK) return
+        val uri = data?.data ?: return
+        val report = runtime.compatibilityReport()
+        kotlin.concurrent.thread(name = "SonicRoute compatibility export") {
+            val saved = runCatching {
+                requireNotNull(activity.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(report) }
+            }.isSuccess
+            activity.runOnUiThread { if (!activity.isDestroyed) showCompatibilityResult(saved) }
+        }
+    }
+
+    private fun showCompatibilityResult(saved: Boolean) {
+        Toast.makeText(activity, if (saved) R.string.about_compatibility_saved else R.string.about_compatibility_failed,
+            Toast.LENGTH_SHORT).show()
+    }
+
+    private val COMPATIBILITY_EXPORT = 1404
 
     fun start() {
         started = true

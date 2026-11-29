@@ -1,0 +1,5 @@
+<resources>
+    <string name="about_export_compatibility">Kompatibilitätsprotokoll exportieren</string>
+    <string name="about_compatibility_saved">Kompatibilitätsprotokoll gespeichert</string>
+    <string name="about_compatibility_failed">Kompatibilitätsprotokoll konnte nicht gespeichert werden</string>
+</resources>

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioFormat
+import android.media.AudioAttributes
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
@@ -161,39 +162,85 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
         var allocated: AudioRecord? = null
         return try {
             val config = AudioPlaybackCaptureConfiguration.Builder(g.token).apply {
+                addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                addMatchingUsage(AudioAttributes.USAGE_GAME)
+                addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 val source = g.source
                 if (source != null) addMatchingUid(source.uid) else excludeUid(Process.myUid())
             }.build()
-            val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(48000)
-                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build()
-            val min = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
-            check(min > 0)
-            val audio = AudioRecord.Builder().setAudioFormat(format).setAudioPlaybackCaptureConfig(config)
-                .setBufferSizeInBytes(maxOf(min * 2, 7680)).build()
+            var mono = false
+            val audio = try {
+                startRecorder(config, AudioFormat.CHANNEL_IN_STEREO)
+            } catch (failure: RuntimeException) {
+                if (failure !is IllegalStateException && failure !is IllegalArgumentException) throw failure
+                mono = true
+                startRecorder(config, AudioFormat.CHANNEL_IN_MONO)
+            }
             allocated = audio
-            check(audio.state == AudioRecord.STATE_INITIALIZED)
-            audio.startRecording()
-            check(audio.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             val reader = object : PlaybackCapture {
                 private val closed = AtomicBoolean()
                 override val sendVolume = g.volume
-                override fun read(buffer: ByteArray, offset: Int, count: Int): Int =
-                    if (closed.get()) -1 else audio.read(buffer, offset, count, AudioRecord.READ_BLOCKING)
+                override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+                    if (closed.get()) return -1
+                    val stereoBytes = count and 3.inv()
+                    if (!mono) return audio.read(buffer, offset, stereoBytes, AudioRecord.READ_BLOCKING)
+                    val input = audio.read(buffer, offset, stereoBytes / 2, AudioRecord.READ_BLOCKING)
+                    if (input <= 0) return input
+                    val frames = input / 2
+                    for (i in frames - 1 downTo 0) {
+                        val lo = buffer[offset + 2 * i]
+                        val hi = buffer[offset + 2 * i + 1]
+                        val index = offset + 4 * i
+                        buffer[index] = lo
+                        buffer[index + 1] = hi
+                        buffer[index + 2] = lo
+                        buffer[index + 3] = hi
+                    }
+                    return frames * 4
+                }
                 override fun close() {
                     if (!closed.compareAndSet(false, true)) return
                     runCatching { audio.stop() }
-                    audio.release()
+                    runCatching { audio.release() }
                     main.post { if (grant === g) stop() }
                 }
             }
             g.reader = reader
+            allocated = null
             main.removeCallbacks(expire)
+            CompatibilityEvents.record(CompatibilityEvents.Feature.CAPTURE,
+                if (mono) CompatibilityEvents.Result.MONO else CompatibilityEvents.Result.STARTED)
             changed()
             OperationResult.Done(reader)
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
             runCatching { allocated?.release() }
             stop()
-            OperationResult.Failure(ProtocolError.TARGET_UNAVAILABLE, "playback_capture_unavailable")
+            val denied = error is SecurityException
+            CompatibilityEvents.record(CompatibilityEvents.Feature.CAPTURE,
+                if (denied) CompatibilityEvents.Result.DENIED else CompatibilityEvents.Result.UNAVAILABLE)
+            if (denied) OperationResult.Failure(ProtocolError.PERMISSION_LOST)
+            else OperationResult.Failure(ProtocolError.TARGET_UNAVAILABLE, "playback_capture_unavailable")
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun startRecorder(config: AudioPlaybackCaptureConfiguration, channels: Int): AudioRecord {
+        val min = AudioRecord.getMinBufferSize(48000, channels, AudioFormat.ENCODING_PCM_16BIT)
+        check(min > 0)
+        val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(48000)
+            .setChannelMask(channels).build()
+        val recorder = AudioRecord.Builder().setAudioFormat(format).setAudioPlaybackCaptureConfig(config)
+            .setBufferSizeInBytes(maxOf(min * 2, 7680)).build()
+        try {
+            check(recorder.state == AudioRecord.STATE_INITIALIZED)
+            recorder.startRecording()
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            if (runCatching { recorder.activeRecordingConfiguration?.isClientSilenced }.getOrNull() == true)
+                throw SecurityException("capture_silenced")
+            return recorder
+        } catch (error: RuntimeException) {
+            runCatching { recorder.release() }
+            throw error
         }
     }
 
@@ -210,6 +257,7 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
         runCatching { g.reader?.close() }
         runCatching { g.token.stop() }
         SonicRouteConnectionService.endProjection(this)
+        CompatibilityEvents.record(CompatibilityEvents.Feature.CAPTURE, CompatibilityEvents.Result.STOPPED)
         changed()
     }
 

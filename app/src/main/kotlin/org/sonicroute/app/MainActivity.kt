@@ -291,6 +291,7 @@ class MainActivity : Activity() {
         val grant = if (keyguard.isDeviceLocked || keyguard.isKeyguardLocked) RESULT_CANCELED else resultCode
         capturePage.activityResult(requestCode, grant, data)
         screenPage.activityResult(requestCode, grant, data)
+        aboutSection.activityResult(requestCode, grant, data)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

@@ -46,7 +46,6 @@ internal class LocalAppAudioPolicy private constructor(
 
         // Retry only the input address that Android assigned to THIS registered, UID-filtered
         // secondary mix. The reader also verifies that exact live input before reading any PCM.
-        if (Build.VERSION.SDK_INT < 31) throw AppRouteDenied("capture_policy_unavailable")
         val address = mix.javaClass.getMethod("getRegistration").invoke(mix) as? String
         if (address.isNullOrBlank() || address == "0" || ';' in address || '\u0000' in address)
             throw AppRouteDenied("capture_policy_unavailable")
@@ -139,9 +138,14 @@ internal class LocalAppAudioPolicy private constructor(
             if (target != null && (target.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || target.address != address)) {
                 // setDevice(AudioDeviceInfo) converts through the public type, collapsing A2DP
                 // headphones and speakers to generic A2DP. Use the selected port's native type.
-                val setDevice = mb.javaClass.getDeclaredMethod("setDevice", Int::class.javaPrimitiveType, String::class.java)
-                setDevice.isAccessible = true
-                setDevice.invoke(mb, nativeDeviceType(target), address)
+                try {
+                    val setDevice = mb.javaClass.getDeclaredMethod("setDevice", Int::class.javaPrimitiveType, String::class.java)
+                    setDevice.isAccessible = true
+                    setDevice.invoke(mb, nativeDeviceType(target), address)
+                } catch (missing: NoSuchMethodException) {
+                    if (target.address != address) throw missing
+                    mb.javaClass.getMethod("setDevice", AudioDeviceInfo::class.java).invoke(mb, target)
+                }
             } else if (target != null) mb.javaClass.getMethod("setDevice", AudioDeviceInfo::class.java).invoke(mb, target)
             mb.javaClass.getMethod("setFormat", AudioFormat::class.java).invoke(mb, pcmFormat())
             val mix = requireNotNull(mb.javaClass.getMethod("build").invoke(mb))

@@ -116,5 +116,11 @@
             android:drawableEnd="@drawable/ic_next"
             android:saveEnabled="false"
             android:text="@string/about_github" />
+
+        <Button
+            android:id="@+id/about_export_compatibility"
+            style="@style/SonicRoute.BackendButton"
+            android:drawableEnd="@drawable/ic_next"
+            android:text="@string/about_export_compatibility" />
     </LinearLayout>
 </LinearLayout>

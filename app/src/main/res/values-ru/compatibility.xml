@@ -1,0 +1,5 @@
+<resources>
+    <string name="about_export_compatibility">Экспорт журнала совместимости</string>
+    <string name="about_compatibility_saved">Журнал совместимости сохранён</string>
+    <string name="about_compatibility_failed">Не удалось сохранить журнал совместимости</string>
+</resources>

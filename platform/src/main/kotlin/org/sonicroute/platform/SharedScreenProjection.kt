@@ -3,6 +3,7 @@ package org.sonicroute.platform
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
@@ -16,6 +17,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.view.Surface
+import android.view.Display
 import org.sonicroute.core.*
 import java.nio.ByteBuffer
 
@@ -46,11 +48,13 @@ class SharedScreenProjection internal constructor(private val context: Context, 
             val token = context.getSystemService(MediaProjectionManager::class.java).getMediaProjection(result, data)
                 ?: throw IllegalStateException("projection_denied")
             projection = token
-            val scale = minOf(1.0, 1280.0 / maxOf(width, height), 720.0 / minOf(width, height))
-            fun dimension(value: Int) = ((value * scale).toInt() / 16 * 16).coerceAtLeast(16)
-            val g = Grant(session, peer, token, dimension(width), dimension(height), dpi)
+            val (videoWidth, videoHeight) = ScreenFrames.fitSize(width, height)
+            val g = Grant(session, peer, token, videoWidth, videoHeight, dpi)
             g.callback = object : MediaProjection.Callback() {
                 override fun onStop() { if (grant === g) stop() }
+                override fun onCapturedContentResize(width: Int, height: Int) {
+                    if (grant === g) g.encoder?.resize(width, height)
+                }
             }
             token.registerCallback(g.callback, main)
             generation++
@@ -71,7 +75,7 @@ class SharedScreenProjection internal constructor(private val context: Context, 
         if (g.encoder != null) return OperationResult.Failure(ProtocolError.BUSY)
         val frames = ScreenFrames(g.width, g.height) { main.post { if (grant === g) stop() } }
         return try {
-            val enc = ScreenEncoder(g.token, g.dpi, frames)
+            val enc = ScreenEncoder(context, g.token, g.dpi, frames)
             g.encoder = enc
             enc.start()
             main.removeCallbacks(expire)
@@ -98,12 +102,16 @@ class SharedScreenProjection internal constructor(private val context: Context, 
     }
 }
 
-private class ScreenEncoder(private val token: MediaProjection, private val dpi: Int, private val frames: ScreenFrames) {
+private class ScreenEncoder(context: Context, private val token: MediaProjection, private val dpi: Int,
+    private val frames: ScreenFrames) {
     private val thread = HandlerThread("SonicRoute screen encoder")
+    private val displayManager = context.getSystemService(DisplayManager::class.java)
     private lateinit var handler: Handler
     private var codec: MediaCodec? = null
     private var surface: Surface? = null
     private var display: VirtualDisplay? = null
+    private var size: Pair<Int, Int>? = null
+    private var watchingDefaultDisplay = false
     @Volatile private var closed = false
     private var formatConfig: ByteArray? = null
 
@@ -112,33 +120,80 @@ private class ScreenEncoder(private val token: MediaProjection, private val dpi:
         handler = Handler(thread.looper)
         handler.post {
             if (closed) return@post
-            try {
-                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, frames.width, frames.height).apply {
-                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, 2_000_000)
-                    setInteger(MediaFormat.KEY_FRAME_RATE, 20)
-                    setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, 20f)
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                }
-                val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-                codec = encoder
-                encoder.setCallback(callback, handler)
-                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                surface = encoder.createInputSurface()
-                encoder.start()
-                if (closed) return@post
-                display = token.createVirtualDisplay("SonicRoute", frames.width, frames.height, dpi,
+            val initial = if (Build.VERSION.SDK_INT < 34) {
+                watchingDefaultDisplay = runCatching { displayManager.registerDisplayListener(displayListener, handler) }.isSuccess
+                defaultDisplaySize()
+            } else null
+            configure(initial ?: (frames.width to frames.height))
+        }
+    }
+
+    fun resize(width: Int, height: Int) {
+        if (!closed && width > 0 && height > 0) handler.post { configure(ScreenFrames.fitSize(width, height)) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun defaultDisplaySize(): Pair<Int, Int>? {
+        val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY) ?: return null
+        val measured = Point().also(display::getRealSize)
+        return if (measured.x > 0 && measured.y > 0) ScreenFrames.fitSize(measured.x, measured.y) else null
+    }
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) frames.close()
+        }
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) defaultDisplaySize()?.let(::configure)
+        }
+    }
+
+    private fun configure(next: Pair<Int, Int>) {
+        if (closed || size == next) return
+        try {
+            val (width, height) = next
+            val existing = display
+            existing?.surface = null
+            releaseCodec()
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, 2_000_000)
+                setInteger(MediaFormat.KEY_FRAME_RATE, 20)
+                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, 20f)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+            val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            codec = encoder
+            encoder.setCallback(callback, handler)
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            surface = encoder.createInputSurface()
+            encoder.start()
+            if (existing == null) {
+                display = token.createVirtualDisplay("SonicRoute", width, height, dpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, handler)
                     ?: throw IllegalStateException("display_unavailable")
-            } catch (_: Exception) { frames.close() }
+            } else {
+                existing.resize(width, height, dpi)
+                existing.surface = surface
+            }
+            size = next
+            CompatibilityEvents.record(CompatibilityEvents.Feature.SCREEN,
+                if (existing == null) CompatibilityEvents.Result.STARTED else CompatibilityEvents.Result.RESIZED)
+        } catch (error: Exception) {
+            CompatibilityEvents.record(CompatibilityEvents.Feature.SCREEN,
+                if (error is SecurityException) CompatibilityEvents.Result.DENIED else CompatibilityEvents.Result.UNAVAILABLE)
+            frames.close()
         }
     }
 
     private val callback = object : MediaCodec.Callback() {
         override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
-        override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) { frames.close() }
+        override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) {
+            if (codec === this@ScreenEncoder.codec) frames.close()
+        }
         override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
-            if (closed) return
+            if (closed || codec !== this@ScreenEncoder.codec) return
             try {
                 val items = listOfNotNull(format.getByteBuffer("csd-0"), format.getByteBuffer("csd-1")).map { AnnexB.from(it.duplicate(), true) }
                 if (items.isNotEmpty()) {
@@ -150,7 +205,7 @@ private class ScreenEncoder(private val token: MediaProjection, private val dpi:
             } catch (_: RuntimeException) { frames.close() }
         }
         override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-            if (closed) return
+            if (closed || codec !== this@ScreenEncoder.codec) return
             try {
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) { frames.close(); return }
                 if (info.size == 0) return
@@ -171,16 +226,26 @@ private class ScreenEncoder(private val token: MediaProjection, private val dpi:
     }
 
     fun close() {
+        if (closed) return
         closed = true
         frames.close()
         if (!::handler.isInitialized) return
         handler.post {
+            if (watchingDefaultDisplay) runCatching { displayManager.unregisterDisplayListener(displayListener) }
             runCatching { display?.release() }
-            runCatching { codec?.stop() }
-            runCatching { codec?.release() }
-            runCatching { surface?.release() }
+            display = null
+            releaseCodec()
             thread.quitSafely()
         }
+    }
+
+    private fun releaseCodec() {
+        runCatching { codec?.stop() }
+        runCatching { codec?.release() }
+        runCatching { surface?.release() }
+        codec = null
+        surface = null
+        formatConfig = null
     }
 }
 

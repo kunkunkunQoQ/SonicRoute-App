@@ -338,10 +338,7 @@ internal class OwnedAudioTrackPlayer(
         ).coerceAtLeast(BYTES_PER_CHUNK * 2)
         val bufferBytes = maxOf(minBuf * 2, BYTES_PER_CHUNK * 4)
 
-        val built = AudioTrack.Builder()
-            .setPerformanceMode(
-                if (followsSystem) AudioTrack.PERFORMANCE_MODE_NONE else AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
-            )
+        val builder = AudioTrack.Builder()
             .setAudioAttributes(attributes)
             .setAudioFormat(
                 AudioFormat.Builder()
@@ -352,7 +349,19 @@ internal class OwnedAudioTrackPlayer(
             )
             .setBufferSizeInBytes(bufferBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
+        val lowLatency = if (followsSystem) null else try {
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build().let { track ->
+                if (track.state == AudioTrack.STATE_INITIALIZED) track else {
+                    track.release()
+                    null
+                }
+            }
+        } catch (error: RuntimeException) {
+            if (error !is IllegalArgumentException && error !is IllegalStateException && error !is UnsupportedOperationException)
+                throw error
+            null
+        }
+        val built = lowLatency ?: builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE).build()
 
         if (built.state != AudioTrack.STATE_INITIALIZED) {
             built.release()

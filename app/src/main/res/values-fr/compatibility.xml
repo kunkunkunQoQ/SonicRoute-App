@@ -1,0 +1,5 @@
+<resources>
+    <string name="about_export_compatibility">Exporter le journal de compatibilité</string>
+    <string name="about_compatibility_saved">Journal de compatibilité enregistré</string>
+    <string name="about_compatibility_failed">Impossible d’enregistrer le journal de compatibilité</string>
+</resources>

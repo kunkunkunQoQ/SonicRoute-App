@@ -371,5 +371,18 @@ internal class NativeAppRouting(private val context: Context, private val change
         update(result.copy(copyGainPercent = null, copyGainPending = false))
     }
 
-    private fun update(next: NativeAppRoutingState) { state = next; changed() }
+    private fun update(next: NativeAppRoutingState) {
+        if (next.phase != state.phase) {
+            val result = when (next.phase) {
+                "verified", "copy_verified" -> CompatibilityEvents.Result.STARTED
+                "error" -> if (next.reason == "platform_routing_permission_denied") CompatibilityEvents.Result.DENIED
+                    else CompatibilityEvents.Result.UNAVAILABLE
+                "released" -> CompatibilityEvents.Result.STOPPED
+                else -> null
+            }
+            if (result != null) CompatibilityEvents.record(CompatibilityEvents.Feature.ROUTE, result)
+        }
+        state = next
+        changed()
+    }
 }

@@ -55,6 +55,13 @@ class ScreenFrames(val width: Int, val height: Int, private val stopCapture: () 
     companion object {
         const val MAX_UNIT = 1024 * 1024
         const val CHUNK = 32768
+
+        fun fitSize(width: Int, height: Int): Pair<Int, Int> {
+            require(width > 0 && height > 0)
+            val scale = minOf(1.0, 1280.0 / maxOf(width, height), 720.0 / minOf(width, height))
+            fun align(value: Int) = ((value * scale).toInt() / 16 * 16).coerceAtLeast(16)
+            return align(width) to align(height)
+        }
     }
 }
 

@@ -356,15 +356,16 @@ class LocalAudioController(
 
     private inline fun setSystemMediaVolume(target: (Int, Int) -> Int): OperationResult<SystemVolumeSnapshot> {
         if (closed) return OperationResult.Failure(ProtocolError.STALE_SESSION, "controller_closed")
-        val minIdx = getMediaMinVolume()
-        val maxIdx = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        if (audioManager.isVolumeFixed) {
-            refreshSystemVolume()
-            return OperationResult.Failure(ProtocolError.UNSUPPORTED, "volume_fixed")
-        }
-        val targetIndex = target(minIdx, maxIdx)
-        if (targetIndex !in minIdx..maxIdx) return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT, "index_out_of_range")
         return try {
+            val min = getMediaMinVolume()
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (audioManager.isVolumeFixed) {
+                refreshSystemVolume()
+                return OperationResult.Failure(ProtocolError.UNSUPPORTED, "volume_fixed")
+            }
+            val targetIndex = target(min, max)
+            if (targetIndex !in min..max)
+                return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT, "index_out_of_range")
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
             // Always read back true system state rather than assuming setStreamVolume succeeded.
             val updated = readSystemVolume(dndRestricted = false)
@@ -372,20 +373,26 @@ class LocalAudioController(
             publish()
             publishLocalCapabilities()
             if (updated.streamIndex == targetIndex) OperationResult.Done(updated)
-            else OperationResult.Failure(ProtocolError.IO_FAILURE, "volume_readback_mismatch")
+            else {
+                CompatibilityEvents.record(CompatibilityEvents.Feature.VOLUME, CompatibilityEvents.Result.READBACK_MISMATCH)
+                OperationResult.Failure(ProtocolError.IO_FAILURE, "volume_readback_mismatch")
+            }
         } catch (_: SecurityException) {
-            val updated = readSystemVolume(dndRestricted = true)
+            val updated = runCatching { readSystemVolume(dndRestricted = true) }
+                .getOrElse { state.volume.copy(dndRestricted = true) }
             state = state.copy(volume = updated)
             publish()
             publishLocalCapabilities()
+            CompatibilityEvents.record(CompatibilityEvents.Feature.VOLUME, CompatibilityEvents.Result.DENIED)
             OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED, "dnd_policy_restriction")
-        } catch (t: RuntimeException) {
-            OperationResult.Failure(ProtocolError.IO_FAILURE, t.message ?: t.javaClass.simpleName)
+        } catch (_: RuntimeException) {
+            CompatibilityEvents.record(CompatibilityEvents.Feature.VOLUME, CompatibilityEvents.Result.UNAVAILABLE)
+            OperationResult.Failure(ProtocolError.IO_FAILURE, "system_volume_unavailable")
         }
     }
 
     fun applyRuleVolume(percent: Int): RuleResult {
-        val current = readSystemVolume(dndRestricted = false)
+        val current = runCatching { readSystemVolume(dndRestricted = false) }.getOrElse { return RuleResult.REJECTED }
         if (current.isFixedVolume) return RuleResult.FIXED
         if (SystemVolumeSnapshot.indexFromPercent(percent, current.minIndex, current.maxIndex) == current.streamIndex) {
             return RuleResult.ALREADY_SET
@@ -572,7 +579,11 @@ class LocalAudioController(
     private fun isFallbackBluetooth(type: Int): Boolean = type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
 
     private fun refreshSystemVolume() {
-        state = state.copy(volume = readSystemVolume(dndRestricted = state.volume.dndRestricted))
+        val current = runCatching { readSystemVolume(dndRestricted = state.volume.dndRestricted) }.getOrElse {
+            CompatibilityEvents.record(CompatibilityEvents.Feature.VOLUME, CompatibilityEvents.Result.UNAVAILABLE)
+            return
+        }
+        state = state.copy(volume = current)
         publish()
         publishLocalCapabilities()
     }

@@ -6,6 +6,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 fun main(args: Array<String>) {
+    val portrait = ScreenFrames.fitSize(1080, 2400)
+    check(portrait == (576 to 1280))
+    check(ScreenFrames.fitSize(2400, 1080) == (portrait.second to portrait.first))
+    check(ScreenFrames.fitSize(600, 400) == (592 to 400))
     val vector = readBusinessVectors(args.single()).getValue("display.annexb")
     val base = TestOperationBridge()
     val initial = base.currentPermissionSnapshot()
