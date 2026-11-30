@@ -2,6 +2,7 @@ package org.sonicroute.core
 
 import java.io.Closeable
 import java.io.IOException
+import java.net.BindException
 import java.net.InetAddress
 import java.net.SocketException
 import java.security.PrivateKey
@@ -80,7 +81,7 @@ class SrapTlsServer(
 
     fun hasTrustedSession(sessionId: String): Boolean {
         val peer = synchronized(authenticatedPeers) { authenticatedPeers[sessionId] } ?: return false
-        return isRunning() && peers.findByFingerprint(peer.fingerprintSha256) != null
+        return isRunning() && peers.findByFingerprint(peer.fingerprintSha256)?.pairedAtMs == peer.pairedAtMs
     }
 
     fun pcListeningState(): PcListeningState = pcListening.snapshot()
@@ -95,22 +96,29 @@ class SrapTlsServer(
         pcListening.end(session, request, PcListenPhase.STOPPED)
 
     fun uniqueSessionForPeer(fingerprint: String): String? {
-        if (!isRunning() || peers.findByFingerprint(fingerprint) == null) return null
+        if (!isRunning()) return null
+        val peer = peers.findByFingerprint(fingerprint) ?: return null
         return synchronized(authenticatedPeers) {
-            authenticatedPeers.entries.singleOrNull { it.value.fingerprintSha256 == fingerprint }?.key
+            authenticatedPeers.entries.singleOrNull {
+                it.value.fingerprintSha256 == peer.fingerprintSha256 && it.value.pairedAtMs == peer.pairedAtMs
+            }?.key
         }
     }
 
     @Synchronized
-    fun start(): Int {
+    fun start(fallbackIfPortInUse: Boolean = false): Int {
         if (running) return localPort
         val sslContext = buildServerSslContext(identity)
         val factory = sslContext.serverSocketFactory
-        val srv = (if (bindAddress != null) {
-            factory.createServerSocket(requestedPort, 8, bindAddress)
-        } else {
-            factory.createServerSocket(requestedPort, 8)
-        }) as SSLServerSocket
+        fun listen(port: Int) = (if (bindAddress != null) factory.createServerSocket(port, 8, bindAddress)
+            else factory.createServerSocket(port, 8)) as SSLServerSocket
+        val srv = try { listen(requestedPort) } catch (error: BindException) {
+            val busy = generateSequence<Throwable>(error) { it.cause }.any {
+                it.message?.contains("EADDRINUSE") == true || it.message?.contains("address already in use", ignoreCase = true) == true
+            }
+            if (!fallbackIfPortInUse || requestedPort == 0 || !busy) throw error
+            listen(0)
+        }
 
         srv.reuseAddress = true
         srv.enabledProtocols = SrapCrypto.filterSupported(srv.supportedProtocols, SrapCrypto.ALLOWED_TLS_PROTOCOLS)
@@ -151,11 +159,11 @@ class SrapTlsServer(
     }
 
     fun onPeerRemoved(fingerprintSha256: String) {
-        if (peers.findByFingerprint(fingerprintSha256) != null) return
         val upper = fingerprintSha256.uppercase()
         for (conn in activeConnections) {
-            if (conn.peerFingerprint?.equals(upper, ignoreCase = true) == true) {
-                conn.endSession(ProtocolError.PERMISSION_LOST, "peer_revoked")
+            if (conn.peerFingerprint?.equals(upper, ignoreCase = true) == true && !conn.hasCurrentTrust()) {
+                try { conn.endSession(ProtocolError.PERMISSION_LOST, "peer_revoked") }
+                catch (_: IOException) { conn.close() }
             }
         }
     }
@@ -167,7 +175,7 @@ class SrapTlsServer(
     }
 
     fun activeAuthenticatedPeers(): List<TrustedPeer> = synchronized(authenticatedPeers) {
-        authenticatedPeers.values.toList()
+        authenticatedPeers.values.distinctBy { it.fingerprintSha256 }
     }
 
     fun playbackFailed(sessionId: String, streamId: Long) {
@@ -238,6 +246,7 @@ class SrapTlsServer(
                 bridge = bridge,
                 eventExecutor = connectionPool ?: throw IOException("receiver_closed"),
                 receiverActive = ::isRunning,
+                onPeerForgotten = ::onPeerRemoved,
                 aliases = aliases,
                 pcListening = pcListening,
                 onEnding = { setAdmissionDeadline(socket, 1500) },

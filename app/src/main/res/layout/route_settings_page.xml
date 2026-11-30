@@ -117,6 +117,13 @@
             android:saveEnabled="false"
             android:text="@string/about_github" />
 
+        <Switch
+            android:id="@+id/about_compatibility_report"
+            style="@style/SonicRoute.Switch"
+            android:layout_marginHorizontal="10dp"
+            android:saveEnabled="false"
+            android:text="@string/about_compatibility_report" />
+
         <Button
             android:id="@+id/about_export_compatibility"
             style="@style/SonicRoute.BackendButton"

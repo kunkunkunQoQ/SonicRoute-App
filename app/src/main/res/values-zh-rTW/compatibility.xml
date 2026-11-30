@@ -1,4 +1,5 @@
 <resources>
+    <string name="about_compatibility_report">相容性報告</string>
     <string name="about_export_compatibility">匯出相容性記錄</string>
     <string name="about_compatibility_saved">相容性記錄已儲存</string>
     <string name="about_compatibility_failed">無法儲存相容性記錄</string>

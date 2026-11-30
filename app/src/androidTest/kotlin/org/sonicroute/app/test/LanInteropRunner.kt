@@ -49,12 +49,16 @@ class LanInteropRunner : Instrumentation() {
         try {
             val desired = args.getString("desired")
             require(desired in setOf("on", "off"))
-            pages.launch()
+            val page = pages.launch()
             val runtime = SonicRouteRuntime.getInstance(targetContext)
             val trusted = ui { runtime.currentSnapshot().lan.trustedPeers.map { it.fingerprintSha256 }.toSet() }
             ui {
-                if (desired == "on") runtime.startLanByUser(openPairing = false)
-                else runtime.stopLanByUser()
+                page.findViewById<View>(R.id.nav_pc).performClick()
+                val summary = page.findViewById<View>(R.id.pc_connection_summary)
+                val receiver = summary.findViewById<View>(R.id.pc_receiver_option)
+                check(receiver.isShown && receiver.isEnabled)
+                if (runtime.currentSnapshot().lifecycle.lanEnabled != (desired == "on"))
+                    check(receiver.performClick())
             }
             val until = SystemClock.elapsedRealtime() + 8000
             while (ui { runtime.currentSnapshot().let { it.lan.listening != (desired == "on") || it.lifecycle.lanEnabled != (desired == "on") } }
@@ -69,6 +73,14 @@ class LanInteropRunner : Instrumentation() {
     }
 
     override fun onStart() {
+        if (args.getString("mode") == "receiver-actions") {
+            ReceiverActionsInterop(this).run()
+            return
+        }
+        if (args.getString("mode") == "compatibility-report") {
+            CompatibilityReportInterop(this).run()
+            return
+        }
         if (args.getString("mode") == "receiver-state") { receiverState(); return }
         if (args.getString("mode") == "navigation-ui") {
             NavigationUiInterop(this, args.getString("evidence")).run()

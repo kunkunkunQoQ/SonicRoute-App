@@ -1,5 +1,7 @@
 package org.sonicroute.platform
 
+import org.sonicroute.core.CompatibilityEventLog
+
 import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -25,7 +27,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class SharedPlaybackState(val app: String?, val peer: String, val recording: Boolean,
     val needsAudioScope: Boolean, val grantId: Long, val ready: Boolean, val requestedVolume: Int, val sentVolume: Int?,
     val silenced: Boolean = false)
-data class PlaybackCaptureSource(val app: String, val uid: Int, val signer: String, val updatedAt: Long)
+data class PlaybackCaptureSource(val app: String, val uid: Int, val signer: String, val updatedAt: Long, val label: String = app) {
+    fun sameIdentity(other: PlaybackCaptureSource?): Boolean =
+        other != null && app == other.app && uid == other.uid && signer == other.signer && updatedAt == other.updatedAt
+}
 
 /** One local projection and one authenticated computer. Unknown video scope never enables an AudioRecord. */
 class SharedPlaybackCapture internal constructor(private val context: Context, private val volumeChanged: () -> Unit,
@@ -65,23 +70,35 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
     fun belongsTo(id: Long, session: String) = grant?.let { it.id == id && it.session == session } == true
     fun granted(session: String, peer: String) = grant?.let { it.ready && it.peer == peer && it.session == session } == true
     fun capability(deviceMedia: Boolean): CapabilityEntry = grant?.takeIf { it.ready && it.deviceMedia == deviceMedia }?.let {
+        val limits = buildMap {
+            put("pcm", SrapPcmInput.FORMAT)
+            put("mode", "playback_capture")
+            put("grant", generation.toString())
+            put("autoplay", "pc_output_v1")
+            if (!deviceMedia) {
+                sanitizeWireLabel(it.source?.label, 128)?.let { label ->
+                    put("label", label)
+                }
+            }
+        }
         CapabilityEntry(CapabilityStatus.AVAILABLE, scope = if (deviceMedia) "device_media" else "other_app:${it.app}",
-            limits = mapOf("pcm" to SrapPcmInput.FORMAT, "mode" to "playback_capture", "grant" to generation.toString(),
-                "autoplay" to "pc_output_v1"))
+            limits = limits)
     } ?: CapabilityEntry(CapabilityStatus.NEEDS_AUTHORIZATION, reason = "local_playback_capture_consent")
 
     @Suppress("DEPRECATION")
     fun source(app: String, expectedUid: Int): PlaybackCaptureSource? = runCatching {
         val pm = context.packageManager
         val info = pm.getPackageInfo(app, 0)
-        val uid = info.applicationInfo?.uid ?: return null
+        val appInfo = info.applicationInfo ?: return null
+        val uid = appInfo.uid
         if (uid != expectedUid || uid == Process.myUid() || UserHandle.getUserHandleForUid(uid) != Process.myUserHandle() ||
             uid % 100000 < 10000 || pm.getLaunchIntentForPackage(app) == null || pm.getPackagesForUid(uid)?.singleOrNull() != app) return null
-        PlaybackCaptureSource(app, uid, NativeAppRoutingIdentity.packageSigner(context, app), info.lastUpdateTime)
+        PlaybackCaptureSource(app, uid, NativeAppRoutingIdentity.packageSigner(context, app), info.lastUpdateTime,
+            resolvePackageLabel(pm, app, appInfo))
     }.getOrNull()
 
     fun begin(selected: PlaybackCaptureSource?, backend: Backend, peer: String, session: String, resultCode: Int, data: Intent): Boolean {
-        if (selected != null && source(selected.app, selected.uid) != selected) return false
+        if (selected != null && !selected.sameIdentity(source(selected.app, selected.uid))) return false
         if (resultCode != android.app.Activity.RESULT_OK || grant != null ||
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
             !SonicRouteConnectionService.promoteProjection(this)) return false
@@ -111,15 +128,7 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
                 else -> {
                     val handle = ProjectionScopeReader.resolve(context, backend, token, data) { scope ->
                         if (grant !== next) return@resolve
-                        when (scope) {
-                            ProjectionScopeReader.Scope.WholeDevice -> authorize(next, null)
-                            is ProjectionScopeReader.Scope.SingleApp -> {
-                                val name = runCatching { context.packageManager.getPackagesForUid(scope.uid)?.singleOrNull() }.getOrNull()
-                                val target = name?.let { source(it, scope.uid) }
-                                if (target != null) authorize(next, target) else stop()
-                            }
-                            ProjectionScopeReader.Scope.Unknown -> { next.needsAudioScope = true; changed() }
-                        }
+                        applyProjectionScope(next, scope)
                     }
                     if (grant === next) next.scopeReader = handle else handle.close()
                     changed()
@@ -135,16 +144,28 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
         }
     }
 
-    fun attachToSharedProjection(peer: String, session: String, token: MediaProjection, target: PlaybackCaptureSource?): Boolean {
+    private fun applyProjectionScope(g: Grant, scope: ProjectionScopeReader.Scope) {
+        when (scope) {
+            ProjectionScopeReader.Scope.WholeDevice -> authorize(g, null)
+            is ProjectionScopeReader.Scope.SingleApp -> {
+                val name = runCatching { context.packageManager.getPackagesForUid(scope.uid)?.singleOrNull() }.getOrNull()
+                val target = name?.let { source(it, scope.uid) }
+                if (target != null) authorize(g, target) else stop()
+            }
+            ProjectionScopeReader.Scope.Unknown -> { g.needsAudioScope = true; changed() }
+        }
+    }
+
+    fun attachToSharedProjection(peer: String, session: String, token: MediaProjection, scope: ProjectionScopeReader.Scope): Boolean {
         if (grant != null ||
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
-        if (target != null && source(target.app, target.uid) != target) return false
         val id = ++generation
         val volume = CaptureSendVolume { main.post { if (grant?.id == id) volumeChanged() } }
         val next = Grant(id, peer, session, token, volume, ownsToken = false)
         grant = next
         main.postDelayed(expire, 90_000)
-        return authorize(next, target) && grant === next
+        applyProjectionScope(next, scope)
+        return grant === next
     }
 
     fun stopIfBorrowed(token: MediaProjection) {
@@ -153,7 +174,7 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
 
     fun chooseAudioScope(id: Long, target: PlaybackCaptureSource?): Boolean {
         val g = grant?.takeIf { it.id == id && it.needsAudioScope } ?: return false
-        if (target != null && source(target.app, target.uid) != target) return false
+        if (target != null && !target.sameIdentity(source(target.app, target.uid))) return false
         return authorize(g, target)
     }
 
@@ -183,7 +204,7 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
     fun open(session: String, peer: String, app: String?): OperationResult<PlaybackCapture> {
         val g = grant?.takeIf { it.ready && it.app == app && it.peer == peer && it.session == session } ?: return OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED)
         if (g.reader != null) return OperationResult.Failure(ProtocolError.BUSY)
-        if (g.source?.let { source(it.app, it.uid) != it } == true || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (g.source?.let { !it.sameIdentity(source(it.app, it.uid)) } == true || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             stop()
             return OperationResult.Failure(ProtocolError.PERMISSION_LOST)
         }
@@ -218,7 +239,7 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
                     if (g.silenced != silencedNow) {
                         g.silenced = silencedNow
                         if (silencedNow) {
-                            CompatibilityEvents.record(CompatibilityEvents.Feature.CAPTURE, CompatibilityEvents.Result.SILENCED)
+                            compatibilityEvents.record(CompatibilityEventLog.Feature.CAPTURE, CompatibilityEventLog.Result.SILENCED)
                         }
                         changed()
                     }
@@ -275,16 +296,16 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
             g.reader = reader
             allocated = null
             main.removeCallbacks(expire)
-            CompatibilityEvents.record(CompatibilityEvents.Feature.CAPTURE,
-                if (mono) CompatibilityEvents.Result.MONO else CompatibilityEvents.Result.STARTED)
+            compatibilityEvents.record(CompatibilityEventLog.Feature.CAPTURE,
+                if (mono) CompatibilityEventLog.Result.MONO else CompatibilityEventLog.Result.STARTED)
             changed()
             OperationResult.Done(reader)
         } catch (error: RuntimeException) {
             runCatching { allocated?.release() }
             stop()
             val denied = error is SecurityException
-            CompatibilityEvents.record(CompatibilityEvents.Feature.CAPTURE,
-                if (denied) CompatibilityEvents.Result.DENIED else CompatibilityEvents.Result.UNAVAILABLE)
+            compatibilityEvents.record(CompatibilityEventLog.Feature.CAPTURE,
+                if (denied) CompatibilityEventLog.Result.DENIED else CompatibilityEventLog.Result.UNAVAILABLE)
             if (denied) OperationResult.Failure(ProtocolError.PERMISSION_LOST)
             else OperationResult.Failure(ProtocolError.TARGET_UNAVAILABLE, "playback_capture_unavailable")
         }
@@ -326,7 +347,7 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
             runCatching { g.token.stop() }
             SonicRouteConnectionService.endProjection(this)
         }
-        CompatibilityEvents.record(CompatibilityEvents.Feature.CAPTURE, CompatibilityEvents.Result.STOPPED)
+        compatibilityEvents.record(CompatibilityEventLog.Feature.CAPTURE, CompatibilityEventLog.Result.STOPPED)
         changed()
     }
 

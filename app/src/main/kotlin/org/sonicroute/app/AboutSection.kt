@@ -17,6 +17,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import org.sonicroute.core.SonicRouteRepository
@@ -65,6 +66,11 @@ internal fun openGitHubExternalUrl(activity: Activity, url: String): Boolean {
     }
 }
 
+internal fun Switch.bindCompatibilityReport(runtime: SonicRouteRuntime) {
+    isChecked = runtime.compatibilityReportingEnabled
+    setOnCheckedChangeListener { _, enabled -> runtime.compatibilityReportingEnabled = enabled }
+}
+
 internal class AboutSection(
     private val activity: Activity,
     private val runtime: SonicRouteRuntime,
@@ -100,6 +106,7 @@ internal class AboutSection(
         githubButton.setOnClickListener {
             openExternal(SonicRouteRepository.GITHUB_URL)
         }
+        activity.findViewById<Switch>(R.id.about_compatibility_report).bindCompatibilityReport(runtime)
         activity.findViewById<Button>(R.id.about_export_compatibility).setOnClickListener {
             val destination = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 type = "text/plain"

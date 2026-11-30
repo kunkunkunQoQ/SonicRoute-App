@@ -1,4 +1,5 @@
 <resources>
+    <string name="about_compatibility_report">Compatibility report</string>
     <string name="about_export_compatibility">Export compatibility log</string>
     <string name="about_compatibility_saved">Compatibility log saved</string>
     <string name="about_compatibility_failed">Couldn\'t save the compatibility log</string>

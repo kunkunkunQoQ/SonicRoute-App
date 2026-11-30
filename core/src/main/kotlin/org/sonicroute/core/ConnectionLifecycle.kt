@@ -1,5 +1,18 @@
 package org.sonicroute.core
 
+/** Only the same physical listener address can survive a connectivity-service network replacement. */
+data class LanListenerAddress(val ipv4: String, val interfaceName: String?) {
+    fun canKeepSocket(next: LanListenerAddress?) = !interfaceName.isNullOrBlank() && this == next
+
+    fun handover(next: LanListenerAddress?, blocked: Boolean, waitAllowed: Boolean): LanHandover = when {
+        blocked -> LanHandover.REBIND
+        next == null && waitAllowed -> LanHandover.WAIT
+        canKeepSocket(next) -> LanHandover.KEEP
+        else -> LanHandover.REBIND
+    }
+}
+enum class LanHandover { WAIT, KEEP, REBIND }
+
 enum class LanServicePhase {
     OFF,
     WAITING_FOR_LAN,

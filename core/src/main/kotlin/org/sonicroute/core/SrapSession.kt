@@ -9,6 +9,26 @@ import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+fun sanitizeWireLabel(raw: String?, maxChars: Int): String? {
+    if (raw == null || maxChars <= 0) return null
+    return buildString(minOf(raw.length, maxChars)) {
+        var index = 0
+        var spacePending = false
+        while (index < raw.length && length < maxChars) {
+            val cp = raw.codePointAt(index)
+            index += Character.charCount(cp)
+            if (Character.isISOControl(cp) || Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp in 0xd800..0xdfff) {
+                spacePending = isNotEmpty()
+                continue
+            }
+            if (length + (if (spacePending) 1 else 0) + Character.charCount(cp) > maxChars) break
+            if (spacePending) append(' ')
+            spacePending = false
+            appendCodePoint(cp)
+        }
+    }.ifEmpty { null }
+}
+
 data class TrustedPeer(
     val fingerprintSha256: String,
     val displayName: String,
@@ -21,7 +41,7 @@ interface TrustedPeerRegistry {
     fun findByFingerprint(fingerprintSha256: String): TrustedPeer?
     fun listPeers(): List<TrustedPeer>
     fun savePeer(peer: TrustedPeer)
-    fun removePeer(fingerprintSha256: String): Boolean
+    fun removePeer(fingerprintSha256: String, expectedPairedAtMs: Long? = null): Boolean
     fun touchLastConnected(fingerprintSha256: String, nowMs: Long)
 }
 
@@ -42,8 +62,11 @@ class InMemoryTrustedPeerRegistry : TrustedPeerRegistry {
     }
 
     @Synchronized
-    override fun removePeer(fingerprintSha256: String): Boolean =
-        peers.remove(fingerprintSha256.uppercase(Locale.ROOT)) != null
+    override fun removePeer(fingerprintSha256: String, expectedPairedAtMs: Long?): Boolean {
+        val peer = findByFingerprint(fingerprintSha256) ?: return false
+        if (expectedPairedAtMs != null && peer.pairedAtMs != expectedPairedAtMs) return false
+        return peers.remove(peer.fingerprintSha256) != null
+    }
 
     @Synchronized
     override fun touchLastConnected(fingerprintSha256: String, nowMs: Long) {
@@ -366,6 +389,7 @@ interface SrapOperationBridge : SrapMediaBridge, SrapCaptureBridge, SrapDisplayB
     fun currentPermissionSnapshot(): PermissionSnapshot
     fun listAudioOutputs(): List<AudioOutputSink>
     fun listAppCatalog(): AppCatalogSnapshot?
+    fun lookupAppCatalogEntry(packageName: String): AppCatalogEntry? = null
     fun appIconPng(entry: AppCatalogEntry): ByteArray? = null
     fun readSystemMediaVolume(): SystemVolumeSnapshot
     fun writeSystemMediaVolume(sessionId: String, expectedRevision: Long, percent: Int): OperationResult<SystemVolumeSnapshot>
@@ -412,6 +436,7 @@ internal class SrapServerConnection(
     private val bridge: SrapOperationBridge,
     private val eventExecutor: java.util.concurrent.Executor,
     private val receiverActive: () -> Boolean,
+    private val onPeerForgotten: (String) -> Unit,
     private val aliases: SrapAliasBinding? = null,
     private val onEnding: () -> Unit = {},
     private val onPairingOnly: (Long) -> Unit = {},
@@ -429,11 +454,11 @@ internal class SrapServerConnection(
     private val notices = SrapPeerNotices(eventExecutor, ::pushCapabilities, ::sendMediaChanged, ::close)
     private val mediaRequests = SrapMediaRequests(bridge)
     private val capture = SrapCapture(bridge, eventExecutor, ::allocateEvenStream, {
-        receiverActive() && sessionId != null && peerFingerprint?.let(peers::findByFingerprint) != null
+        receiverActive() && sessionId != null && hasCurrentTrust()
     }, ::sendData) { id, error -> sendEvent(sessionId, "stream.canceled",
         mapOf("streamId" to StrictJson.num(id), "error" to StrictJson.str(error.wireId))) }
     private val display = SrapDisplay(bridge, {
-        receiverActive() && synchronized(stateLock) { phase == Phase.AUTHENTICATED } && peerFingerprint?.let(peers::findByFingerprint) != null
+        receiverActive() && synchronized(stateLock) { phase == Phase.AUTHENTICATED } && hasCurrentTrust()
     }, ::allocateEvenStream, ::sendData)
     private var eventSeq = 0L
     private var phase = Phase.AWAITING_HELLO
@@ -442,7 +467,10 @@ internal class SrapServerConnection(
         private set
     @Volatile var peerFingerprint: String? = peerCertSpkiSha256Upper
         private set
-    private var trustedPeer: TrustedPeer? = null
+    @Volatile private var trustedPeer: TrustedPeer? = null
+    fun hasCurrentTrust(): Boolean = trustedPeer?.let {
+        peers.findByFingerprint(it.fingerprintSha256)?.pairedAtMs == it.pairedAtMs
+    } == true
 
     private var activeChallengeInviteId: ByteArray? = null
     private var activeChallengeBytes: ByteArray? = null
@@ -462,7 +490,7 @@ internal class SrapServerConnection(
     }
 
     private fun sendData(id: Long, bytes: ByteArray): Boolean = synchronized(sendLock) {
-        if (!receiverActive() || peerFingerprint?.let(peers::findByFingerprint) == null ||
+        if (!receiverActive() || !hasCurrentTrust() ||
             synchronized(stateLock) { phase != Phase.AUTHENTICATED }) return@synchronized false
         writeDeadline.write { SrapCodec.writeFrame(output, SrapFrame(SrapFrameType.DATA, id, bytes)) }
     }
@@ -511,17 +539,6 @@ internal class SrapServerConnection(
     fun pushCapabilities(snapshot: PermissionSnapshot) { synchronized(capabilityGate) { publishCapabilities(snapshot) } }
 
     private fun publishCapabilities(snapshot: PermissionSnapshot) {
-        val play = snapshot.entry(Capability.PLAY_AUDIO)
-        val sourceSession = sessionId
-        if (sourceSession != null && (play.status != CapabilityStatus.AVAILABLE || play.limits["pcm"] != SrapPcmInput.FORMAT)) {
-            pcListening?.grant(sourceSession, peerFingerprint.orEmpty())?.let {
-                pcListening.end(sourceSession, it, PcListenPhase.FAILED)
-            }
-        }
-        capture.revalidate()
-        display.revalidate()
-        mediaRequests.update(snapshot)
-        sessionId?.let { aliases?.revalidate(it) }
         val sid: String
         val cancelledStreams = ArrayList<Long>()
         synchronized(stateLock) {
@@ -541,6 +558,16 @@ internal class SrapServerConnection(
                 }
             }
         }
+        val play = snapshot.entry(Capability.PLAY_AUDIO)
+        if (play.status != CapabilityStatus.AVAILABLE || play.limits["pcm"] != SrapPcmInput.FORMAT) {
+            pcListening?.grant(sid, peerFingerprint.orEmpty())?.let {
+                pcListening.end(sid, it, PcListenPhase.FAILED)
+            }
+        }
+        capture.revalidate()
+        display.revalidate()
+        mediaRequests.update(snapshot)
+        aliases?.revalidate(sid)
         for (streamId in cancelledStreams) {
             endPcAudioStream(sid, streamId, PcListenPhase.FAILED)
             bridge.stopOwnedPlayback(sid, streamId)
@@ -577,7 +604,7 @@ internal class SrapServerConnection(
                 return false
             }
             val current = bridge.currentPermissionSnapshot()
-            val authorized = peerFingerprint?.let(peers::findByFingerprint) != null
+            val authorized = hasCurrentTrust()
             val accepted = synchronized(stateLock) {
                 val remaining = remainingPcAudioCredits[frame.streamId]
                 if (authorized && phase == Phase.AUTHENTICATED && remaining != null && remaining > 0) {
@@ -924,8 +951,7 @@ internal class SrapServerConnection(
             return false
         }
         // Re-verify peer has not been revoked.
-        val fp = peerFingerprint
-        if (fp == null || peers.findByFingerprint(fp) == null) {
+        if (!hasCurrentTrust()) {
             sendSessionError(ProtocolError.PERMISSION_LOST, "peer_revoked", session = sid)
             return false
         }
@@ -975,6 +1001,30 @@ internal class SrapServerConnection(
         }
         if (idempotencyKey != null && (idempotencyKey.length !in 1..128 || idempotencyKey.any { it.code !in 33..126 })) {
             sendResponseError(sid, reqId, ProtocolError.INVALID_ARGUMENT, "invalid_idempotency_key")
+            return
+        }
+        if (op == Capability.FORGET_SELF.wireId) {
+            val peer = trustedPeer ?: return
+            val lease = snapshot.acquireLease(Capability.FORGET_SELF, "current_peer", expectedCapRev)
+            when {
+                params.fields.isNotEmpty() || idempotencyKey != null ->
+                    sendResponseError(sid, reqId, ProtocolError.INVALID_ARGUMENT)
+                lease is OperationResult.Failure -> sendResponseError(sid, reqId, lease.error)
+                else -> {
+                    val removed = try { peers.removePeer(peer.fingerprintSha256, peer.pairedAtMs) } catch (_: Exception) {
+                        sendResponseError(sid, reqId, ProtocolError.IO_FAILURE, "trust_store_write_failed")
+                        return
+                    }
+                    if (!removed) { sendResponseError(sid, reqId, ProtocolError.STALE_SESSION); return }
+                    try {
+                        pairingWindow.clearReceiptForPeer(peer.fingerprintSha256)
+                        sendControl(SrapControlEnvelope("response", doneResponseBody(StrictJson.obj(
+                            "forgotten" to StrictJson.bool(true))), id = reqId, session = sid))
+                    } finally {
+                        try { onPeerForgotten(peer.fingerprintSha256) } finally { close() }
+                    }
+                }
+            }
             return
         }
         if (op == "display.start" || op == "display.next") {
@@ -1115,7 +1165,7 @@ internal class SrapServerConnection(
         fun checkAccess(): ProtocolError? {
             val live = synchronized(stateLock) { phase == Phase.AUTHENTICATED && sessionId == sid }
             if (!live || !receiverActive()) return ProtocolError.STALE_SESSION
-            if (peers.findByFingerprint(peer.fingerprintSha256) == null) return ProtocolError.PERMISSION_LOST
+            if (!hasCurrentTrust()) return ProtocolError.PERMISSION_LOST
             val current = bridge.currentPermissionSnapshot()
             if (current.entry(Capability.ADB_ALIAS).status != CapabilityStatus.AVAILABLE) return ProtocolError.PERMISSION_LOST
             return if (lease.isValidFor(current)) null else ProtocolError.STALE_SESSION
@@ -1189,7 +1239,7 @@ internal class SrapServerConnection(
             // External clients address apps by stable appKey (package name), never raw UID.
             StrictJson.obj(
                 "appKey" to StrictJson.str(e.packageName),
-                "label" to StrictJson.str(e.label),
+                "label" to StrictJson.str(sanitizeWireLabel(e.label, 256) ?: e.packageName),
                 "isSelf" to StrictJson.bool(e.isSelf)
             )
         }
@@ -1208,11 +1258,19 @@ internal class SrapServerConnection(
         if (lease is OperationResult.Failure) return failureToBody(lease)
         val pkg = (params["appKey"] as? JsonString)?.value?.takeIf { it.length in 1..255 && params.fields.size == 1 }
             ?: return errorResponseBody(ProtocolError.INVALID_ARGUMENT)
-        val catalog = bridge.listAppCatalog() ?: return errorResponseBody(ProtocolError.BUSY, "catalog_loading")
-        val app = catalog.entries.firstOrNull { it.packageName == pkg } ?: return errorResponseBody(ProtocolError.TARGET_UNAVAILABLE)
+        val catalog = bridge.listAppCatalog()
+        val app = catalog?.entries?.firstOrNull { it.packageName == pkg }
+            ?: bridge.lookupAppCatalogEntry(pkg)
+            ?: return if (catalog == null) errorResponseBody(ProtocolError.BUSY, "catalog_loading")
+                else errorResponseBody(ProtocolError.TARGET_UNAVAILABLE)
         val png = bridge.appIconPng(app)?.takeIf { it.size in 24..16384 } ?: return errorResponseBody(ProtocolError.TARGET_UNAVAILABLE)
-        return doneResponseBody(StrictJson.obj("appKey" to StrictJson.str(pkg), "format" to StrictJson.str("png48-v1"),
-            "png" to StrictJson.str(SrapCrypto.base64UrlEncodeNoPad(png))))
+        val safeLabel = sanitizeWireLabel(app.label, 256) ?: pkg
+        return doneResponseBody(StrictJson.obj(
+            "appKey" to StrictJson.str(pkg),
+            "label" to StrictJson.str(safeLabel),
+            "format" to StrictJson.str("png48-v1"),
+            "png" to StrictJson.str(SrapCrypto.base64UrlEncodeNoPad(png))
+        ))
     }
 
     private fun handleVolumeGet(

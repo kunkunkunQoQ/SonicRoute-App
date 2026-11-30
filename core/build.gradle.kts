@@ -117,3 +117,9 @@ tasks.check {
         checkAppReleaseUpdate
     )
 }
+val checkCompatibilityEventLog by tasks.registering(JavaExec::class) {
+    group = "verification"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.sonicroute.core.CompatibilityEventLogCheckKt")
+}
+tasks.check { dependsOn(checkCompatibilityEventLog) }

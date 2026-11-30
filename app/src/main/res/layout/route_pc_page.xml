@@ -41,12 +41,6 @@
                 android:visibility="gone" />
 
             <Button
-                android:id="@+id/btn_lan_toggle"
-                style="@style/SonicRoute.Primary"
-                android:text="@string/action_lan_start"
-                android:visibility="gone" />
-
-            <Button
                 android:id="@+id/pc_wifi_settings"
                 style="@style/SonicRoute.Primary"
                 android:text="@string/pc_open_wifi"
@@ -57,6 +51,11 @@
                 style="@style/SonicRoute.Primary"
                 android:text="@string/pc_reconnect_steps"
                 android:visibility="gone" />
+
+            <Button
+                android:id="@+id/pc_receiver_option"
+                style="@style/SonicRoute.ActionButton"
+                android:text="@string/action_lan_start" />
 
             <Button
                 android:id="@+id/pc_close_pairing"
@@ -161,10 +160,6 @@
         <LinearLayout
             android:id="@+id/lan_peers_container"
             style="@style/SonicRoute.Column" />
-
-        <Button
-            android:id="@+id/pc_receiver_option"
-            style="@style/SonicRoute.ActionButton" />
 
         <Button
             android:id="@+id/pc_diagnostics_toggle"

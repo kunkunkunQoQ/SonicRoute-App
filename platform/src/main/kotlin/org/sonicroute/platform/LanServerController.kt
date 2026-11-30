@@ -11,6 +11,8 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Handler
 import android.os.Looper
 import org.sonicroute.core.AppCatalogSnapshot
+import org.sonicroute.core.LanListenerAddress
+import org.sonicroute.core.LanHandover
 import org.sonicroute.core.AudioOutputSink
 import org.sonicroute.core.AudioSinkNormalizer
 import org.sonicroute.core.OperationResult
@@ -96,6 +98,7 @@ class LanServerController(
     }
 
     private val peerStore = FileTrustedPeerStore(appContext)
+    private val listenerPreferences by lazy { appContext.getSharedPreferences("srap_listener", Context.MODE_PRIVATE) }
     private var pairingWindow = PairingWindowController()
 
     @Volatile private var identity: SrapServerIdentity? = null
@@ -105,12 +108,23 @@ class LanServerController(
     private var nsdRegistered = false
     private var nsdServiceName: String? = null
     private var lanCallback: ConnectivityManager.NetworkCallback? = null
+    private var defaultCallback: ConnectivityManager.NetworkCallback? = null
     private var bindingNetwork: Network? = null
     private var bindingIp: String? = null
     @Volatile private var bindingGeneration = 0L
-    private var pairingRequested = false
+    private var bindRetry: Runnable? = null
+    private var nsdRetry: Runnable? = null
+    private var pairingRequestExpiresAt = 0L
     private var advertisedEndpoint: Triple<Network?, Int, Boolean>? = null
-    private val activeLanNetworks = LinkedHashMap<Network, String?>()
+    private val activeLanNetworks = LinkedHashMap<Network, LanListenerAddress?>()
+    /** Absent until Android reports the caller's blocked status for this network. */
+    private val networkAllowed = mutableMapOf<Network, Boolean>()
+    private var listeningAddress: LanListenerAddress? = null
+    private var handoverPending = false
+    private val finishHandover = Runnable {
+        handoverPending = false
+        reconcileLan(allowHandover = false)
+    }
 
     private var state = LanServerState(trustedPeers = peerStore.listPeers())
     @Volatile private var closed = false
@@ -166,6 +180,9 @@ class LanServerController(
         override fun listAppCatalog(): AppCatalogSnapshot? = audioController.currentState().let {
             if (it.catalogState == LauncherCatalogState.READY) it.appCatalog else null
         }
+        override fun lookupAppCatalogEntry(packageName: String): org.sonicroute.core.AppCatalogEntry? =
+            audioController.currentState().appCatalog.entries.firstOrNull { it.packageName == packageName }
+                ?: resolvePackageAppEntry(appContext.packageManager, appContext.packageName, packageName)
         override fun appIconPng(entry: org.sonicroute.core.AppCatalogEntry): ByteArray? =
             catalogIconPng(appContext.packageManager, entry)
         override fun readSystemMediaVolume(): SystemVolumeSnapshot = audioController.currentState().volume
@@ -327,18 +344,21 @@ class LanServerController(
     fun stopPcAudio(session: String, request: String) = tlsServer?.stopPcAudio(session, request) == true
     fun hasTrustedSession(sessionId: String) = tlsServer?.hasTrustedSession(sessionId) == true
 
-    private fun currentDefaultLan(): Pair<Network, String>? {
+    @Suppress("DEPRECATION") // One snapshot on explicit receiver startup. Callbacks own subsequent changes.
+    private fun currentLan(): Pair<Network, LanListenerAddress>? {
         val cm = connectivityManager ?: return null
-        val network = cm.activeNetwork ?: return null
-        val caps = cm.getNetworkCapabilities(network) ?: return null
-        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
-            !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) return null
-        val ip = extractIpv4FromLinkProperties(cm.getLinkProperties(network)) ?: return null
-        return network to ip
+        val networks = listOfNotNull(cm.activeNetwork) + cm.allNetworks
+        for (network in networks.distinct()) {
+            val caps = cm.getNetworkCapabilities(network) ?: continue
+            if (networkAllowed[network] == false || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+                !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) continue
+            val address = listenerAddress(cm.getLinkProperties(network)) ?: continue
+            return network to address
+        }
+        return null
     }
 
-    fun probeLanAvailableNow(): Boolean = currentDefaultLan() != null || bindingIp != null
+    fun probeLanAvailableNow(): Boolean = bindingIp != null || currentLan() != null
 
     fun enableLan(openPairing: Boolean) {
         if (closed) return
@@ -354,18 +374,16 @@ class LanServerController(
             publish()
             return
         }
-        currentDefaultLan()?.let { (network, ip) ->
-            pairingRequested = openPairing
-            onLanNetworkUpdated(network, ip, removed = false)
-        } ?: run {
-            onLanAvailabilityChanged(false)
-            publish()
-        }
+        // The initial scan may include networks blocked for this UID. Only NetworkCallback
+        // permission and address reports may activate a listener or publish a pairing invite.
+        if (openPairing) openPairingWindow()
+        publish()
     }
 
     fun openPairingWindow() {
-        if (closed || !enabled || bindingIp == null) return
-        pairingRequested = true
+        if (closed || !enabled) return
+        pairingRequestExpiresAt = android.os.SystemClock.elapsedRealtime() + 10_000L
+        if (handoverPending || bindingIp == null || networkAllowed[bindingNetwork] != true) return
         if (tlsServer != null) publishListeningEndpoint()
         else if (state.lastError != null) {
             val network = bindingNetwork ?: return
@@ -375,7 +393,7 @@ class LanServerController(
     }
 
     fun closePairingWindow() {
-        pairingRequested = false
+        pairingRequestExpiresAt = 0
         main.removeCallbacks(pairingExpiryRunnable)
         val wasOpen = pairingWindow.isWindowOpen() || pairingWindow.currentPendingRequest() != null
         pairingWindow.closeWindow()
@@ -459,6 +477,7 @@ class LanServerController(
         pairingWindow.closeWindow()
         unregisterLanNetworkCallback()
         activeLanNetworks.clear()
+        networkAllowed.clear()
         teardownSocketAndNsdAsync()
         state = state.copy(
             enabled = false,
@@ -479,7 +498,10 @@ class LanServerController(
         publish()
     }
 
-    private fun bindServerAsync(network: Network, localIp: String) {
+    private fun bindServerAsync(network: Network, localIp: String, attempt: Int = 0) {
+        bindRetry?.let(main::removeCallbacks)
+        bindRetry = null
+        state = state.copy(lastError = null)
         val generation = ++bindingGeneration
         val window = PairingWindowController(onStateChanged = {
             main.post { if (generation == bindingGeneration) onPairingStateUpdated() }
@@ -487,10 +509,12 @@ class LanServerController(
         pairingWindow = window
         bindingNetwork = network
         bindingIp = localIp
+        listeningAddress = activeLanNetworks[network]
         worker.execute {
             if (generation != bindingGeneration) return@execute
             try {
                 val id = identity ?: AndroidKeystoreIdentity.getOrCreate().also { identity = it }
+                val preferredPort = (listenerPreferences.all["port"] as? Int)?.takeIf { it in 1024..65535 } ?: 0
                 val created = SrapTlsServer(
                     identity = id,
                     appVersion = appVersion,
@@ -508,6 +532,7 @@ class LanServerController(
                         }
                     },
                     bindAddress = InetAddress.getByName(localIp),
+                    requestedPort = preferredPort,
                     onActiveSessionsChanged = { _ ->
                         onAudioThread(Unit) {
                             if (generation == bindingGeneration) {
@@ -519,13 +544,14 @@ class LanServerController(
                         }
                     }
                 )
-                created.start()
+                val actualPort = created.start(fallbackIfPortInUse = true)
                 main.post {
                     if (generation != bindingGeneration || closed) {
                         // This instance was never installed. Its sockets still need closing.
                         closeDetachedServer(created)
                     } else {
                         tlsServer = created
+                        if (actualPort != preferredPort) listenerPreferences.edit().putInt("port", actualPort).apply()
                         publishListeningEndpoint()
                     }
                 }
@@ -533,6 +559,13 @@ class LanServerController(
                 main.post {
                     if (generation == bindingGeneration) {
                         state = state.copy(listening = false, lastError = "lan_bind_failed")
+                        RETRY_DELAYS_MS.getOrNull(attempt)?.let { delay ->
+                            bindRetry = Runnable {
+                                if (enabled && !closed && generation == bindingGeneration && tlsServer == null) {
+                                    bindServerAsync(network, localIp, attempt + 1)
+                                }
+                            }.also { main.postDelayed(it, delay) }
+                        }
                         publish()
                     }
                 }
@@ -544,8 +577,10 @@ class LanServerController(
         val server = tlsServer ?: return
         val ip = bindingIp ?: return
         val id = identity ?: return
-        if (pairingRequested) {
-            pairingRequested = false
+        val mayOpenPairing = pairingRequestExpiresAt > android.os.SystemClock.elapsedRealtime() &&
+            !handoverPending && networkAllowed[bindingNetwork] == true
+        pairingRequestExpiresAt = 0
+        if (mayOpenPairing) {
             pairingWindow.openWindow(id.fingerprintSha256Upper, ip, server.localPort,
                 ttlMs = PairingWindowController.DEFAULT_WINDOW_TTL_MS)
             main.removeCallbacks(pairingExpiryRunnable)
@@ -568,9 +603,14 @@ class LanServerController(
 
     private fun teardownSocketAndNsdAsync() {
         ++bindingGeneration
+        main.removeCallbacks(finishHandover)
+        handoverPending = false
+        bindRetry?.let(main::removeCallbacks)
+        bindRetry = null
         bindingIp = null
         bindingNetwork = null
-        pairingRequested = false
+        listeningAddress = null
+        pairingRequestExpiresAt = 0
         unregisterNsd()
         nsdInstanceToken = null
         val srv = tlsServer
@@ -596,17 +636,35 @@ class LanServerController(
         publish()
     }
 
-    private fun onLanNetworkUpdated(network: Network, ipv4: String?, removed: Boolean) {
+    private fun reconcileLan(allowHandover: Boolean = true) {
         if (closed || !enabled) return
-        if (removed) {
-            activeLanNetworks.remove(network)
-        } else {
-            activeLanNetworks[network] = ipv4
+        val eligible = activeLanNetworks.entries.filter { networkAllowed[it.key] == true && it.value != null }
+        val chosen = eligible.firstOrNull { it.key == bindingNetwork }
+            ?: eligible.firstOrNull { listeningAddress?.canKeepSocket(it.value) == true } ?: eligible.firstOrNull()
+        val handover = if (tlsServer == null) null else
+            listeningAddress?.handover(chosen?.value, networkAllowed[bindingNetwork] == false, allowHandover)
+        if (handover == LanHandover.WAIT) {
+            if (!handoverPending) {
+                closePairingWindow()
+                handoverPending = true
+                main.postDelayed(finishHandover, 750)
+            }
+            return
         }
-        val chosen = activeLanNetworks.entries.firstOrNull { it.key == bindingNetwork && it.value != null }
-            ?: activeLanNetworks.entries.firstOrNull { it.value != null }
-        if (chosen?.key == bindingNetwork && chosen?.value == bindingIp) return
-        val shouldPair = bindingNetwork == null && pairingRequested
+        val requestedDuringHandover = if (handoverPending) pairingRequestExpiresAt else 0L
+        if (handoverPending) { main.removeCallbacks(finishHandover); handoverPending = false }
+        if (chosen?.key == bindingNetwork && chosen?.value == listeningAddress) {
+            if (chosen != null && requestedDuringHandover != 0L) publishListeningEndpoint()
+            return
+        }
+        if (chosen != null && handover == LanHandover.KEEP) {
+            bindingNetwork = chosen.key
+            closePairingWindow()
+            pairingRequestExpiresAt = requestedDuringHandover
+            if (requestedDuringHandover != 0L) publishListeningEndpoint() else updateNsdAdvertisement()
+            return
+        }
+        val initialRequestDeadline = if (bindingNetwork == null) pairingRequestExpiresAt else 0L
         closePairingWindow()
         teardownSocketAndNsdAsync()
         state = state.copy(listening = false, waitingForLan = chosen == null, port = 0, localIp = null,
@@ -617,8 +675,8 @@ class LanServerController(
         onLanAvailabilityChanged(chosen != null)
         publish()
         if (chosen != null) {
-            pairingRequested = shouldPair
-            bindServerAsync(chosen.key, requireNotNull(chosen.value))
+            pairingRequestExpiresAt = initialRequestDeadline
+            bindServerAsync(chosen.key, requireNotNull(chosen.value).ipv4)
         }
     }
 
@@ -632,26 +690,54 @@ class LanServerController(
             .build()
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                if (lanCallback === this) onLanNetworkUpdated(network, extractIpv4FromLinkProperties(linkProperties), false)
+                if (lanCallback !== this) return
+                activeLanNetworks[network] = listenerAddress(linkProperties)
+                reconcileLan()
+            }
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                if (lanCallback !== this) return
+                val allowed = !blocked
+                if (networkAllowed.put(network, allowed) != allowed) reconcileLan()
             }
             override fun onLost(network: Network) {
-                if (lanCallback === this) onLanNetworkUpdated(network, null, true)
+                if (lanCallback !== this) return
+                activeLanNetworks.remove(network)
+                networkAllowed.remove(network)
+                reconcileLan()
             }
         }
         return runCatching {
             cm.registerNetworkCallback(request, callback, main)
             lanCallback = callback
+            val routes = object : ConnectivityManager.NetworkCallback() {
+                private var last = cm.activeNetwork
+
+                override fun onAvailable(network: Network) {
+                    if (defaultCallback !== this || network == last) return
+                    last = network
+                    if (!handoverPending && tlsServer != null && networkAllowed[bindingNetwork] == true) {
+                        advertisedEndpoint = null
+                        updateNsdAdvertisement()
+                    }
+                }
+                override fun onLost(network: Network) {
+                    if (defaultCallback === this && last == network) last = null
+                }
+            }
+            runCatching { cm.registerDefaultNetworkCallback(routes, main) }.onSuccess { defaultCallback = routes }
             true
         }.getOrDefault(false)
     }
 
     private fun unregisterLanNetworkCallback() {
+        defaultCallback?.let { runCatching { connectivityManager?.unregisterNetworkCallback(it) } }
+        defaultCallback = null
         val callback = lanCallback ?: return
         lanCallback = null
         runCatching { connectivityManager?.unregisterNetworkCallback(callback) }
     }
 
-    private fun updateNsdAdvertisement() {
+    private fun updateNsdAdvertisement(attempt: Int = 0) {
         val mgr = nsdManager ?: return
         val port = tlsServer?.localPort ?: 0
         if (!enabled || !state.listening || state.waitingForLan || port !in 1..65535) {
@@ -681,7 +767,8 @@ class LanServerController(
                     if (!closed && nsdListener === this) {
                         nsdRegistered = true
                         nsdServiceName = serviceInfo?.serviceName ?: svcName
-                        state = state.copy(nsdRegistered = true, nsdServiceName = nsdServiceName)
+                        state = state.copy(nsdRegistered = true, nsdServiceName = nsdServiceName,
+                            lastError = state.lastError?.takeUnless { it.startsWith("nsd_") })
                         publish()
                     }
                 }
@@ -690,10 +777,7 @@ class LanServerController(
             override fun onRegistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
                 main.post {
                     if (!closed && nsdListener === this) {
-                        nsdRegistered = false
-                        advertisedEndpoint = null
-                        state = state.copy(nsdRegistered = false, lastError = "nsd_reg_failed:$errorCode")
-                        publish()
+                        registrationFailed("nsd_reg_failed:$errorCode", attempt)
                     }
                 }
             }
@@ -703,13 +787,29 @@ class LanServerController(
         }
         nsdListener = listener
         runCatching { mgr.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }.onFailure {
-            nsdListener = null
-            advertisedEndpoint = null
-            state = state.copy(nsdRegistered = false, nsdServiceName = null, lastError = "nsd_registration_failed")
+            registrationFailed("nsd_registration_failed", attempt)
         }
     }
 
+    private fun registrationFailed(reason: String, attempt: Int) {
+        nsdListener = null
+        advertisedEndpoint = null
+        nsdRegistered = false
+        nsdServiceName = null
+        state = state.copy(nsdRegistered = false, nsdServiceName = null, lastError = reason)
+        val generation = bindingGeneration
+        RETRY_DELAYS_MS.getOrNull(attempt)?.let { delay ->
+            nsdRetry = Runnable {
+                if (enabled && !closed && generation == bindingGeneration && nsdListener == null)
+                    updateNsdAdvertisement(attempt + 1)
+            }.also { main.postDelayed(it, delay) }
+        }
+        publish()
+    }
+
     private fun unregisterNsd() {
+        nsdRetry?.let(main::removeCallbacks)
+        nsdRetry = null
         advertisedEndpoint = null
         val listener = nsdListener ?: return
         nsdListener = null
@@ -718,12 +818,12 @@ class LanServerController(
         runCatching { nsdManager?.unregisterService(listener) }
     }
 
-    private fun extractIpv4FromLinkProperties(lp: LinkProperties?): String? {
+    private fun listenerAddress(lp: LinkProperties?): LanListenerAddress? {
         if (lp == null) return null
         for (la in lp.linkAddresses) {
             val addr = la.address
             if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                return addr.hostAddress
+                return addr.hostAddress?.let { LanListenerAddress(it, lp.interfaceName) }
             }
         }
         return null
@@ -747,5 +847,6 @@ class LanServerController(
 
     private companion object {
         const val NSD_SERVICE_TYPE = "_sonicroute._tcp."
+        val RETRY_DELAYS_MS = longArrayOf(1_000, 3_000, 9_000)
     }
 }

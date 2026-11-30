@@ -172,7 +172,11 @@ class PermissionSession(
         internal fun baselineCapabilities(backend: Backend): Map<Capability, CapabilityEntry> {
             val isStandard = backend == Backend.STANDARD
             return mapOf(
-                Capability.ADB_ALIAS to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "paired_profile"),
+                Capability.FORGET_SELF to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "current_peer"),
+                Capability.ADB_ALIAS to CapabilityEntry(
+                    CapabilityStatus.AVAILABLE, scope = "paired_profile",
+                    limits = mapOf("appUid" to Process.myUid().toString())
+                ),
                 Capability.AUDIO_DEVICES to CapabilityEntry(
                     CapabilityStatus.AVAILABLE,
                     reason = "public_audio_manager",

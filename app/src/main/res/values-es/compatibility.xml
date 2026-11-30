@@ -1,4 +1,5 @@
 <resources>
+    <string name="about_compatibility_report">Informe de compatibilidad</string>
     <string name="about_export_compatibility">Exportar registro de compatibilidad</string>
     <string name="about_compatibility_saved">Registro de compatibilidad guardado</string>
     <string name="about_compatibility_failed">No se pudo guardar el registro de compatibilidad</string>

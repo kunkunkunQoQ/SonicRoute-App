@@ -43,7 +43,6 @@ internal class ComputerPage(
     init {
         button(R.id.btn_lan_pair).setOnClickListener { pair() }
         button(R.id.pc_pair_new).setOnClickListener { pair() }
-        button(R.id.btn_lan_toggle).setOnClickListener { toggleReceiver() }
         button(R.id.pc_receiver_option).setOnClickListener { toggleReceiver() }
         button(R.id.pc_close_pairing).setOnClickListener { runtime.closePairingWindow() }
         button(R.id.pc_wifi_settings).setOnClickListener {
@@ -68,9 +67,8 @@ internal class ComputerPage(
         val pending = state.pendingPairing != null || state.approvedNearbyPairing != null || state.aliasBinding != null
         renderConsent(snap, pending)
         val online = state.connectedPeers.distinctBy { it.fingerprintSha256 }
-        show(R.id.pc_connection_summary, !pending)
         show(R.id.pc_sharing_actions, online.isNotEmpty() || snap.screenSharing != null || snap.playbackSharing != null)
-        if (!pending) renderSummary(snap, online)
+        renderSummary(snap, online, pending)
 
         val peerCount = state.trustedPeers.size
         val managementLabel = if (peerCount == 0) activity.getString(R.string.pc_connection_options)
@@ -79,15 +77,14 @@ internal class ComputerPage(
         if (management.expanded) renderManagement(snap)
     }
 
-    private fun renderSummary(snap: SonicRouteRuntimeSnapshot, online: List<TrustedPeer>) {
+    private fun renderSummary(snap: SonicRouteRuntimeSnapshot, online: List<TrustedPeer>, pending: Boolean) {
         val state = snap.lan
         val enabled = snap.lifecycle.lanEnabled
         val hasPeers = state.trustedPeers.isNotEmpty()
-        val invite = state.activeInvite != null
-        val idle = !invite && online.isEmpty()
+        val invite = !pending && state.activeInvite != null
+        val idle = !pending && !invite && online.isEmpty()
         val receiverProblem = enabled && !state.listening && state.lastError != null
         val waitingForNetwork = snap.lifecycle.phase == LanServicePhase.WAITING_FOR_LAN
-        val receiverAction = idle && ((!enabled && hasPeers) || receiverProblem)
         val pairAction = idle && !hasPeers && (!enabled || state.listening)
         val wifiAction = idle && waitingForNetwork && !receiverProblem
         val reconnectHelp = idle && state.listening && hasPeers
@@ -120,6 +117,7 @@ internal class ComputerPage(
             receiverProblem -> issue
             else -> activity.getString(R.string.pc_state_err, normal, issue)
         }
+        show(R.id.lan_status, !pending)
         setText(R.id.lan_status, status)
         show(R.id.pc_pairing_help, invite || pairAction)
         if (invite) {
@@ -128,12 +126,10 @@ internal class ComputerPage(
                 else activity.getString(R.string.pc_discovery_named, name))
         } else if (pairAction) setText(R.id.pc_pairing_help, activity.getString(R.string.pc_unpaired))
         show(R.id.pc_close_pairing, invite)
-        setText(R.id.btn_lan_toggle, activity.getString(if (enabled) R.string.action_lan_stop else R.string.action_lan_start))
-        show(R.id.btn_lan_toggle, receiverAction)
+        setText(R.id.pc_receiver_option, activity.getString(if (enabled) R.string.action_lan_stop else R.string.action_lan_start))
         show(R.id.btn_lan_pair, pairAction)
         show(R.id.pc_wifi_settings, wifiAction)
         show(R.id.pc_reconnect_help, reconnectHelp)
-        show(R.id.pc_connection_actions, invite || pairAction || receiverAction || wifiAction || reconnectHelp)
     }
 
     private fun pair() {
@@ -216,10 +212,6 @@ internal class ComputerPage(
         val enabled = snap.lifecycle.lanEnabled
         show(R.id.pc_pair_new, state.trustedPeers.isNotEmpty() && state.activeInvite == null && state.pendingPairing == null &&
             (!enabled || state.listening))
-        val receiverAlreadyShown = activity.findViewById<View>(R.id.pc_connection_summary).visibility == View.VISIBLE &&
-            button(R.id.btn_lan_toggle).visibility == View.VISIBLE
-        show(R.id.pc_receiver_option, !receiverAlreadyShown)
-        setText(R.id.pc_receiver_option, activity.getString(if (enabled) R.string.action_lan_stop else R.string.action_lan_start))
         renderPeers(state)
         if (diagnostics.expanded) renderDiagnostics(snap)
     }

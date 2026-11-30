@@ -26,9 +26,10 @@ class SrapPeerFileStore(directory: File) : TrustedPeerRegistry {
     }
 
     @Synchronized
-    override fun removePeer(fingerprintSha256: String): Boolean {
+    override fun removePeer(fingerprintSha256: String, expectedPairedAtMs: Long?): Boolean {
         val key = fingerprintSha256.uppercase(Locale.ROOT)
-        if (key !in peers) return false
+        val current = peers[key] ?: return false
+        if (expectedPairedAtMs != null && current.pairedAtMs != expectedPairedAtMs) return false
         commit(peers - key)
         return true
     }

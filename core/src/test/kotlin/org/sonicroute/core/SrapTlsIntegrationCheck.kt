@@ -31,6 +31,7 @@ fun main(args: Array<String>) {
     val androidId = createEcIdentity("CN=SonicRoute Android Test")
     val winId = createEcIdentity("CN=SonicRoute Windows Test")
     val rogueId = createEcIdentity("CN=Rogue Peer")
+    checkListenerPortRecovery(androidId)
 
     val bridge = TestOperationBridge()
     val registry = InMemoryTrustedPeerRegistry()
@@ -331,6 +332,21 @@ fun main(args: Array<String>) {
                 bridge.catalogReady = true
                 val apps = sendRequest(sock, sid, "catalog.list", rev, StrictJson.obj()).body["result"] as JsonObject
                 check(((apps["apps"] as JsonArray).items.single() as JsonObject)["appKey"] == StrictJson.str("com.example.music"))
+                val iconRes = sendRequest(sock, sid, "catalog.icon", rev, StrictJson.obj("appKey" to StrictJson.str("com.example.music")))
+                check((iconRes.body["status"] as JsonString).value == "done")
+                val iconResult = iconRes.body["result"] as JsonObject
+                check(iconResult["appKey"] == StrictJson.str("com.example.music") && iconResult["label"] == StrictJson.str("Music") &&
+                    iconResult["format"] == StrictJson.str("png48-v1") && (iconResult["png"] as JsonString).value.isNotEmpty())
+                val directIcon = sendRequest(sock, sid, "catalog.icon", rev, StrictJson.obj("appKey" to StrictJson.str("com.example.service")))
+                check((directIcon.body["status"] as JsonString).value == "done" &&
+                    (directIcon.body["result"] as JsonObject)["label"] == StrictJson.str("Background Player"))
+                val sanitizedIcon = sendRequest(sock, sid, "catalog.icon", rev, StrictJson.obj("appKey" to StrictJson.str("com.example.control")))
+                val sanitizedLabel = ((sanitizedIcon.body["result"] as JsonObject)["label"] as JsonString).value
+                check(sanitizedLabel == "Line One Two" && sanitizedLabel.none { Character.isISOControl(it) })
+                check(sanitizeWireLabel("A\uD83D\uDE03", 2) == "A" && sanitizeWireLabel("A\uD83D\uDE03", 3) == "A\uD83D\uDE03")
+                check(sanitizeWireLabel("A\uD800B", 128) == "A B" && sanitizeWireLabel("\t\n", 256) == null)
+                val missingIcon = sendRequest(sock, sid, "catalog.icon", rev, StrictJson.obj("appKey" to StrictJson.str("com.example.hidden")))
+                check(missingIcon.body["error"] == StrictJson.str("target_unavailable"))
 
                 // volume.set system_media -> real readback & idempotency dedup
                 val beforeWrites = bridge.systemVolumeWriteCount.get()
@@ -532,6 +548,31 @@ fun main(args: Array<String>) {
     println("PASS SRAP v1.0 TLS 1.3/1.2 pairing, mTLS, dispatch, capability sync, revocation & cleanup checks")
 }
 
+private fun checkListenerPortRecovery(identity: SrapServerIdentity) {
+    val loopback = InetAddress.getLoopbackAddress()
+    fun receiver(port: Int) = SrapTlsServer(identity, "port-check", InMemoryTrustedPeerRegistry(),
+        PairingWindowController(), TestOperationBridge(), loopback, requestedPort = port)
+    val saved = receiver(0).use { it.start(fallbackIfPortInUse = true) }
+    check(saved in 1024..65535)
+    receiver(saved).use { check(it.start(fallbackIfPortInUse = true) == saved) }
+    java.net.ServerSocket().use { occupied ->
+        occupied.reuseAddress = false
+        occupied.bind(java.net.InetSocketAddress(loopback, 0))
+        receiver(occupied.localPort).use { candidate ->
+            check(runCatching { candidate.start() }.exceptionOrNull() is java.net.BindException)
+            val replacement = candidate.start(fallbackIfPortInUse = true)
+            check(replacement in 1024..65535 && replacement != occupied.localPort)
+            openTlsClient(replacement, null, identity.fingerprintSha256Upper).use { socket ->
+                socket.startHandshake()
+                sendHello(socket)
+                check(readControl(socket).type == "hello")
+                check(SrapCodec.requiredText(readControl(socket).body, "error") == "not_paired")
+            }
+        }
+    }
+    println("PASS receiver port allocated, reused after stop and moved on conflict; replacement still requires pairing")
+}
+
 internal fun createEcIdentity(cn: String): SrapServerIdentity {
     val kpg = KeyPairGenerator.getInstance("EC")
     kpg.initialize(ECGenParameterSpec("secp256r1"))
@@ -604,6 +645,7 @@ private fun uuid(): String = UUID.randomUUID().toString().lowercase()
 internal class TestOperationBridge : SrapOperationBridge {
     private val permState = PermissionState(10440) {
         mapOf(
+            Capability.FORGET_SELF to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "current_peer"),
             Capability.ADB_ALIAS to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "paired_profile"),
             Capability.PROMPT_SHARING to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "local_confirmation"),
             Capability.AUDIO_DEVICES to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "local_outputs"),
@@ -664,6 +706,13 @@ internal class TestOperationBridge : SrapOperationBridge {
         "launcher_intents",
         listOf(AppCatalogEntry("com.example.music", "Music", 10258))
     )
+    override fun lookupAppCatalogEntry(packageName: String): AppCatalogEntry? = when (packageName) {
+        "com.example.service" -> AppCatalogEntry(packageName, "Background Player", 10259)
+        "com.example.control" -> AppCatalogEntry(packageName, "  Line\nOne\t\rTwo  ", 10260)
+        else -> null
+    }
+    override fun appIconPng(entry: AppCatalogEntry): ByteArray? =
+        if (entry.packageName in setOf("com.example.music", "com.example.service", "com.example.control")) ByteArray(32) { 1 } else null
 
     override fun readSystemMediaVolume(): SystemVolumeSnapshot = SystemVolumeSnapshot(
         streamIndex = sysVolumePercent,

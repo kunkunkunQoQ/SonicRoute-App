@@ -127,11 +127,13 @@ private fun checkPermissionState() {
     check(state.activate(shell))
     val activated = state.snapshot()
     check(activated.generation == initial.generation + 1)
+    check(activated.capabilityRevision == initial.capabilityRevision + 1)
     check(state.activate(shell) && state.snapshot() == activated)
 
     state.observe(shell, BackendReading(BackendStatus.LOST))
     val lost = state.snapshot()
     check(lost.active == Backend.STANDARD && lost.generation == activated.generation + 1)
+    check(lost.capabilityRevision == activated.capabilityRevision + 1)
     check(activated.backends.getValue(shell).status == BackendStatus.READY)
     state.observe(shell, BackendReading(BackendStatus.READY, 2000))
     check(state.snapshot().active == Backend.STANDARD)

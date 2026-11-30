@@ -4,10 +4,23 @@ fun main() {
     checkDefaultOffAndZeroIdleResources()
     checkBackgroundAndLockScreenPersistence()
     checkWifiToCellularToWifiRecovery()
+    checkLanHandover()
     checkExplicitStopForbidsAutoRestore()
     checkProcessReclaimSafeDegradation()
     checkLocalOutputForegroundService()
     println("PASS ConnectionLifecycle 4-layer separation & power-gating checks")
+}
+
+private fun checkLanHandover() {
+    val bound = LanListenerAddress("192.168.1.12", "wlan0")
+    check(bound.handover(bound.copy(), false, true) == LanHandover.KEEP)
+    check(bound.handover(null, false, true) == LanHandover.WAIT)
+    check(bound.handover(null, false, false) == LanHandover.REBIND)
+    check(bound.handover(null, true, true) == LanHandover.REBIND)
+    check(bound.handover(bound, true, true) == LanHandover.REBIND)
+    check(bound.handover(bound.copy(interfaceName = "wlan1"), false, true) == LanHandover.REBIND)
+    check(bound.handover(bound.copy(ipv4 = "192.168.1.13"), false, true) == LanHandover.REBIND)
+    check(!LanListenerAddress(bound.ipv4, null).canKeepSocket(LanListenerAddress(bound.ipv4, null)))
 }
 
 private fun checkLocalOutputForegroundService() {

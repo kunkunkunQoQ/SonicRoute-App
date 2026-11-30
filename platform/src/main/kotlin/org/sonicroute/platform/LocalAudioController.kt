@@ -1,5 +1,7 @@
 package org.sonicroute.platform
 
+import org.sonicroute.core.CompatibilityEventLog
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -193,6 +195,7 @@ class LocalAudioController(
             refreshAll()
         } else {
             detachSystemObservers()
+            clearCatalogIconCache()
         }
     }
 
@@ -374,7 +377,7 @@ class LocalAudioController(
             publishLocalCapabilities()
             if (updated.streamIndex == targetIndex) OperationResult.Done(updated)
             else {
-                CompatibilityEvents.record(CompatibilityEvents.Feature.VOLUME, CompatibilityEvents.Result.READBACK_MISMATCH)
+                compatibilityEvents.record(CompatibilityEventLog.Feature.VOLUME, CompatibilityEventLog.Result.READBACK_MISMATCH)
                 OperationResult.Failure(ProtocolError.IO_FAILURE, "volume_readback_mismatch")
             }
         } catch (_: SecurityException) {
@@ -383,10 +386,10 @@ class LocalAudioController(
             state = state.copy(volume = updated)
             publish()
             publishLocalCapabilities()
-            CompatibilityEvents.record(CompatibilityEvents.Feature.VOLUME, CompatibilityEvents.Result.DENIED)
+            compatibilityEvents.record(CompatibilityEventLog.Feature.VOLUME, CompatibilityEventLog.Result.DENIED)
             OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED, "dnd_policy_restriction")
         } catch (_: RuntimeException) {
-            CompatibilityEvents.record(CompatibilityEvents.Feature.VOLUME, CompatibilityEvents.Result.UNAVAILABLE)
+            compatibilityEvents.record(CompatibilityEventLog.Feature.VOLUME, CompatibilityEventLog.Result.UNAVAILABLE)
             OperationResult.Failure(ProtocolError.IO_FAILURE, "system_volume_unavailable")
         }
     }
@@ -580,7 +583,7 @@ class LocalAudioController(
 
     private fun refreshSystemVolume() {
         val current = runCatching { readSystemVolume(dndRestricted = state.volume.dndRestricted) }.getOrElse {
-            CompatibilityEvents.record(CompatibilityEvents.Feature.VOLUME, CompatibilityEvents.Result.UNAVAILABLE)
+            compatibilityEvents.record(CompatibilityEventLog.Feature.VOLUME, CompatibilityEventLog.Result.UNAVAILABLE)
             return
         }
         state = state.copy(volume = current)
@@ -718,6 +721,7 @@ class LocalAudioController(
 
     private fun invalidateCatalog(names: Set<String>) {
         catalogRevision++
+        invalidateCatalogIcons(names)
         state = state.copy(installedAppsRevision = state.installedAppsRevision + 1)
         publish()
         catalogNeedsScan = true
@@ -833,7 +837,8 @@ class LocalAudioController(
                         LauncherCatalogState.FAILED -> "catalog_unavailable"
                         else -> "catalog_loading"
                     },
-                    scope = "launcher_intents"
+                    scope = "launcher_intents",
+                    limits = if (state.catalogState == LauncherCatalogState.READY) mapOf("rev" to catalogRevision.toString()) else emptyMap()
                 )
             )
         )
@@ -846,6 +851,7 @@ class LocalAudioController(
     override fun close() {
         if (closed) return
         closed = true
+        clearCatalogIconCache()
         updateDeviceCallback()
         player.close()
         localPlayer.close()

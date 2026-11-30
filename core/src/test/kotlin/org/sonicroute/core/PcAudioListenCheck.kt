@@ -162,6 +162,11 @@ internal fun checkPcAudioListening(requestVector: BusinessVector) {
             check(server.pcListeningState().selection?.phase == PcListenPhase.WAITING)
             input.written(packet)
             check(server.pcListeningState().selection?.phase == PcListenPhase.PLAYING)
+            // Delayed notification from before this grant must not stop the current stream.
+            server.broadcastCapabilities(original)
+            server.broadcastCapabilities(permission.updateAndGet { it.copy(capabilityRevision = it.capabilityRevision + 1) })
+            a.nextCaps(); b.nextCaps()
+            check(a.grant == token && server.pcListeningState().selection?.phase == PcListenPhase.PLAYING)
             check(server.pcListeningState().selection?.request == token)
             check(server.stopPcAudio(a.session, token))
             a.pcm(3, 2, 1) // Already authorized in flight; it cannot end the mTLS connection.
@@ -215,6 +220,26 @@ internal fun checkPcAudioListening(requestVector: BusinessVector) {
             check(server.stopPcAudio(pc.session, request))
             pc.nextCaps()
             check(pc.grant == null)
+            connect(second).use { other ->
+                check(pc.caps.entries[Capability.FORGET_SELF]?.status == CapabilityStatus.AVAILABLE)
+                pc.command("trust.forgetSelf", StrictJson.obj("peer" to StrictJson.str(second.fingerprintSha256Upper)), "error")
+                check(peers.findByFingerprint(first.fingerprintSha256Upper) != null)
+                connect(first).use { overlapping ->
+                    check(server.activeAuthenticatedPeers().size == 2)
+                    check(server.uniqueSessionForPeer(first.fingerprintSha256Upper) == null)
+                    val result = pc.command("trust.forgetSelf", StrictJson.obj())
+                    check(result["result"] == StrictJson.obj("forgotten" to StrictJson.bool(true)))
+                    check(!server.hasTrustedSession(overlapping.session))
+                }
+                check(peers.findByFingerprint(first.fingerprintSha256Upper) == null)
+                other.command("audio.devices.list", StrictJson.obj())
+                openTlsClient(port, first, android.fingerprintSha256Upper).use { rejected ->
+                    SrapCodec.writeFrame(rejected.outputStream, SrapCodec.encodeControl(
+                        SrapControlEnvelope("hello", SrapCodec.encodeHello())))
+                    check(readControl(rejected).type == "hello")
+                    check(SrapCodec.requiredText(readControl(rejected).body, "error") == "not_paired")
+                }
+            }
         }
     }
     check(server.pcListeningState() == PcListeningState())

@@ -13,6 +13,7 @@ internal fun checkPeerNotices() {
     val slow = peer()
     slow.capabilitiesChanged(snapshot(1))
     slow.mediaChanged(); slow.mediaChanged(); slow.capabilitiesChanged(snapshot(2))
+    repeat(32) { slow.capabilitiesChanged(snapshot(2)); slow.capabilitiesChanged(snapshot(1)) }
     check(scheduled.size == 1 && observed.isEmpty())
     val other = peer()
     other.capabilitiesChanged(snapshot(90))

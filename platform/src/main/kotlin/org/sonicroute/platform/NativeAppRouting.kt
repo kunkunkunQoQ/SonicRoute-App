@@ -1,5 +1,7 @@
 package org.sonicroute.platform
 
+import org.sonicroute.core.CompatibilityEventLog
+
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -372,15 +374,15 @@ internal class NativeAppRouting(private val context: Context, private val change
     }
 
     private fun update(next: NativeAppRoutingState) {
-        if (next.phase != state.phase) {
+        if (compatibilityEvents.enabled && next.phase != state.phase) {
             val result = when (next.phase) {
-                "verified", "copy_verified" -> CompatibilityEvents.Result.STARTED
-                "error" -> if (next.reason == "platform_routing_permission_denied") CompatibilityEvents.Result.DENIED
-                    else CompatibilityEvents.Result.UNAVAILABLE
-                "released" -> CompatibilityEvents.Result.STOPPED
+                "verified", "copy_verified" -> CompatibilityEventLog.Result.STARTED
+                "error" -> if (next.reason == "platform_routing_permission_denied") CompatibilityEventLog.Result.DENIED
+                    else CompatibilityEventLog.Result.UNAVAILABLE
+                "released" -> CompatibilityEventLog.Result.STOPPED
                 else -> null
             }
-            if (result != null) CompatibilityEvents.record(CompatibilityEvents.Feature.ROUTE, result)
+            if (result != null) compatibilityEvents.record(CompatibilityEventLog.Feature.ROUTE, result)
         }
         state = next
         changed()

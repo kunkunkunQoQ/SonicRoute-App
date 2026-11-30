@@ -15,6 +15,7 @@ enum class BackendStatus {
 data class BackendReading(val status: BackendStatus, val uid: Int? = null)
 
 enum class Capability(val wireId: String) {
+    FORGET_SELF("trust.forgetSelf"),
     ADB_ALIAS("identity.alias.adb"),
     APP_CATALOG("catalog.apps"),
     MEDIA_CONTROL("media.control"),
@@ -273,14 +274,8 @@ class PermissionState(
     private fun resetCapabilitiesFor(backend: Backend, bumpRevision: Boolean) {
         val next = defaultCapabilityEntries.toMutableMap()
         next.putAll(baselineCapabilities(backend))
-        var changed = false
-        for (capability in Capability.entries) {
-            val target = next.getValue(capability)
-            if (capabilityEntries[capability] != target) {
-                capabilityEntries[capability] = target
-                changed = true
-            }
-        }
-        if (bumpRevision && changed) capabilityRevision++
+        capabilityEntries.putAll(next)
+        // A different authority invalidates leases even when its advertised operations match.
+        if (bumpRevision) capabilityRevision++
     }
 }

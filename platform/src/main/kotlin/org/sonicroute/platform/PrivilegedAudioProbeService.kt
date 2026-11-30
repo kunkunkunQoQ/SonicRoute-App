@@ -303,6 +303,8 @@ class PrivilegedAudioProbeService : IPrivilegedAudioProbe.Stub {
             if (Build.VERSION.SDK_INT >= 31) {
                 runCatching { builder.setContext(context) }
             }
+            // This probe reports a denied build in the catch below under its actual service UID.
+            @android.annotation.SuppressLint("MissingPermission")
             val built = builder.build()
             rec = built
             if (built.state == AudioRecord.STATE_INITIALIZED) "initialized" else "state_${built.state}"

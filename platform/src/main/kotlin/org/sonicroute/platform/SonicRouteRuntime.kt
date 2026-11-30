@@ -72,6 +72,19 @@ data class SonicRouteRuntimeSnapshot(
 class SonicRouteRuntime private constructor(context: Context) {
 
     private val appContext = context.applicationContext
+    private val compatibilitySettings = appContext.getSharedPreferences("compatibility", Context.MODE_PRIVATE)
+    init {
+        compatibilityEvents.setEnabled(compatibilitySettings.getBoolean("report_enabled", false))
+    }
+
+    var compatibilityReportingEnabled: Boolean
+        get() = compatibilityEvents.enabled
+        set(value) {
+            if (value == compatibilityEvents.enabled) return
+            compatibilityEvents.setEnabled(value)
+            compatibilitySettings.edit().putBoolean("report_enabled", value).apply()
+        }
+
     private val main = Handler(Looper.getMainLooper())
     private val stateFile = File(appContext.filesDir, "lan_runtime_state.json")
     private val listeners = CopyOnWriteArraySet<(SonicRouteRuntimeSnapshot) -> Unit>()
@@ -126,14 +139,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         context = appContext,
         onAudioScopeResolved = { session, peer, token, scope ->
             if (lanController.uniqueSessionForPeer(peer) != session || !lanController.hasTrustedSession(session)) return@SharedScreenProjection
-            val target = when (scope) {
-                is ProjectionScopeReader.Scope.SingleApp -> {
-                    val pkg = runCatching { appContext.packageManager.getPackagesForUid(scope.uid)?.singleOrNull() }.getOrNull()
-                    pkg?.let { sharedCapture.source(it, scope.uid) }
-                }
-                ProjectionScopeReader.Scope.WholeDevice, ProjectionScopeReader.Scope.Unknown -> null
-            }
-            sharedCapture.attachToSharedProjection(peer, session, token, target)
+            sharedCapture.attachToSharedProjection(peer, session, token, scope)
         },
         onProjectionStopped = { token -> sharedCapture.stopIfBorrowed(token) }
     ) {
@@ -504,7 +510,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         writePersistedActiveFlag(active = true, reason = "user_started")
 
         if (!ensureForegroundService()) return
-        lanController.enableLan(openPairing = openPairing)
+        lanController.enableLan(openPairing = openPairing && lifecycleMachine.snapshot().uiAttached)
         reconcileResources()
         publish()
     }
@@ -619,8 +625,7 @@ class SonicRouteRuntime private constructor(context: Context) {
                 val current = permissionSession?.currentSnapshot() ?: lastPermissionSnapshot
                 if (current.generation == report.generation) {
                     lastFeasibilityReport = report
-                    // The launcher directory becomes available only after its current snapshot is ready.
-                    permissionSession?.updateCapabilities(report.generation, capUpdates - Capability.APP_CATALOG)
+                    permissionSession?.updateCapabilities(report.generation, capUpdates)
                     publish()
                 }
             }
@@ -798,7 +803,7 @@ class SonicRouteRuntime private constructor(context: Context) {
             for (capability in Capability.entries)
                 appendLine("${capability.wireId}=${snapshot.permissions.entry(capability).status.wireId}")
             appendLine("lan=${snapshot.lifecycle.phase.name}")
-            CompatibilityEvents.appendTo(this)
+            compatibilityEvents.appendTo(this)
         }
     }
 

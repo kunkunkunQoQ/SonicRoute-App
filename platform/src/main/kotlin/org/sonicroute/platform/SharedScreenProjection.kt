@@ -1,5 +1,7 @@
 package org.sonicroute.platform
 
+import org.sonicroute.core.CompatibilityEventLog
+
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -202,11 +204,11 @@ private class ScreenEncoder(context: Context, private val token: MediaProjection
                 existing.surface = surface
             }
             size = next
-            CompatibilityEvents.record(CompatibilityEvents.Feature.SCREEN,
-                if (existing == null) CompatibilityEvents.Result.STARTED else CompatibilityEvents.Result.RESIZED)
+            compatibilityEvents.record(CompatibilityEventLog.Feature.SCREEN,
+                if (existing == null) CompatibilityEventLog.Result.STARTED else CompatibilityEventLog.Result.RESIZED)
         } catch (error: Exception) {
-            CompatibilityEvents.record(CompatibilityEvents.Feature.SCREEN,
-                if (error is SecurityException) CompatibilityEvents.Result.DENIED else CompatibilityEvents.Result.UNAVAILABLE)
+            compatibilityEvents.record(CompatibilityEventLog.Feature.SCREEN,
+                if (error is SecurityException) CompatibilityEventLog.Result.DENIED else CompatibilityEventLog.Result.UNAVAILABLE)
             frames.close()
         }
     }

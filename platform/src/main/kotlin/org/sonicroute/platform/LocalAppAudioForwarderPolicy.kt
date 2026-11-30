@@ -63,7 +63,9 @@ internal class LocalAppAudioPolicy private constructor(
         if (min <= 0) throw AppRouteDenied("capture_policy_unavailable")
         val builder = AudioRecord.Builder().setAudioFormat(input).setBufferSizeInBytes(min)
         builder.javaClass.getMethod("setAudioAttributes", AudioAttributes::class.java).invoke(builder, attrs.build())
-        shellAudioContext(ctx)?.let { builder.setContext(it) }
+        if (Build.VERSION.SDK_INT >= 31) shellAudioContext(ctx)?.let { builder.setContext(it) }
+        // The privileged caller translates SecurityException from this operation into a denied route.
+        @android.annotation.SuppressLint("MissingPermission")
         val scoped = builder.build()
         try {
             if (scoped.state != AudioRecord.STATE_INITIALIZED || !scoped.setPreferredDevice(port))

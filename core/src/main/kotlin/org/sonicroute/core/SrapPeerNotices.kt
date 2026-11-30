@@ -17,6 +17,7 @@ internal class SrapPeerNotices(
     }
     private val pending = ArrayDeque<Notice>()
     private var draining = false
+    private var newestCapabilityRevision = -1L
     private var closed = false
 
     fun capabilitiesChanged(snapshot: PermissionSnapshot) = enqueue(Notice.Capabilities(snapshot))
@@ -25,6 +26,11 @@ internal class SrapPeerNotices(
     private fun enqueue(notice: Notice) {
         val overflow = synchronized(pending) {
             if (closed || (notice == Notice.Media && pending.contains(Notice.Media))) return
+            if (notice is Notice.Capabilities) {
+                val revision = notice.snapshot.capabilityRevision
+                if (revision <= newestCapabilityRevision) return
+                newestCapabilityRevision = revision
+            }
             if (pending.size >= 16) {
                 closed = true
                 pending.clear()

@@ -341,35 +341,8 @@ class PrivilegedFeasibilityRunner(
                 scope = "uid_loopback"
             )
         }
-        caps[Capability.CAPTURE_APP] = if (loopbackOk) {
-            CapabilityEntry(
-                CapabilityStatus.NOT_IMPLEMENTED,
-                reason = "probe_loopback_sink_ok_stage4_pending",
-                scope = "uid_loopback",
-                limits = mapOf("probe" to "verified")
-            )
-        } else {
-            CapabilityEntry(
-                CapabilityStatus.UNAVAILABLE,
-                reason = loopbackDetail.ifEmpty { "loopback_sink_unavailable" }.take(128),
-                scope = "uid_loopback"
-            )
-        }
         caps[Capability.VOLUME_OTHER_APPS] = CapabilityEntry(CapabilityStatus.UNAVAILABLE,
             reason = "no_restorable_application_volume_api", scope = "other_app")
-        // Keep APP_CATALOG scope truthful to what catalog.list currently serves (launcher_intents),
-        // recording privileged package visibility count only in limits/feasibility report.
-        if (installedCount > 0) {
-            caps[Capability.APP_CATALOG] = CapabilityEntry(
-                CapabilityStatus.AVAILABLE,
-                reason = "launcher_intent_visibility",
-                scope = "launcher_intents",
-                limits = mapOf(
-                    "visibleApps" to localState.appCatalog.entries.size.toString(),
-                    "privilegedPackages" to installedCount.toString()
-                )
-            )
-        }
 
         return items to caps
     }
