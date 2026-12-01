@@ -3,6 +3,5 @@
     <string name="floating_retry_connection">Retry connection</string>
     <string name="floating_choose_computer">Choose a computer</string>
     <string name="floating_computer_state">%1$s · %2$s</string>
-    <string name="floating_app_lan">SonicRoute App · Local network</string>
     <string name="floating_end_session">End this connection</string>
 </resources>

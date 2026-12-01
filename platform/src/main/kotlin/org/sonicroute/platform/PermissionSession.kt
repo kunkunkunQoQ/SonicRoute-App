@@ -18,7 +18,8 @@ import org.sonicroute.core.PermissionState
 class PermissionSession(
     private val preference: BackendPreference,
     private val canShowRequest: () -> Boolean,
-    private val onChange: (PermissionSnapshot) -> Unit
+    private val onChange: (PermissionSnapshot) -> Unit,
+    private val canRestoreSaved: () -> Boolean = canShowRequest
 ) : AutoCloseable {
     private val state = PermissionState(Process.myUid(), ::baselineCapabilities)
     private val shizuku = ShizukuAccess(canShowRequest, ::onShizukuChanged)
@@ -44,7 +45,7 @@ class PermissionSession(
     }
 
     fun enterForeground() {
-        if (closed || !canShowRequest()) return
+        if (closed || !canRestoreSaved()) return
         val returning = !foreground
         foreground = true
         when (preference.mode) {
@@ -96,7 +97,7 @@ class PermissionSession(
     }
 
     fun select(backend: Backend) {
-        if (closed || !foreground) return
+        if (closed || !foreground || !canShowRequest()) return
         preference.choose(backend)
         val active = state.snapshot().active
         if (backend != Backend.DIRECT_ROOT) cancelRoot()
@@ -123,7 +124,7 @@ class PermissionSession(
             if (closed || preference.mode != Backend.DIRECT_ROOT) return@DirectRootProbe
             preference.directResult(reading)
             state.observe(Backend.DIRECT_ROOT, reading)
-            if (foreground && canShowRequest()) state.activate(Backend.DIRECT_ROOT) else {
+            if (foreground && canRestoreSaved()) state.activate(Backend.DIRECT_ROOT) else {
                 // A full-screen su manager can stop the Activity before returning this exact probe's result.
                 directReturnUntil = SystemClock.elapsedRealtime() + 5_000
                 main.postDelayed(expireReturn, 5_000)
@@ -151,7 +152,7 @@ class PermissionSession(
 
     private fun onShizukuChanged(shell: BackendReading, root: BackendReading) {
         if (closed) return
-        preference.observeShizuku(state, shell, root, foreground && canShowRequest())
+        preference.observeShizuku(state, shell, root, foreground && canRestoreSaved())
         publish()
     }
 

@@ -3,6 +3,7 @@ package org.sonicroute.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.os.Bundle
 import android.text.Editable
 import android.text.SpannableStringBuilder
@@ -691,7 +692,7 @@ private class RouteAppSearch(private val activity: Activity, view: View, saved: 
     private companion object { const val INLINE_LIMIT = 3 }
 }
 
-internal fun Activity.appChoiceLabel(app: AppCatalogEntry): CharSequence {
+internal fun Context.appChoiceLabel(app: AppCatalogEntry): CharSequence {
     if (app.label.isBlank() || app.label == app.packageName) return app.packageName
     return SpannableStringBuilder(app.label).apply {
         append('\n')

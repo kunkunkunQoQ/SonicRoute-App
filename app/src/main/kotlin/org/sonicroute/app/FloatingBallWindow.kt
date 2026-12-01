@@ -66,6 +66,9 @@ internal class FloatingBallWindow(
     private var pendingCount = 0
     private var pendingKeys = emptySet<String>()
     private var lastTabComputers = false
+    private var panelFocusable = false
+    private var expectingScopeFromFloating = false
+    private var promptedScopeGrantId: Long? = null
     private var appearance: Appearance? = null
     private val safe = Rect()
     private var displayHeight = 0
@@ -110,6 +113,17 @@ internal class FloatingBallWindow(
         // Several shared controllers can publish in the same call stack. Draw the latest snapshot once.
         subscription = runtime.observeFloatingWindow { if (!closed && !main.hasCallbacks(update)) main.post(update) }
         render(runtime.currentSnapshot())
+    }
+
+    val isHandlingInlineScope: Boolean
+        get() = !closed && unlocked && !suppressed &&
+            (expectingScopeFromFloating || (panel != null && runtime.currentSnapshot().playbackSharing?.needsAudioScope == true))
+
+    fun expectAudioScopeFromFloating() {
+        if (closed) return
+        expectingScopeFromFloating = true
+        promptedScopeGrantId = null
+        main.post(update)
     }
 
     fun setSuppressed(value: Boolean) {
@@ -163,6 +177,17 @@ internal class FloatingBallWindow(
         button?.showStatus(state, pendingCount, panel != null)
         if (prefs.requestAlerts && alert) remind()
         else if (before > 0 && pendingCount == 0) wakeButton()
+
+        val playback = snap.playbackSharing
+        if (playback == null || playback.ready) {
+            expectingScopeFromFloating = false
+            promptedScopeGrantId = null
+        } else if (playback.needsAudioScope && playback.grantId != promptedScopeGrantId &&
+            (!snap.lifecycle.uiAttached || expectingScopeFromFloating)) {
+            promptedScopeGrantId = playback.grantId
+            if (panel == null) expand(computers = true)
+            else if (panel?.computers == false) panel?.showTab(computers = true)
+        }
         panel?.render(snap)
     }
 
@@ -266,15 +291,17 @@ internal class FloatingBallWindow(
         if (panel != null) return
         val next = FloatingQuickPanel(anchor.context, runtime, computers, { destination ->
             if (canInteract()) {
-                collapse()
+                // Launch while overlay windows are still visible so Android/OEM BAL allows the activity start.
                 navigate(destination)
+                collapse()
             }
-        }) { down ->
+        }, ::setPanelFocusable) { down ->
             outsideDown = down
             collapse()
         }
         next.filterTouchesWhenObscured = true
         panel = next
+        panelFocusable = false
         panelParams = windowParams(outside = true)
         positionPanel(attaching = true)
         if (add(next, panelParams!!)) {
@@ -283,10 +310,26 @@ internal class FloatingBallWindow(
         }
     }
 
+    private fun setPanelFocusable(focusable: Boolean) {
+        if (panelFocusable == focusable) return
+        panelFocusable = focusable
+        val view = panel ?: return
+        val lp = panelParams ?: return
+        if (focusable) {
+            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+        } else {
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        updateLayout(view, lp)
+    }
+
     private fun collapse() {
         val old = panel ?: return
         panel = null
         panelParams = null
+        panelFocusable = false
         lastTabComputers = old.computers
         old.close()
         remove(old)
@@ -297,7 +340,7 @@ internal class FloatingBallWindow(
     private fun windowParams(outside: Boolean) = WindowManager.LayoutParams(-2, -2,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_SECURE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             (if (outside) WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else 0),
         PixelFormat.TRANSLUCENT).apply {
         gravity = Gravity.TOP or Gravity.LEFT
@@ -368,11 +411,11 @@ internal class FloatingBallWindow(
         val gap = view.context.floatingDp(5)
         val leftSpace = ball.x - gap - safe.left
         val rightSpace = safe.right - ball.x - ball.width - gap
-        val side = maxOf(leftSpace, rightSpace) >= view.context.floatingDp(242)
-        val width = minOf(view.context.floatingDp(336), if (side) maxOf(leftSpace, rightSpace) else safe.width()).coerceAtLeast(1)
+        val side = maxOf(leftSpace, rightSpace) >= view.context.floatingDp(232)
+        val width = minOf(view.context.floatingDp(304), if (side) maxOf(leftSpace, rightSpace) else safe.width()).coerceAtLeast(1)
         val above = ball.y - gap - safe.top
         val below = safe.bottom - ball.y - ball.height - gap
-        val limit = minOf(view.context.floatingDp(436), if (side) safe.height() else maxOf(above, below)).coerceAtLeast(1)
+        val limit = minOf(view.context.floatingDp(396), if (side) safe.height() else maxOf(above, below)).coerceAtLeast(1)
         val bottom = !side && above > below
         val gravity = Gravity.LEFT or if (bottom) Gravity.BOTTOM else Gravity.TOP
         val x = if (side) (if (rightSpace >= leftSpace) ball.x + ball.width + gap else ball.x - gap - width)

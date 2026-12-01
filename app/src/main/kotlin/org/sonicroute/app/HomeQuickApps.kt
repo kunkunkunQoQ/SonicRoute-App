@@ -546,7 +546,7 @@ internal class HomeQuickApps(
         main.removeCallbacksAndMessages(null)
     }
 
-    private companion object {
+    internal companion object {
         // Edits remain ordered across Activity recreation. The worker retires after the last lookup.
         val worker = ThreadPoolExecutor(0, 1, 5, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
             Thread(task, "SonicRoute-pinned-apps").apply { isDaemon = true }

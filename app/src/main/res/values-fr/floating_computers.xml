@@ -3,6 +3,5 @@
     <string name="floating_retry_connection">Réessayer la connexion</string>
     <string name="floating_choose_computer">Choisir un ordinateur</string>
     <string name="floating_computer_state">%1$s · %2$s</string>
-    <string name="floating_app_lan">Application SonicRoute · Réseau local</string>
     <string name="floating_end_session">Fermer cette connexion</string>
 </resources>

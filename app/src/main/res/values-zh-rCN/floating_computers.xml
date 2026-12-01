@@ -3,6 +3,5 @@
     <string name="floating_retry_connection">重新连接</string>
     <string name="floating_choose_computer">选择电脑</string>
     <string name="floating_computer_state">%1$s · %2$s</string>
-    <string name="floating_app_lan">手机 App · 局域网</string>
     <string name="floating_end_session">断开本次连接</string>
 </resources>

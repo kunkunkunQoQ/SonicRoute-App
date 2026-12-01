@@ -45,6 +45,15 @@ internal fun List<NativeAppOutput>.mediaFirst() = sortedBy { device ->
     }
 }
 
+internal fun nativeDeviceIcon(type: Int): Int = when (type) {
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> R.drawable.ic_speaker
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID -> R.drawable.ic_bt
+    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    AudioDeviceInfo.TYPE_USB_HEADSET -> R.drawable.ic_headphones
+    else -> R.drawable.ic_devices
+}
+
 internal fun Context.nativeOutputLabels(devices: List<NativeAppOutput>): List<String> {
     val names = devices.map(::nativeOutputName)
     val counts = names.groupingBy { it }.eachCount()

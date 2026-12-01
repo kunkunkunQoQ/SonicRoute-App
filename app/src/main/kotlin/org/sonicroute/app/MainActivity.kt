@@ -382,7 +382,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (isFinishing && !isChangingConfigurations) floatingHost.setConsentInProgress(false)
+        if (!isChangingConfigurations) floatingHost.setConsentInProgress(MainActivity::class.java, false)
         quickApps.close()
         bindPageBack(false)
         super.onDestroy()
@@ -539,7 +539,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncConsentWindow() {
-        floatingHost.setConsentInProgress(screenPage.pending || capturePage.pending)
+        floatingHost.setConsentInProgress(MainActivity::class.java, screenPage.pending || capturePage.pending)
     }
 
     private fun handleFloatingNavigation() {
@@ -559,10 +559,6 @@ class MainActivity : Activity() {
             }
             "computer" -> { openPage(R.id.nav_pc); computerPage.showManagement() }
             "receiver" -> { openPage(R.id.nav_pc); computerPage.startReceiver() }
-            FloatingAudioPanel.DEST_DEVICES -> openPage(R.id.open_devices)
-            FloatingAudioPanel.DEST_ROUTE -> { openPage(R.id.nav_audio); nativeRouteDialog.show() }
-            FloatingAudioPanel.DEST_ACCESS -> showAccessMode()
-            FloatingAudioPanel.DEST_VENDOR_VOLUME -> if (hasVendorAppVolumeSettings()) openVendorAppVolumeSettings()
             else -> {
                 openPage(R.id.nav_pc)
                 val snap = runtime.currentSnapshot()

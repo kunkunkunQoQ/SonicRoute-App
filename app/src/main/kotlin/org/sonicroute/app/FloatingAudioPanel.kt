@@ -4,12 +4,11 @@ import android.content.Context
 import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
-import android.widget.Button
 import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
-import org.sonicroute.core.AudioOutputKind
 import org.sonicroute.core.OperationResult
 import org.sonicroute.core.SystemVolumeSnapshot
 import org.sonicroute.platform.LocalAudioState
@@ -20,15 +19,20 @@ import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 internal class FloatingAudioPanel(
     private val context: Context,
     private val runtime: SonicRouteRuntime,
-    open: (String) -> Unit
+    onCollapse: () -> Unit
 ) {
     val view: View = LayoutInflater.from(context).inflate(R.layout.floating_audio_panel, null)
     private val media = FloatingMediaVolume(view, runtime)
-    private val sendVolume = CaptureSendVolumeControl(view.findViewById(R.id.capture_volume_row), runtime, R.string.floating_audio_to_pc)
-    private val deviceToggle = view.findViewById<Button>(R.id.floating_audio_devices)
-    private val deviceGroup = view.findViewById<View>(R.id.floating_audio_output_group)
-    private val choices = view.findViewById<ActionStrip>(R.id.floating_audio_preview_outputs)
-    private val appOutput = view.findViewById<Button>(R.id.floating_app_output)
+    private val sendVolume = CaptureSendVolumeControl(
+        view.findViewById<View>(R.id.capture_volume_row).apply {
+            setPadding(0, context.floatingDp(6), 0, 0)
+            findViewById<SeekBar>(R.id.capture_volume_slider)?.let { bar ->
+                bar.layoutParams = bar.layoutParams.apply { height = context.floatingDp(36) }
+            }
+        },
+        runtime,
+        R.string.floating_audio_to_pc
+    )
     private val copySection = view.findViewById<View>(R.id.floating_copy_section)
     private val copyTitle = view.findViewById<TextView>(R.id.floating_copy_title)
     private val copyMute = view.findViewById<ImageButton>(R.id.floating_copy_mute)
@@ -42,18 +46,25 @@ internal class FloatingAudioPanel(
             Toast.makeText(context, R.string.quick_gain_unavailable, Toast.LENGTH_SHORT).show()
         }
     }
+    private val quickApps = FloatingQuickApps(
+        context = context,
+        runtime = runtime,
+        list = view.findViewById<LinearLayout>(R.id.floating_quick_apps_list),
+        empty = view.findViewById<TextView>(R.id.floating_quick_apps_empty),
+        onCollapse = onCollapse
+    )
     private var observing = false
     private val observerOwner = Any()
     private var closed = false
     private var audio: LocalAudioState? = null
     private var lastRoute: NativeAppRoutingState? = null
     private var copySession: String? = null
-    private var routeReady: Boolean? = null
     private val attachment = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
             if (closed || observing) return
             observing = true
             runtime.setFloatingAudioVisible(observerOwner, true)
+            quickApps.setActive(true)
             render(runtime.currentSnapshot())
         }
 
@@ -62,22 +73,6 @@ internal class FloatingAudioPanel(
 
     init {
         view.addOnAttachStateChangeListener(attachment)
-        deviceToggle.setOnClickListener {
-            val expand = deviceGroup.visibility != View.VISIBLE
-            deviceToggle.setDisclosureExpanded(deviceGroup, expand)
-            if (expand) showChoices(runtime.currentSnapshot().audio) else choices.removeAllViews()
-        }
-        view.findViewById<Button>(R.id.floating_audio_device_details).setOnClickListener { open(DEST_DEVICES) }
-        appOutput.setOnClickListener {
-            val snap = runtime.currentSnapshot()
-            open(if (snap.nativeRouteReady() || snap.nativeAppRoute.active) DEST_ROUTE else DEST_ACCESS)
-        }
-        if (hasVendorAppVolumeSettings()) {
-            view.findViewById<Button>(R.id.floating_vendor_volume).apply {
-                visibility = View.VISIBLE
-                setOnClickListener { open(DEST_VENDOR_VOLUME) }
-            }
-        }
         copyMute.setOnClickListener {
             val current = runtime.currentSnapshot().nativeAppRoute
             val previous = lastRoute ?: return@setOnClickListener
@@ -99,48 +94,14 @@ internal class FloatingAudioPanel(
         if (previous == null || state.volume != previous.volume || state.hasVolumeReading != previous.hasVolumeReading) {
             media.render(state)
         }
-        val devicesChanged = previous?.outputs != state.outputs
-        if (devicesChanged) {
-            val actual = state.outputs.filter { it.isDefault && it.kind != AudioOutputKind.CURRENT }.joinToString(" · ") { it.name }
-            deviceToggle.text = if (actual.isEmpty()) context.getString(R.string.device_page_title)
-                else context.getString(R.string.device_actual, actual)
-        }
-        if (deviceGroup.visibility == View.VISIBLE && (devicesChanged || previous?.localPlayback?.targetKey != state.localPlayback.targetKey)) {
-            showChoices(state)
-        }
         val route = snap.nativeAppRoute
-        val ready = snap.nativeRouteReady() || route.active
-        if (ready != routeReady) {
-            routeReady = ready
-            appOutput.setText(if (ready) R.string.audio_app_output else R.string.audio_route_access)
-        }
         val ticket = runtime.localCopyControlTicket
         if (route != lastRoute || ticket != copySession) {
             lastRoute = route
             copySession = ticket
             bindCopy(route, ticket)
         }
-    }
-
-    private fun showChoices(state: LocalAudioState) {
-        choices.removeAllViews()
-        for (sink in state.outputs) {
-            val selected = sink.key.equals(state.localPlayback.targetKey, ignoreCase = true)
-            choices.addView(context.rowButton(R.style.SonicRoute_ActionButton).apply {
-                text = sink.name
-                setBackgroundResource(R.drawable.home_quick_output_chip)
-                isSelected = selected
-                isActivated = selected
-                if (selected) setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_check, 0, 0, 0)
-                setOnClickListener {
-                    val actual = runtime.currentSnapshot().audio
-                    if (observing && actual.outputs.any { it.key == sink.key && it.androidDeviceId == sink.androidDeviceId } &&
-                        !actual.localPlayback.targetKey.equals(sink.key, true)) {
-                        runtime.selectOutputTarget(sink.key)
-                    }
-                }
-            })
-        }
+        quickApps.render(snap)
     }
 
     private fun bindCopy(route: NativeAppRoutingState, ticket: String?) {
@@ -163,6 +124,7 @@ internal class FloatingAudioPanel(
 
     private fun releaseAudio() {
         media.cancel()
+        quickApps.setActive(false)
         if (!observing) return
         observing = false
         audio = null
@@ -173,13 +135,7 @@ internal class FloatingAudioPanel(
         closed = true
         view.removeOnAttachStateChangeListener(attachment)
         releaseAudio()
-    }
-
-    companion object {
-        const val DEST_DEVICES = "audioDevices"
-        const val DEST_ROUTE = "appOutput"
-        const val DEST_ACCESS = "audioAccess"
-        const val DEST_VENDOR_VOLUME = "vendorAppVolume"
+        quickApps.close()
     }
 }
 

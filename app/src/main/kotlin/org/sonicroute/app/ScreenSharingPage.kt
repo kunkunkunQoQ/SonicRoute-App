@@ -5,11 +5,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionConfig
-import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
-import android.util.DisplayMetrics
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -123,11 +120,7 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
             return
         }
         runCatching {
-            val manager = page.getSystemService(MediaProjectionManager::class.java)
-            val intent = if (Build.VERSION.SDK_INT >= 34)
-                manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForUserChoice())
-            else manager.createScreenCaptureIntent()
-            page.startActivityForResult(intent, PROJECT)
+            page.startActivityForResult(page.createProjectionConsentIntent(), PROJECT)
         }.onFailure { clear(); failed() }
     }
 
@@ -144,15 +137,13 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
 
     fun dismissPicker() { picker?.dismiss(); picker = null }
 
-    @Suppress("DEPRECATION")
     fun activityResult(code: Int, result: Int, data: Intent?) {
         if (code != PROJECT) return
         val pin = peer
         val sid = session
         try {
             if (result != Activity.RESULT_OK || data == null) return
-            val (w, h) = if (Build.VERSION.SDK_INT >= 30) page.windowManager.maximumWindowMetrics.bounds.let { it.width() to it.height() }
-                else DisplayMetrics().apply { page.windowManager.defaultDisplay.getRealMetrics(this) }.let { it.widthPixels to it.heightPixels }
+            val (w, h) = page.projectionDisplaySize()
             if (pin == null || sid == null || !currentTarget(pin, sid) ||
                 !runtime.shareScreen(sid, pin, result, data, w, h, page.resources.displayMetrics.densityDpi)) failed()
         } finally { clear() }

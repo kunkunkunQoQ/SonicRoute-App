@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.widget.Toast
 import org.sonicroute.platform.AppAppearance
 import org.sonicroute.platform.FloatingWindowHost
+import org.sonicroute.platform.R as PlatformR
 import org.sonicroute.platform.SonicRouteConnectionService
 import org.sonicroute.platform.SonicRouteRuntime
 import java.util.UUID
@@ -24,7 +25,7 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
     private var service: Service? = null
     private var window: FloatingBallWindow? = null
     private var taskRemoved = false
-    private var consentInProgress = false
+    private val consentOwners = mutableSetOf<Any>()
     private var watchingPermission = false
     private val main = Handler(Looper.getMainLooper())
     private val permissionChanged = AppOpsManager.OnOpChangedListener { _, pkg ->
@@ -37,6 +38,7 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
     }
     private data class Navigation(val ticket: String, val destination: String, val issued: Long)
     private var navigation: Navigation? = null
+    private var consentNavigation: Navigation? = null
 
     internal fun syncFromActivity() {
         taskRemoved = false
@@ -60,8 +62,9 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
 
     override fun onWindowTaskRemoved() {
         taskRemoved = true
-        consentInProgress = false
+        consentOwners.clear()
         navigation = null
+        consentNavigation = null
         syncWindow()
     }
 
@@ -85,20 +88,27 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
             retired?.close()
             return
         }
-        if (window == null && owner != null) {
+        if (window == null) {
             val next = FloatingBallWindow(owner, preferences, SonicRouteRuntime.getInstance(this), ::openFromWindow) {
                 // A failed WindowManager operation must not tear down existing LAN/audio work.
                 main.post { if (window === it) onFloatingWindowDenied() }
             }
             window = next
-            next.start(consentInProgress)
+            next.start(consentOwners.isNotEmpty())
         } else window?.applyOptions()
     }
 
-    internal fun setConsentInProgress(value: Boolean) {
-        if (consentInProgress == value) return
-        consentInProgress = value
-        window?.setSuppressed(value)
+    internal val isHandlingInlineScope: Boolean get() = window?.isHandlingInlineScope == true
+
+    internal fun notifyFloatingAudioShareStarted() {
+        window?.expectAudioScopeFromFloating()
+    }
+
+    internal fun setConsentInProgress(owner: Any, value: Boolean) {
+        val wasSuppressed = consentOwners.isNotEmpty()
+        if (value) consentOwners.add(owner) else consentOwners.remove(owner)
+        val suppressed = consentOwners.isNotEmpty()
+        if (wasSuppressed != suppressed) window?.setSuppressed(suppressed)
     }
 
     override fun onFloatingWindowDenied() {
@@ -113,6 +123,10 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
     }
 
     private fun openFromWindow(destination: String) {
+        if (isTranslucentConsent(destination)) {
+            openConsentFromWindow(destination)
+            return
+        }
         val ticket = UUID.randomUUID().toString()
         navigation = Navigation(ticket, destination, SystemClock.elapsedRealtime())
         val intent = Intent(this, MainActivity::class.java).setAction(ACTION_NAVIGATE)
@@ -120,6 +134,21 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         runCatching { startActivity(intent) }.onFailure {
             navigation = null
+            Toast.makeText(AppAppearance.forStrings(this), R.string.settings_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openConsentFromWindow(destination: String) {
+        val ticket = UUID.randomUUID().toString()
+        consentNavigation = Navigation(ticket, destination, SystemClock.elapsedRealtime())
+        // Keep the overlay window visible while startActivity runs so Android/HyperOS BAL permits
+        // launching the translucent consent host; FloatingConsentActivity hides the ball on resume.
+        val intent = Intent(this, FloatingConsentActivity::class.java).setAction(ACTION_CONSENT)
+            .putExtra(EXTRA_TICKET, ticket).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        runCatching { startActivity(intent) }.onFailure {
+            consentNavigation = null
             Toast.makeText(AppAppearance.forStrings(this), R.string.settings_unavailable, Toast.LENGTH_SHORT).show()
         }
     }
@@ -132,12 +161,20 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
         return current.destination.takeIf { SystemClock.elapsedRealtime() - current.issued < 30_000 }
     }
 
+    internal fun takeConsentDestination(intent: Intent?): String? {
+        if (intent?.action != ACTION_CONSENT) return null
+        val current = consentNavigation ?: return null
+        if (intent.getStringExtra(EXTRA_TICKET) != current.ticket) return null
+        consentNavigation = null
+        return current.destination.takeIf { SystemClock.elapsedRealtime() - current.issued < 30_000 }
+    }
+
     override fun standaloneWindowNotification(service: Service): Notification {
         val words = AppAppearance.forStrings(service)
         val open = Intent(this, MainActivity::class.java).setAction(ACTION_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return Notification.Builder(service, SonicRouteConnectionService.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_audio)
+            .setSmallIcon(PlatformR.drawable.brand_mark)
             .setContentTitle(words.getText(R.string.floating_ball_notification_title))
             .setContentText(words.getText(R.string.floating_ball_notification_text))
             .setContentIntent(PendingIntent.getActivity(service, 210, open, PendingIntent.FLAG_IMMUTABLE))
@@ -147,7 +184,10 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
     internal companion object {
         const val ACTION_SETTINGS = "org.sonicroute.app.FLOATING_SETTINGS"
         private const val ACTION_NAVIGATE = "org.sonicroute.app.FLOATING_NAVIGATE"
+        private const val ACTION_CONSENT = "org.sonicroute.app.FLOATING_CONSENT"
         private const val EXTRA_TICKET = "window_ticket"
         fun isWindowAction(intent: Intent) = intent.action == ACTION_SETTINGS || intent.action == ACTION_NAVIGATE
+        private fun isTranslucentConsent(destination: String) =
+            destination.startsWith("audio:") || destination.startsWith("screen:")
     }
 }

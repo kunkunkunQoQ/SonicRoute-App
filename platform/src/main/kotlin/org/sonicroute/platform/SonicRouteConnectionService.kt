@@ -120,6 +120,15 @@ class SonicRouteConnectionService : Service() {
             runtime.stopLanAfterForegroundDenial("fgs_type_denied")
             return true
         }
+        val standalone = standaloneType()
+        if (lc.lanEnabled && runtime.standaloneWindow && !lc.localRouteActive && foregroundType == standalone && promote(standalone)) {
+            runtime.stopLanAfterForegroundDenial("fgs_type_denied")
+            return true
+        }
+        if (lc.localRouteActive && !lc.lanEnabled && runtime.standaloneWindow && foregroundType == standalone && promote(standalone)) {
+            runtime.onLocalForegroundDenied()
+            return true
+        }
         if (lc.lanEnabled && desired and media != 0 && promote(desired and media.inv())) {
             if (lc.localRouteActive) runtime.onLocalForegroundDenied()
             return true

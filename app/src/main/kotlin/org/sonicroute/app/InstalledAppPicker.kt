@@ -2,6 +2,7 @@ package org.sonicroute.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
@@ -35,9 +36,9 @@ internal fun List<AppCatalogEntry>.matchingApps(text: String): List<AppCatalogEn
 }
 
 /** Only visible rows ask PackageManager for an icon. A recycled row replaces its queued request. */
-internal class InstalledAppIcons(activity: Activity) : AutoCloseable {
-    private val packages = activity.applicationContext.packageManager
-    private val size = (36 * activity.resources.displayMetrics.density).roundToInt().coerceIn(1, 192)
+internal class InstalledAppIcons(context: Context, iconSizeDp: Int = 36) : AutoCloseable {
+    private val packages = context.applicationContext.packageManager
+    private val size = (iconSizeDp * context.resources.displayMetrics.density).roundToInt().coerceIn(1, 192)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "SonicRoute-app-icons").apply { isDaemon = true } }
     private val pending = LinkedHashMap<TextView, AppCatalogEntry>()

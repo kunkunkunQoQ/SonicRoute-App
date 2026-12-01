@@ -398,7 +398,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     private fun finishUiDetach() {
-        permissionSession?.leaveForeground()
+        if (!hasUnlockedQuickAudio()) permissionSession?.leaveForeground()
 
         // Leaving Activity: cancel UI-only feasibility probes, close any unconfirmed pairing window,
         // and stop local-UI-only test playback, while keeping an enabled PC LAN connection alive!
@@ -439,13 +439,27 @@ class SonicRouteRuntime private constructor(context: Context) {
         mediaSessions.refresh()
     }
 
+    private fun hasUnlockedQuickAudio(): Boolean =
+        floatingAudioVisible && keyguard?.let { !it.isDeviceLocked && !it.isKeyguardLocked } == true
+
+    private fun canUseQuickAudioControls(): Boolean =
+        audioPageVisible && lifecycleMachine.snapshot().uiAttached || hasUnlockedQuickAudio()
+
     private var devicesPageVisible = false
     fun setFloatingAudioVisible(owner: Any, visible: Boolean) {
         if (!visible && floatingAudioOwner !== owner) return
         val wasVisible = floatingAudioVisible
         floatingAudioOwner = if (visible) owner else null
         if (wasVisible == visible) return
+        if (!visible && !(audioPageVisible && lifecycleMachine.snapshot().uiAttached)) {
+            nativeAppRouting.cancelRead()
+        }
         reconcileResources()
+        if (visible) {
+            if (hasUnlockedQuickAudio()) permissionSession?.enterForeground()
+        } else if (!hasFocusedAppWindow()) {
+            permissionSession?.leaveForeground()
+        }
     }
 
     fun setVisibleAudioPage(audio: Boolean, diagnostics: Boolean, devices: Boolean = false) {
@@ -693,7 +707,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     // --- 4. Audio & Device Commands ---
 
     fun nativeAppOutputs(): List<NativeAppOutput> =
-        if (audioPageVisible && lifecycleMachine.snapshot().uiAttached) nativeAppRouting.physicalOutputs() else emptyList()
+        if (canUseQuickAudioControls()) nativeAppRouting.physicalOutputs() else emptyList()
 
     fun readNativeAppOutput(app: AppCatalogEntry): Boolean {
         if (!audioPageVisible || !lifecycleMachine.snapshot().uiAttached || nativeAppRouting.state.active) return false
@@ -730,7 +744,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     private fun canUsePin(pin: HomeQuickAppPin, app: AppCatalogEntry) =
-        audioPageVisible && lifecycleMachine.snapshot().uiAttached && !app.isSelf && pin.packageName == app.packageName
+        canUseQuickAudioControls() && !app.isSelf && pin.packageName == app.packageName
 
     fun setLocalCopyGain(packageName: String, percent: Int): Boolean =
         (floatingAudioVisible || audioPageVisible && lifecycleMachine.snapshot().uiAttached) &&
@@ -761,7 +775,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     fun restoreLocalAppRoute() {
-        if (audioPageVisible && lifecycleMachine.snapshot().uiAttached) {
+        if (canUseQuickAudioControls()) {
             nativeRouteRules.disarm(false)
             nativeAppRouting.restore()
         }
@@ -789,7 +803,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         // The explicit output buttons disarm saved preferences before starting a job. Request
         // foreground execution while the user can still switch to the player to start its audio.
         val manualStart = (phase == "applying" || phase == "copying") && !nativeRouteRules.active &&
-            audioPageVisible && lifecycleMachine.snapshot().uiAttached
+            canUseQuickAudioControls()
         val active = lastPermissionSnapshot.active != Backend.STANDARD &&
             (manualStart || phase == "verified" || phase == "copy_verified" || previous != null && nativeAppRouting.state.active)
         localRoutePhase = phase.takeIf { active }
@@ -914,7 +928,12 @@ class SonicRouteRuntime private constructor(context: Context) {
 
     private fun ensurePermissionSessionStarted() {
         if (permissionSession != null) return
-        val session = PermissionSession(backendPreference, ::hasFocusedAppWindow, ::onPermissionsChanged)
+        val session = PermissionSession(
+            backendPreference,
+            ::hasFocusedAppWindow,
+            ::onPermissionsChanged,
+            canRestoreSaved = { hasFocusedAppWindow() || hasUnlockedQuickAudio() }
+        )
         permissionSession = session
         lastKnownGeneration = -1L
         session.start()

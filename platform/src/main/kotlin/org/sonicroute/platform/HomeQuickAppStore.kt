@@ -2,6 +2,7 @@ package org.sonicroute.platform
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
@@ -21,6 +22,12 @@ class HomeQuickAppStore(context: Context) {
     }
     private var lastEncoded: String? = null
     private var cached = emptyList<HomeQuickAppPin>()
+
+    fun registerOnChange(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+
+    fun unregisterOnChange(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
 
     fun pins(): List<HomeQuickAppPin> = synchronized(lock) {
         val encoded = prefs.getString(PINS, null)

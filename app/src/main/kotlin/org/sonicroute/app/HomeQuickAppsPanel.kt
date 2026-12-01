@@ -3,7 +3,6 @@ package org.sonicroute.app
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Rect
-import android.media.AudioDeviceInfo
 import android.os.Build
 import android.os.Bundle
 import android.text.SpannableStringBuilder
@@ -364,19 +363,10 @@ internal class HomeQuickAppsPanel(
                 if (chip.isActivated != selected || chip.compoundDrawablesRelative[0] == null) {
                     chip.isActivated = selected
                     chip.isSelected = selected
-                    val symbol = if (selected) R.drawable.ic_check else deviceIcon(device.type)
+                    val symbol = if (selected) R.drawable.ic_check else nativeDeviceIcon(device.type)
                     chip.setCompoundDrawablesRelativeWithIntrinsicBounds(symbol, 0, 0, 0)
                 }
             }
-        }
-
-        private fun deviceIcon(type: Int): Int = when (type) {
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> R.drawable.ic_speaker
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
-            AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID -> R.drawable.ic_bt
-            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            AudioDeviceInfo.TYPE_USB_HEADSET -> R.drawable.ic_headphones
-            else -> R.drawable.ic_devices
         }
     }
 }
