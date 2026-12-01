@@ -1,0 +1,21 @@
+<resources>
+    <string name="floating_ball_title">懸浮球</string>
+    <string name="floating_ball_enable">啟用懸浮球</string>
+    <string name="floating_ball_permission">請允許 SonicRoute 顯示在其他應用程式上層，以使用懸浮球。</string>
+    <string name="floating_ball_size_value">大小 · %1$d dp</string>
+    <string name="floating_ball_opacity_value">不透明度 · %1$d%%</string>
+    <string name="floating_ball_snap">自動貼齊螢幕邊緣</string>
+    <string name="floating_ball_fade">閒置時淡化</string>
+    <string name="floating_ball_connected_only">只在連上電腦時顯示</string>
+    <string name="floating_ball_alerts">收到電腦要求時提醒</string>
+    <string name="floating_ball_reset_position">還原預設位置</string>
+    <string name="floating_ball_position_reset">已還原預設位置。</string>
+    <string name="floating_ball_expand">展開快捷面板</string>
+    <string name="floating_ball_collapse">收合快捷面板</string>
+    <string name="floating_ball_notification_title">懸浮球已開啟</string>
+    <string name="floating_ball_notification_text">輕觸懸浮球即可調整音量或管理電腦連線。</string>
+    <string name="floating_ball_unavailable">系統無法顯示懸浮球。請確認已允許 SonicRoute 顯示在其他應用程式上層，然後再試一次。</string>
+    <plurals name="floating_ball_requests">
+        <item quantity="other">有 %1$d 個電腦要求待處理</item>
+    </plurals>
+</resources>

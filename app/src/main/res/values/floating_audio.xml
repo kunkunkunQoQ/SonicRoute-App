@@ -1,0 +1,5 @@
+<resources>
+    <string name="floating_audio_mute">Mute media</string>
+    <string name="floating_audio_unmute">Unmute media</string>
+    <string name="floating_audio_to_pc">Volume sent to the computer</string>
+</resources>

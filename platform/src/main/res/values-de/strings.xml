@@ -48,4 +48,5 @@
     <string name="notification_screen_stop">Übertragung stoppen</string>
     <string name="notification_screen_waiting">Warten, bis %1$s den Bildschirm öffnet</string>
     <string name="notification_verify_connection">Tippe, um eine Computerverbindung zu prüfen.</string>
+    <string name="notification_android_confirmation">Warten auf die Android-Bestätigung</string>
 </resources>

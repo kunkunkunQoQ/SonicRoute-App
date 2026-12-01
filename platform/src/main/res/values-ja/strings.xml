@@ -48,4 +48,5 @@
     <string name="notification_screen_stop">画面共有を停止</string>
     <string name="notification_screen_waiting">%1$s で画面が開かれるのを待機中</string>
     <string name="notification_verify_connection">タップしてパソコンの接続を確認してください。</string>
+    <string name="notification_android_confirmation">Android の確認待ち</string>
 </resources>

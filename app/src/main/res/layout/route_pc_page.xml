@@ -11,6 +11,10 @@
         android:layout_height="wrap_content" />
 
     <LinearLayout
+        android:id="@+id/pc_sharing_requests"
+        style="@style/SonicRoute.Column" />
+
+    <LinearLayout
         android:id="@+id/pc_connection_summary"
         style="@style/SonicRoute.Column"
         android:background="@drawable/notice_panel"
@@ -99,29 +103,7 @@
             android:accessibilityLiveRegion="polite"
             android:visibility="gone" />
 
-        <LinearLayout
-            android:id="@+id/capture_volume_row"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingHorizontal="12dp"
-            android:visibility="gone">
-
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="horizontal" android:gravity="center_vertical">
-                <TextView style="@style/SonicRoute.Body" android:layout_width="0dp" android:layout_weight="1"
-                    android:labelFor="@id/capture_volume_slider" android:text="@string/capture_send_volume" />
-                <TextView android:id="@+id/capture_volume_value" style="@style/SonicRoute.Body"
-                    android:layout_width="wrap_content" android:layout_marginStart="8dp" />
-            </LinearLayout>
-
-            <SeekBar
-                android:id="@+id/capture_volume_slider"
-                android:layout_width="match_parent"
-                android:layout_height="@dimen/touch_min_height"
-                android:max="100"
-                android:saveEnabled="false" />
-        </LinearLayout>
+        <include layout="@layout/capture_send_volume_row" />
 
         <Button
             android:id="@+id/listen_pc_audio"

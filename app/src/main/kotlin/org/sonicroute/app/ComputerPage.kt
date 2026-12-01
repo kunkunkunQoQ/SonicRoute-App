@@ -2,6 +2,7 @@ package org.sonicroute.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -9,7 +10,6 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.style.TextAppearanceSpan
-import android.text.style.TtsSpan
 import android.view.View
 import android.view.ViewStub
 import android.widget.Button
@@ -20,15 +20,47 @@ import org.sonicroute.core.LanServicePhase
 import org.sonicroute.core.LanStopReason
 import org.sonicroute.core.TrustedPeer
 import org.sonicroute.platform.LanServerState
+import org.sonicroute.platform.LocalSharingRequest
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
+
+internal fun Context.computerConnectionSummary(snap: SonicRouteRuntimeSnapshot, online: List<TrustedPeer>,
+                                              names: PairedComputerNames): String {
+    val state = snap.lan
+    val normal = when {
+        !snap.lifecycle.lanEnabled -> getString(when (snap.lifecycle.lastStopReason) {
+            LanStopReason.PROCESS_RECLAIMED -> R.string.pc_interrupted
+            LanStopReason.FGS_START_DENIED -> R.string.pc_failed
+            LanStopReason.USER_STOPPED -> R.string.pc_closed
+            LanStopReason.NONE -> if (state.trustedPeers.isEmpty()) R.string.pc_no_paired_computer else R.string.pc_off
+        })
+        state.activeInvite != null && state.pendingPairing == null && state.approvedNearbyPairing == null &&
+            state.aliasBinding == null -> getString(R.string.pc_pairing)
+        online.size == 1 -> getString(R.string.pc_connected_to, names.label(state, online.single().fingerprintSha256))
+        online.isNotEmpty() -> getString(R.string.pc_online, online.size)
+        snap.lifecycle.phase == LanServicePhase.WAITING_FOR_LAN -> getString(R.string.pc_wait_wifi)
+        !state.listening -> getString(R.string.pc_starting)
+        state.trustedPeers.isEmpty() -> getString(R.string.pc_no_paired_computer)
+        else -> getString(R.string.pc_ready)
+    }
+    val error = state.lastError ?: return normal
+    if (snap.lifecycle.lastStopReason == LanStopReason.FGS_START_DENIED) return normal
+    val issue = getString(when {
+        error.startsWith("nsd_") -> R.string.pc_error_discovery
+        error == "trust_store_write_failed" -> R.string.pc_error_trust
+        error == "network_callback_unavailable" -> R.string.pc_error_network
+        else -> R.string.pc_error_receiver
+    })
+    return if (snap.lifecycle.lanEnabled && !state.listening) issue else getString(R.string.pc_state_err, normal, issue)
+}
 
 internal class ComputerPage(
     private val activity: Activity,
     private val runtime: SonicRouteRuntime,
     saved: Bundle?,
     private val peerNames: PairedComputerNames,
-    private val requestNotification: () -> Unit
+    private val requestNotification: () -> Unit,
+    reviewSharing: (LocalSharingRequest) -> Unit
 ) {
     private val management = PageDisclosure(activity, R.id.pc_details_toggle, R.id.pc_management,
         saved?.let { it.getBoolean("computerManagement", it.getBoolean("connectionDetails")) } == true) {
@@ -39,8 +71,11 @@ internal class ComputerPage(
     private val peerList = activity.findViewById<LinearLayout>(R.id.lan_peers_container)
     private var displayedPeers: List<TrustedPeer>? = null
     private var displayedOnline = emptySet<String>()
+    private var consentView: ComputerConsentView? = null
+    private val sharingRequests = ComputerSharingRequests(activity, runtime, peerNames, reviewSharing)
 
     init {
+        activity.findViewById<LinearLayout>(R.id.pc_sharing_requests).addView(sharingRequests.view)
         button(R.id.btn_lan_pair).setOnClickListener { pair() }
         button(R.id.pc_pair_new).setOnClickListener { pair() }
         button(R.id.pc_receiver_option).setOnClickListener { toggleReceiver() }
@@ -62,10 +97,20 @@ internal class ComputerPage(
         out.putBoolean("connectionDetails", diagnostics.expanded)
     }
 
+    fun showManagement() {
+        management.show(true)
+        renderManagement(runtime.currentSnapshot())
+    }
+
     fun render(snap: SonicRouteRuntimeSnapshot) {
         val state = snap.lan
         val pending = state.pendingPairing != null || state.approvedNearbyPairing != null || state.aliasBinding != null
-        renderConsent(snap, pending)
+        if (pending && consentView == null) {
+            val view = activity.findViewById<ViewStub>(R.id.pc_consent_stub).inflate()
+            consentView = ComputerConsentView(view, runtime)
+        }
+        consentView?.render(snap)
+        sharingRequests.render(snap)
         val online = state.connectedPeers.distinctBy { it.fingerprintSha256 }
         show(R.id.pc_sharing_actions, online.isNotEmpty() || snap.screenSharing != null || snap.playbackSharing != null)
         renderSummary(snap, online, pending)
@@ -89,36 +134,8 @@ internal class ComputerPage(
         val wifiAction = idle && waitingForNetwork && !receiverProblem
         val reconnectHelp = idle && state.listening && hasPeers
 
-        val normal = when {
-            !enabled -> activity.getString(when (snap.lifecycle.lastStopReason) {
-                LanStopReason.PROCESS_RECLAIMED -> R.string.pc_interrupted
-                LanStopReason.FGS_START_DENIED -> R.string.pc_failed
-                LanStopReason.USER_STOPPED -> R.string.pc_closed
-                LanStopReason.NONE -> if (hasPeers) R.string.pc_off else R.string.pc_no_paired_computer
-            })
-            invite -> activity.getString(R.string.pc_pairing)
-            online.size == 1 -> activity.getString(R.string.pc_connected_to, peerNames.label(state, online.single().fingerprintSha256))
-            online.isNotEmpty() -> activity.getString(R.string.pc_online, online.size)
-            waitingForNetwork -> activity.getString(R.string.pc_wait_wifi)
-            !state.listening -> activity.getString(R.string.pc_starting)
-            !hasPeers -> activity.getString(R.string.pc_no_paired_computer)
-            else -> activity.getString(R.string.pc_ready)
-        }
-        val issue = state.lastError?.let { error ->
-            activity.getString(when {
-                error.startsWith("nsd_") -> R.string.pc_error_discovery
-                error == "trust_store_write_failed" -> R.string.pc_error_trust
-                error == "network_callback_unavailable" -> R.string.pc_error_network
-                else -> R.string.pc_error_receiver
-            })
-        }
-        val status = when {
-            issue == null || snap.lifecycle.lastStopReason == LanStopReason.FGS_START_DENIED -> normal
-            receiverProblem -> issue
-            else -> activity.getString(R.string.pc_state_err, normal, issue)
-        }
         show(R.id.lan_status, !pending)
-        setText(R.id.lan_status, status)
+        setText(R.id.lan_status, activity.computerConnectionSummary(snap, online, peerNames))
         show(R.id.pc_pairing_help, invite || pairAction)
         if (invite) {
             val name = state.nsdServiceName?.takeIf { state.nsdRegistered && it.isNotBlank() }
@@ -141,69 +158,13 @@ internal class ComputerPage(
 
     private fun toggleReceiver() {
         if (runtime.currentSnapshot().lifecycle.lanEnabled) runtime.stopLanByUser()
-        else {
-            requestNotification()
-            runtime.startLanByUser(openPairing = false)
-        }
+        else startReceiver()
     }
 
-    private fun renderConsent(snap: SonicRouteRuntimeSnapshot, needed: Boolean) {
-        val current: View? = activity.findViewById(R.id.pc_consent)
-        val consent = current ?: if (needed) activity.findViewById<ViewStub>(R.id.pc_consent_stub).inflate() else return
-        val approved = snap.lan.approvedNearbyPairing
-        val request = snap.lan.pendingPairing ?: approved
-        val alias = snap.lan.aliasBinding
-        show(R.id.lan_pending_box, request != null)
-        val codeView = activity.findViewById<TextView>(R.id.lan_verification_code)
-        if (request != null) {
-            val code = request.verificationCode
-            val validCode = code != null && code.length == 8 && code.all { it in '0'..'9' }
-            val name = activity.computerDisplayName(request.displayName)
-            setText(R.id.lan_pending_text, when {
-                approved === request -> activity.getString(R.string.pc_wait_for_peer_confirmation, name)
-                code == null -> activity.getString(R.string.lan_pending_confirm, name, request.peerFingerprintSha256)
-                validCode -> activity.getString(R.string.pc_compare_code, name)
-                else -> activity.getString(R.string.pc_invalid_code, name)
-            })
-            codeView.visibility = if (validCode) View.VISIBLE else View.GONE
-            if (validCode) {
-                val grouped = code.take(4) + " " + code.takeLast(4)
-                if (!TextUtils.equals(codeView.text, grouped)) {
-                    codeView.text = SpannableStringBuilder(grouped).apply {
-                        setSpan(TtsSpan.DigitsBuilder(code).build(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                }
-            } else if (codeView.text.isNotEmpty()) codeView.text = null
-            button(R.id.btn_pair_confirm).apply {
-                visibility = if (approved === request) View.GONE else View.VISIBLE
-                isEnabled = code == null || validCode
-                setText(if (code == null) R.string.action_pair_confirm else R.string.pc_codes_match)
-                setOnClickListener { runtime.decidePendingPairing(request, true) }
-            }
-            button(R.id.btn_pair_reject).apply {
-                if (approved === request) {
-                    setText(android.R.string.cancel)
-                    setOnClickListener { runtime.cancelApprovedNearby(request) }
-                } else {
-                    setText(R.string.action_pair_reject)
-                    setOnClickListener { runtime.decidePendingPairing(request, false) }
-                }
-            }
-        } else {
-            if (codeView.text.isNotEmpty()) codeView.text = null
-            button(R.id.btn_pair_confirm).setOnClickListener(null)
-            button(R.id.btn_pair_reject).setOnClickListener(null)
-        }
-        show(R.id.alias_box, alias != null)
-        if (alias != null) {
-            setText(R.id.alias_prompt, activity.getString(if (alias.awaitingProof) R.string.alias_waiting else R.string.alias_confirm,
-                activity.computerDisplayName(alias.displayName), alias.peerFingerprintSha256))
-            show(R.id.alias_allow, !alias.awaitingProof)
-            button(R.id.alias_allow).setOnClickListener { runtime.decideAliasBinding(alias.confirmationId, true) }
-            button(R.id.alias_reject).apply {
-                setText(if (alias.awaitingProof) android.R.string.cancel else R.string.action_pair_reject)
-                setOnClickListener { runtime.decideAliasBinding(alias.confirmationId, false) }
-            }
+    fun startReceiver() {
+        if (!runtime.currentSnapshot().lifecycle.lanEnabled) {
+            requestNotification()
+            runtime.startLanByUser(openPairing = false)
         }
     }
 
@@ -246,14 +207,19 @@ internal class ComputerPage(
     }
 
     private fun showPeer(peer: TrustedPeer, name: String, status: String) {
-        AlertDialog.Builder(activity).setTitle(name)
+        val session = runtime.captureSessionForPeer(peer.fingerprintSha256)
+        val builder = AlertDialog.Builder(activity).setTitle(name)
             .setMessage(activity.getString(R.string.pc_peer_detail, status, peer.fingerprintSha256))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.action_revoke_peer) { _, _ ->
                 AlertDialog.Builder(activity).setMessage(activity.getString(R.string.revoke_confirmation, name))
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(R.string.action_revoke_peer) { _, _ -> runtime.revokePeer(peer.fingerprintSha256) }.show()
-            }.show()
+            }
+        if (session != null) builder.setNeutralButton(R.string.floating_end_session) { _, _ ->
+            runtime.disconnectPeerSession(peer.fingerprintSha256, session)
+        }
+        builder.show()
     }
 
     private fun button(id: Int) = activity.findViewById<Button>(id)

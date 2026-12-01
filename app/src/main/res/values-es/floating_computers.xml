@@ -1,0 +1,8 @@
+<resources>
+    <string name="floating_manage_computers">Gestionar ordenadores</string>
+    <string name="floating_retry_connection">Reintentar conexión</string>
+    <string name="floating_choose_computer">Elegir un ordenador</string>
+    <string name="floating_computer_state">%1$s · %2$s</string>
+    <string name="floating_app_lan">Aplicación SonicRoute · Red local</string>
+    <string name="floating_end_session">Finalizar esta conexión</string>
+</resources>

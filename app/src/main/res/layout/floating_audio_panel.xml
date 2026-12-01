@@ -1,0 +1,54 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/SonicRoute.Column">
+    <TextView android:id="@+id/floating_media_title" style="@style/SonicRoute.Body"
+        android:text="@string/system_volume_title" android:labelFor="@id/floating_media_slider" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageButton android:id="@+id/floating_media_mute" android:layout_width="@dimen/touch_min_height"
+            android:layout_height="@dimen/touch_min_height" android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:tint="?attr/sonicAccentColor" android:contentDescription="@string/floating_audio_mute" />
+        <SeekBar android:id="@+id/floating_media_slider" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="@dimen/touch_min_height" android:max="100" android:saveEnabled="false" />
+        <TextView android:id="@+id/floating_media_percent" style="@style/SonicRoute.Body"
+            android:layout_width="wrap_content" android:minEms="3" android:gravity="end"
+            android:importantForAccessibility="no" />
+    </LinearLayout>
+    <TextView android:id="@+id/floating_media_detail" style="@style/SonicRoute.Body"
+        android:accessibilityLiveRegion="polite" android:visibility="gone" />
+
+    <LinearLayout android:id="@+id/floating_copy_section" style="@style/SonicRoute.Column" android:visibility="gone">
+        <TextView android:id="@+id/floating_copy_title" style="@style/SonicRoute.Body"
+            android:labelFor="@id/floating_copy_slider" />
+        <LinearLayout android:id="@+id/floating_copy_line" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+            <ImageButton android:id="@+id/floating_copy_mute" android:layout_width="@dimen/touch_min_height"
+                android:layout_height="@dimen/touch_min_height" android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:tint="?attr/sonicAccentColor" android:contentDescription="@string/home_quick_copy_volume" />
+            <SeekBar android:id="@+id/floating_copy_slider" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="@dimen/touch_min_height" android:max="100" android:saveEnabled="false" />
+            <TextView android:id="@+id/floating_copy_percent" style="@style/SonicRoute.Body"
+                android:layout_width="wrap_content" android:minEms="3" android:gravity="end"
+                android:importantForAccessibility="no" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <include layout="@layout/capture_send_volume_row" />
+    <Button android:id="@+id/floating_audio_devices" style="@style/SonicRoute.BackendButton"
+        android:text="@string/device_page_title" android:drawableStart="@drawable/ic_devices"
+        android:drawableEnd="@drawable/ic_next" />
+    <LinearLayout android:id="@+id/floating_audio_output_group" style="@style/SonicRoute.Column"
+        android:paddingHorizontal="6dp" android:visibility="gone">
+        <TextView style="@style/SonicRoute.Body" android:text="@string/device_output_title"
+            android:accessibilityHeading="true" />
+        <org.sonicroute.app.ActionStrip android:id="@+id/floating_audio_preview_outputs"
+            android:layout_width="match_parent" android:layout_height="wrap_content" />
+        <Button android:id="@+id/floating_audio_device_details" style="@style/SonicRoute.ActionButton"
+            android:text="@string/audio_route_more" android:drawableEnd="@drawable/ic_next" />
+    </LinearLayout>
+    <Button android:id="@+id/floating_app_output" style="@style/SonicRoute.BackendButton"
+        android:text="@string/audio_app_output" android:drawableStart="@drawable/ic_route"
+        android:drawableEnd="@drawable/ic_next" />
+    <Button android:id="@+id/floating_vendor_volume" style="@style/SonicRoute.BackendButton"
+        android:text="@string/native_route_vendor_volume" android:drawableStart="@drawable/ic_audio"
+        android:drawableEnd="@drawable/ic_next" android:visibility="gone" />
+</LinearLayout>

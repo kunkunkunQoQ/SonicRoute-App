@@ -2,6 +2,7 @@ package org.sonicroute.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
@@ -10,10 +11,32 @@ import org.sonicroute.core.Capability
 import org.sonicroute.core.CapabilityStatus
 import org.sonicroute.core.PcAudioOffer
 import org.sonicroute.core.PcAudioSource
+import org.sonicroute.core.PcAudioSelection
 import org.sonicroute.core.PcListenPhase
 import org.sonicroute.core.SrapPcmInput
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
+
+internal fun canPlayPcAudio(snap: SonicRouteRuntimeSnapshot) = snap.permissions.entry(Capability.PLAY_AUDIO).let {
+    it.status == CapabilityStatus.AVAILABLE && it.limits["pcm"] == SrapPcmInput.FORMAT
+}
+
+internal fun availablePcAudioSources(sources: List<PcAudioSource>) = sources.groupBy { it.peer }.values
+    .mapNotNull { it.singleOrNull() }.filter { it.offer == PcAudioOffer.AVAILABLE || it.offer == PcAudioOffer.NEEDS_AUTHORIZATION }
+
+internal fun Context.pcListeningDetail(selection: PcAudioSelection, name: String): String {
+    val label = when (selection.phase) {
+        PcListenPhase.WAITING -> if (selection.source.offer == PcAudioOffer.NEEDS_AUTHORIZATION)
+            R.string.pc_listen_await_permission else R.string.pc_listen_waiting
+        PcListenPhase.PLAYING -> R.string.pc_listen_playing
+        PcListenPhase.STOPPED -> R.string.pc_listen_stopped
+        PcListenPhase.DECLINED -> R.string.pc_listen_declined
+        PcListenPhase.FAILED -> R.string.pc_listen_failed
+        PcListenPhase.NO_AUDIO -> R.string.pc_listen_silent
+        PcListenPhase.APPROVAL_TIMED_OUT -> R.string.pc_listen_permission_timeout
+    }
+    return getString(label, name)
+}
 
 internal class PcAudioListeningPage(private val page: Activity, private val runtime: SonicRouteRuntime,
                                    private val peerNames: PairedComputerNames) {
@@ -36,9 +59,8 @@ internal class PcAudioListeningPage(private val page: Activity, private val runt
         val selection = snap.lan.pcListening.selection
         val active = selection?.request != null
         val sources = snap.lan.pcListening.sources
-        val eligible = available(sources)
-        val play = snap.permissions.entry(Capability.PLAY_AUDIO)
-        val canPlay = play.status == CapabilityStatus.AVAILABLE && play.limits["pcm"] == SrapPcmInput.FORMAT
+        val eligible = availablePcAudioSources(sources)
+        val canPlay = canPlayPcAudio(snap)
         val singleConnection = sources.groupBy { it.peer }.values.any { it.size == 1 }
         val unavailable = when {
             !canPlay -> R.string.pc_listen_output_unavailable
@@ -49,17 +71,7 @@ internal class PcAudioListeningPage(private val page: Activity, private val runt
             else -> R.string.pc_listen_unknown
         }
         val detail = if (!active && unavailable != null) page.getString(unavailable) else selection?.let {
-            val label = when (it.phase) {
-                PcListenPhase.WAITING -> if (it.source.offer == PcAudioOffer.NEEDS_AUTHORIZATION)
-                    R.string.pc_listen_await_permission else R.string.pc_listen_waiting
-                PcListenPhase.PLAYING -> R.string.pc_listen_playing
-                PcListenPhase.STOPPED -> R.string.pc_listen_stopped
-                PcListenPhase.DECLINED -> R.string.pc_listen_declined
-                PcListenPhase.FAILED -> R.string.pc_listen_failed
-                PcListenPhase.NO_AUDIO -> R.string.pc_listen_silent
-                PcListenPhase.APPROVAL_TIMED_OUT -> R.string.pc_listen_permission_timeout
-            }
-            page.getString(label, peerNames.label(snap.lan, it.source.peer))
+            page.pcListeningDetail(it, peerNames.label(snap.lan, it.source.peer))
         }
         if (button.isActivated != active) {
             button.isActivated = active
@@ -74,7 +86,7 @@ internal class PcAudioListeningPage(private val page: Activity, private val runt
     }
 
     private fun choose(snap: SonicRouteRuntimeSnapshot) {
-        val sources = available(snap.lan.pcListening.sources)
+        val sources = availablePcAudioSources(snap.lan.pcListening.sources)
         if (sources.isEmpty()) { changed(); return }
         fun select(source: PcAudioSource) {
             if (!runtime.requestPcAudio(source.session, source.peer)) changed()
@@ -89,9 +101,6 @@ internal class PcAudioListeningPage(private val page: Activity, private val runt
             .setNegativeButton(android.R.string.cancel, null).show()
         picker?.setOnDismissListener { picker = null }
     }
-
-    private fun available(sources: List<PcAudioSource>) = sources.groupBy { it.peer }.values
-        .mapNotNull { it.singleOrNull() }.filter { it.offer == PcAudioOffer.AVAILABLE || it.offer == PcAudioOffer.NEEDS_AUTHORIZATION }
 
     private fun changed() = Toast.makeText(page, R.string.pc_listen_changed, Toast.LENGTH_SHORT).show()
     fun dismiss() { picker?.dismiss(); picker = null }

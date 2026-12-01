@@ -98,6 +98,10 @@ TCP/TLS 连接只公开本协议。首个完整帧须为 `hello`，校验协议�
 - `request` 体为 `{op, capabilityRevision, params, idempotencyKey?}`。`response` 使用原请求 `id`，体为 `{status:"done"|"pending"|"error", result?, error?, reason?, retryable?}`。`error` 使用前述 14 个错误 ID。`cancel` 的体为 `{requestId}` 或 `{streamId}`，取消和关闭幂等。`event` 的体为 `{name, ...eventFields}`。
 - 二进制媒体按协商过的 codec、PTS、上限、序号和分片规则重组。每路流拥有有界窗口，控制与取消优先，慢消费者背压。
 
+### 电脑撤销自身的手机 App 信任
+
+`trust.forgetSelf` 是 SRAP 1.0 的可选能力。已认证会话宣告 `available` 且作用域为 `current_peer` 时，电脑可以发送同名操作、当前能力修订和空的 `params` 对象。该操作不接受目标公钥或幂等键，只能删除当前会话认证时使用的电脑配对记录；Android 系统的 ADB 授权由系统管理。手机持久化删除后返回 `done`，结果为 `{"forgotten":true}`，随后结束该电脑的会话。断线可能发生在持久化和接收回执之间。此时应提示在手机配对管理中核对，禁止自动重发。旧客户端忽略此能力，旧手机可由用户在手机端手动撤销。
+
 ### 音量、输出键及路由验收
 
 | `volume.get` / `volume.set` 的 `params.scope` | 寻址、效果与回读 |

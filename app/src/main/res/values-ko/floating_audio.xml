@@ -1,0 +1,5 @@
+<resources>
+    <string name="floating_audio_mute">미디어 음소거</string>
+    <string name="floating_audio_unmute">미디어 음소거 해제</string>
+    <string name="floating_audio_to_pc">컴퓨터로 보내는 음량</string>
+</resources>

@@ -1,0 +1,23 @@
+<resources>
+    <string name="floating_ball_title">Bouton flottant</string>
+    <string name="floating_ball_enable">Afficher le bouton flottant</string>
+    <string name="floating_ball_permission">Pour utiliser le bouton flottant, autorisez SonicRoute à s’afficher par-dessus les autres applications.</string>
+    <string name="floating_ball_size_value">Taille · %1$d dp</string>
+    <string name="floating_ball_opacity_value">Opacité · %1$d %%</string>
+    <string name="floating_ball_snap">Aligner sur le bord de l’écran</string>
+    <string name="floating_ball_fade">Atténuer le bouton en cas d’inactivité</string>
+    <string name="floating_ball_connected_only">Afficher uniquement en cas de connexion à un ordinateur</string>
+    <string name="floating_ball_alerts">Signaler les nouvelles demandes des ordinateurs</string>
+    <string name="floating_ball_reset_position">Rétablir la position par défaut</string>
+    <string name="floating_ball_position_reset">La position par défaut a été rétablie.</string>
+    <string name="floating_ball_expand">Ouvrir le panneau rapide</string>
+    <string name="floating_ball_collapse">Fermer le panneau rapide</string>
+    <string name="floating_ball_notification_title">Le bouton flottant est activé</string>
+    <string name="floating_ball_notification_text">Touchez le bouton flottant pour régler le son ou gérer les connexions aux ordinateurs.</string>
+    <string name="floating_ball_unavailable">Android n’a pas pu afficher le bouton flottant. Vérifiez que SonicRoute est autorisé à s’afficher par-dessus les autres applications, puis réessayez.</string>
+    <plurals name="floating_ball_requests">
+        <item quantity="one">%1$d demande d’un ordinateur en attente</item>
+        <item quantity="many">%1$d demandes d’ordinateurs en attente</item>
+        <item quantity="other">%1$d demandes d’ordinateurs en attente</item>
+    </plurals>
+</resources>

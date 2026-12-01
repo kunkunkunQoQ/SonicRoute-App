@@ -1,0 +1,22 @@
+<resources>
+    <string name="floating_ball_title">Floating button</string>
+    <string name="floating_ball_enable">Show floating button</string>
+    <string name="floating_ball_permission">To use the floating button, allow SonicRoute to display over other apps.</string>
+    <string name="floating_ball_size_value">Size · %1$d dp</string>
+    <string name="floating_ball_opacity_value">Opacity · %1$d%%</string>
+    <string name="floating_ball_snap">Snap to screen edges</string>
+    <string name="floating_ball_fade">Dim when idle</string>
+    <string name="floating_ball_connected_only">Show only when connected to a computer</string>
+    <string name="floating_ball_alerts">Highlight new requests from computers</string>
+    <string name="floating_ball_reset_position">Reset position</string>
+    <string name="floating_ball_position_reset">Default position restored.</string>
+    <string name="floating_ball_expand">Open quick panel</string>
+    <string name="floating_ball_collapse">Close quick panel</string>
+    <string name="floating_ball_notification_title">Floating button is on</string>
+    <string name="floating_ball_notification_text">Tap the floating button to adjust sound or manage computer connections.</string>
+    <string name="floating_ball_unavailable">Android couldn’t show the floating button. Check that SonicRoute can display over other apps and try again.</string>
+    <plurals name="floating_ball_requests">
+        <item quantity="one">%1$d pending request from a computer</item>
+        <item quantity="other">%1$d pending requests from computers</item>
+    </plurals>
+</resources>

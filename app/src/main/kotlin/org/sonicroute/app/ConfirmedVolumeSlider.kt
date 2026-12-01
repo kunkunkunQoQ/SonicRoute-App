@@ -4,6 +4,8 @@ import android.os.Build
 import android.view.View
 import android.widget.SeekBar
 import android.widget.TextView
+import org.sonicroute.platform.SharedPlaybackState
+import org.sonicroute.platform.SonicRouteRuntime
 
 /** A drag belongs to one playback session. Between gestures, display the last acknowledged gain. */
 internal class ConfirmedVolumeSlider<Owner : Any>(
@@ -68,5 +70,26 @@ internal class ConfirmedVolumeSlider<Owner : Any>(
         touching = false
         dragOwner = null
         showConfirmed()
+    }
+}
+
+/** Both entry points edit the same locally authorized capture, including a pending first PCM packet. */
+internal class CaptureSendVolumeControl(row: View, private val runtime: SonicRouteRuntime, label: Int = R.string.capture_send_volume) {
+    private val title = row.context.getString(label)
+    private var previous: SharedPlaybackState? = null
+    private val slider: ConfirmedVolumeSlider<Long> = ConfirmedVolumeSlider(row,
+        row.findViewById(R.id.capture_volume_slider), row.findViewById(R.id.capture_volume_value)) { grant, percent ->
+        runtime.setPlaybackSharingVolume(grant, percent)
+        render(runtime.currentSnapshot().playbackSharing)
+    }
+
+    init { row.findViewById<TextView>(R.id.capture_volume_title).text = title }
+
+    fun render(sharing: SharedPlaybackState?) {
+        val active = sharing?.takeIf { it.ready }
+        if (previous == active) return
+        previous = active
+        slider.bind(active?.grantId, title, active?.sentVolume, active?.requestedVolume,
+            pending = active != null && active.sentVolume != active.requestedVolume)
     }
 }

@@ -48,4 +48,5 @@
     <string name="notification_screen_stop">停止投放</string>
     <string name="notification_screen_waiting">正在等待 %1$s 開啟投放畫面</string>
     <string name="notification_verify_connection">有電腦連線需要確認，輕觸以檢視。</string>
+    <string name="notification_android_confirmation">等待 Android 系統確認</string>
 </resources>

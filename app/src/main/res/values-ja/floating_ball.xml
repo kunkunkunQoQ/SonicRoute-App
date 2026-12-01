@@ -1,0 +1,21 @@
+<resources>
+    <string name="floating_ball_title">フローティングボタン</string>
+    <string name="floating_ball_enable">フローティングボタンを表示</string>
+    <string name="floating_ball_permission">フローティングボタンを使うには、SonicRoute に他のアプリの上への表示を許可してください。</string>
+    <string name="floating_ball_size_value">サイズ · %1$d dp</string>
+    <string name="floating_ball_opacity_value">不透明度 · %1$d%%</string>
+    <string name="floating_ball_snap">画面の端に吸着</string>
+    <string name="floating_ball_fade">操作していないときは薄く表示</string>
+    <string name="floating_ball_connected_only">パソコンとの接続中のみ表示</string>
+    <string name="floating_ball_alerts">パソコンからのリクエストを強調表示</string>
+    <string name="floating_ball_reset_position">位置を初期設定に戻す</string>
+    <string name="floating_ball_position_reset">初期位置に戻しました。</string>
+    <string name="floating_ball_expand">クイックパネルを開く</string>
+    <string name="floating_ball_collapse">クイックパネルを閉じる</string>
+    <string name="floating_ball_notification_title">フローティングボタンはオンです</string>
+    <string name="floating_ball_notification_text">フローティングボタンをタップすると、音量の調整やパソコンとの接続管理ができます。</string>
+    <string name="floating_ball_unavailable">フローティングボタンを表示できませんでした。SonicRoute に他のアプリの上への表示が許可されているか確認して、もう一度お試しください。</string>
+    <plurals name="floating_ball_requests">
+        <item quantity="other">パソコンからの未処理のリクエストが %1$d 件あります</item>
+    </plurals>
+</resources>

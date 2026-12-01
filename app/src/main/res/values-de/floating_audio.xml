@@ -1,0 +1,5 @@
+<resources>
+    <string name="floating_audio_mute">Medien stummschalten</string>
+    <string name="floating_audio_unmute">Stummschaltung der Medien aufheben</string>
+    <string name="floating_audio_to_pc">An den Computer gesendete Lautstärke</string>
+</resources>

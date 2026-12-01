@@ -1,0 +1,8 @@
+<resources>
+    <string name="floating_manage_computers">Computer verwalten</string>
+    <string name="floating_retry_connection">Erneut verbinden</string>
+    <string name="floating_choose_computer">Computer auswählen</string>
+    <string name="floating_computer_state">%1$s · %2$s</string>
+    <string name="floating_app_lan">SonicRoute-App · Lokales Netzwerk</string>
+    <string name="floating_end_session">Diese Verbindung trennen</string>
+</resources>

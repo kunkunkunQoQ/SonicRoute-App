@@ -33,7 +33,7 @@ private fun selectedAccent(context: Context): AccentOption {
     return accents.first { it.value == saved }
 }
 
-internal fun Activity.applyAccentTheme() {
+internal fun Context.applyAccentTheme() {
     val overlay = selectedAccent(this).overlay
     if (overlay != 0) theme.applyStyle(overlay, true)
 }

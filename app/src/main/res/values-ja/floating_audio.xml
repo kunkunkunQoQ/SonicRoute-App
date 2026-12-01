@@ -1,0 +1,5 @@
+<resources>
+    <string name="floating_audio_mute">メディアをミュート</string>
+    <string name="floating_audio_unmute">メディアのミュートを解除</string>
+    <string name="floating_audio_to_pc">パソコンに送る音量</string>
+</resources>

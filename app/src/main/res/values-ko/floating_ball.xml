@@ -1,0 +1,21 @@
+<resources>
+    <string name="floating_ball_title">플로팅 버튼</string>
+    <string name="floating_ball_enable">플로팅 버튼 표시</string>
+    <string name="floating_ball_permission">플로팅 버튼을 사용하려면 SonicRoute에 다른 앱 위에 표시할 권한을 허용하세요.</string>
+    <string name="floating_ball_size_value">크기 · %1$d dp</string>
+    <string name="floating_ball_opacity_value">불투명도 · %1$d%%</string>
+    <string name="floating_ball_snap">화면 가장자리에 붙이기</string>
+    <string name="floating_ball_fade">사용하지 않을 때 흐리게 표시</string>
+    <string name="floating_ball_connected_only">컴퓨터에 연결된 동안에만 표시</string>
+    <string name="floating_ball_alerts">컴퓨터에서 새 요청이 오면 알림</string>
+    <string name="floating_ball_reset_position">기본 위치로 되돌리기</string>
+    <string name="floating_ball_position_reset">기본 위치로 되돌렸습니다.</string>
+    <string name="floating_ball_expand">빠른 패널 열기</string>
+    <string name="floating_ball_collapse">빠른 패널 닫기</string>
+    <string name="floating_ball_notification_title">플로팅 버튼이 켜져 있습니다</string>
+    <string name="floating_ball_notification_text">플로팅 버튼을 눌러 음량을 조절하거나 컴퓨터 연결을 관리하세요.</string>
+    <string name="floating_ball_unavailable">플로팅 버튼을 표시할 수 없습니다. SonicRoute에 다른 앱 위에 표시할 권한이 있는지 확인한 후 다시 시도하세요.</string>
+    <plurals name="floating_ball_requests">
+        <item quantity="other">대기 중인 컴퓨터 요청 %1$d건</item>
+    </plurals>
+</resources>

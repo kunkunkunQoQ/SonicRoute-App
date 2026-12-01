@@ -30,7 +30,7 @@ Shizuku Root 测试使用另一个 UID 播放的音轨。首页读回扬声器�
 - Windows 通过专用播放器的进程 ID 采集 WASAPI 环回音频，取得 21,120 个非静音字节。小米确认接收 11 个包，正常停止后主会话仍在线。手机主动收听电脑整机声音的入口已在实际 Windows 窗口和本地会话中验证。整机非静音实测因出现无法归属的其他音频而中止。
 - Windows 在已认证的会话中按包名只读查询 `com.tencent.qqmusic`，获得“QQ音乐”及 48×48 PNG。PNG 的 SHA-256 与小米安装的启动器图标一致。
 - 小米 13 完成四轮、共 12 次标签切换。该次窗口采样中 1,978 帧有 2 帧被系统记为卡顿，帧耗时的 P50、P90、P95 和 P99 分别为 5、15、15 和 16 毫秒。
-- 用户要求省去两小时常驻测试，续开发仅记录短时样本。运行依赖沿用项目和 Shizuku 官方 API。
+- 续开发仅记录短时样本，未进行两小时长时常驻测试。运行依赖沿用项目和 Shizuku 官方 API。
 
 ## 已有验证
 
@@ -52,7 +52,7 @@ Shizuku Root 测试使用另一个 UID 播放的音轨。首页读回扬声器�
 | 已连接的真实界面、读屏 | 小米的真实配对、Windows 在线设备行与受控 WAV 播放/暂停已有原图。Windows 新设备行的投屏、声音、拒绝和重试在认证测试对端通过。TalkBack、Narrator 与实体中文输入法的朗读和候选词顺序仍需人工体验。 |
 | 第三方音量、同一轨道多路输出 | 在可还原测试设备上用第三方播放器、物理输出及外部回录核验不同响度和恢复。小米已测后端没有可靠的第三方独立音量读回及恢复。保留手机系统声音助手入口，同一第三方轨道双物理输出尚待核验。 |
 | 后端及外设 | API 29 模拟器完成界面和业务检查。其他实体 ROM、播放中四种后端的完整撤权组合，以及 BLE/SCO、有线、USB 的实际音轨仍需对应系统和外设。 |
-| 稳定性、功耗、时延 | 本轮按用户要求省去两小时连接测试。Windows 与 Android 使用短时性能样本。长时掉电率、声学端到端与连续画面延迟尚缺可控电池工况、物理回录或同步高速相机。 |
+| 稳定性、功耗、时延 | 本轮未进行两小时连接测试。Windows 与 Android 使用短时性能样本。长时掉电率、声学端到端与连续画面延迟尚缺可控电池工况、物理回录或同步高速相机。 |
 | 投屏与输入 | App 投屏提供画面查看。互动虚拟屏和定向输入由同一手机已绑定的有效无线调试连接提供。 |
 
 Android 仓库根目录运行 `gradlew.bat :app:assembleDebug :app:assembleRelease :app:lintDebug :core:check`。Release 沿用未签名构建方式。Windows 从桌面仓库根目录运行 `Native/Build-Product.ps1 -Edition Full -Architecture x64` 和 `Native/Build-Product.ps1 -Edition Lite -Architecture x64`。联调脚本可通过 `-WindowsRepository` 指定桌面源码检出位置。[Windows 源码](https://github.com/kunkunkunQoQ/SonicRoute) · [SRAP 文档](protocol.md) · [协议样本](protocol-fixtures/)

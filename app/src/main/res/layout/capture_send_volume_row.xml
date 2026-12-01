@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/capture_volume_row" style="@style/SonicRoute.Column"
+    android:paddingHorizontal="12dp" android:visibility="gone">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/capture_volume_title" style="@style/SonicRoute.Body"
+            android:layout_width="0dp" android:layout_weight="1" android:labelFor="@id/capture_volume_slider"
+            android:text="@string/capture_send_volume" />
+        <TextView android:id="@+id/capture_volume_value" style="@style/SonicRoute.Body"
+            android:layout_width="wrap_content" android:layout_marginStart="8dp" />
+    </LinearLayout>
+    <SeekBar android:id="@+id/capture_volume_slider" android:layout_width="match_parent"
+        android:layout_height="@dimen/touch_min_height" android:max="100" android:saveEnabled="false" />
+</LinearLayout>

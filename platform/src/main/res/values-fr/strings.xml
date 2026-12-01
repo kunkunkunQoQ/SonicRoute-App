@@ -48,4 +48,5 @@
     <string name="notification_screen_stop">Arrêter la diffusion</string>
     <string name="notification_screen_waiting">En attente de l’ouverture de l’écran par %1$s</string>
     <string name="notification_verify_connection">Appuyez pour vérifier une connexion d’ordinateur.</string>
+    <string name="notification_android_confirmation">En attente de confirmation dans Android</string>
 </resources>

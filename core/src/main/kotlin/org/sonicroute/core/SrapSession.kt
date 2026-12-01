@@ -384,8 +384,9 @@ class PairingWindowController(
  * Every write returns actual platform readback; route changes confirm asynchronously via onRouted.
  */
 interface SrapOperationBridge : SrapMediaBridge, SrapCaptureBridge, SrapDisplayBridge {
-    fun requestSharing(session: String, peer: String, revision: Long, kind: String): OperationResult<Unit> =
+    fun requestSharing(session: String, peer: String, revision: Long, kind: String, requestId: String): OperationResult<Unit> =
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+    fun cancelSharingRequest(session: String, requestId: String) = Unit
     fun currentPermissionSnapshot(): PermissionSnapshot
     fun listAudioOutputs(): List<AudioOutputSink>
     fun listAppCatalog(): AppCatalogSnapshot?
@@ -1095,7 +1096,7 @@ internal class SrapServerConnection(
                     params.fields.size != 1 || kind == null || kind !in setOf("screen", "audio") || idempotencyKey != null ->
                         errorResponseBody(ProtocolError.INVALID_ARGUMENT)
                     lease is OperationResult.Failure -> failureToBody(lease)
-                    else -> when (val result = bridge.requestSharing(sid, peerFingerprint.orEmpty(), expectedCapRev, kind)) {
+                    else -> when (val result = bridge.requestSharing(sid, peerFingerprint.orEmpty(), expectedCapRev, kind, reqId)) {
                         is OperationResult.Done -> doneResponseBody(StrictJson.obj("kind" to StrictJson.str(kind),
                             "state" to StrictJson.str("awaiting_local_consent")))
                         is OperationResult.Failure -> failureToBody(result)
@@ -1696,6 +1697,7 @@ internal class SrapServerConnection(
         val cancelReqId = runCatching { SrapCodec.optionalText(body, "requestId") }.getOrNull()
         val cancelStreamId = if (body.has("streamId")) runCatching { SrapCodec.requiredLong(body, "streamId") }.getOrNull() else null
         if (cancelReqId != null) {
+            bridge.cancelSharingRequest(sid, cancelReqId)
             display.cancelRequest(cancelReqId)
             mediaRequests.cancel(cancelReqId)
             aliases?.cancel(sid, cancelReqId)

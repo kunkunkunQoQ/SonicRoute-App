@@ -82,8 +82,9 @@ class LanServerController(
         { OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val sharedCapture: SharedPlaybackCapture? = null,
     private val sharedScreen: SharedScreenProjection? = null,
-    private val requestLocalSharing: (String, String, String) -> OperationResult<Unit> = { _, _, _ ->
+    private val requestLocalSharing: (String, String, String, String) -> OperationResult<Unit> = { _, _, _, _ ->
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
+    private val cancelLocalSharing: (String, String) -> Unit = { _, _ -> },
     private val onSessionLimitsChanged: () -> Unit = {},
     private val controlSharedMedia: (String, String, Long?, (OperationResult<MediaPlayerSnapshot>) -> Unit) -> AutoCloseable =
         { _, _, _, done -> done(OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)); AutoCloseable {} }
@@ -116,6 +117,7 @@ class LanServerController(
     private var nsdRetry: Runnable? = null
     private var pairingRequestExpiresAt = 0L
     private var advertisedEndpoint: Triple<Network?, Int, Boolean>? = null
+    private var lastManualDiscovery = -4_000L
     private val activeLanNetworks = LinkedHashMap<Network, LanListenerAddress?>()
     /** Absent until Android reports the caller's blocked status for this network. */
     private val networkAllowed = mutableMapOf<Network, Boolean>()
@@ -145,8 +147,11 @@ class LanServerController(
 
 
     private val operationBridge = object : SrapOperationBridge {
-        override fun requestSharing(session: String, peer: String, revision: Long, kind: String) =
-            runAudioCommand(session, revision) { requestLocalSharing(session, peer, kind) }
+        override fun requestSharing(session: String, peer: String, revision: Long, kind: String, requestId: String) =
+            runAudioCommand(session, revision) { requestLocalSharing(session, peer, kind, requestId) }
+        override fun cancelSharingRequest(session: String, requestId: String) {
+            main.post { cancelLocalSharing(session, requestId) }
+        }
         override fun grantsDisplay(session: String, peer: String) = sharedScreen?.granted(session, peer) == true
         override fun openDisplay(session: String, peer: String, revision: Long) = runAudioCommand(session, revision) {
             sharedScreen?.open(session, peer) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
@@ -340,6 +345,12 @@ class LanServerController(
 
     fun uniqueSessionForPeer(fingerprint: String) = tlsServer?.uniqueSessionForPeer(fingerprint)
 
+    fun disconnectPeerSession(fingerprint: String, session: String) {
+        val server = tlsServer ?: return
+        if (!closed && server.uniqueSessionForPeer(fingerprint) == session)
+            worker.execute { if (!closed && tlsServer === server) server.disconnectPeerSession(fingerprint, session) }
+    }
+
     fun requestPcAudio(session: String, peer: String) = tlsServer?.requestPcAudio(session, peer) == true
     fun stopPcAudio(session: String, request: String) = tlsServer?.stopPcAudio(session, request) == true
     fun hasTrustedSession(sessionId: String) = tlsServer?.hasTrustedSession(sessionId) == true
@@ -390,6 +401,26 @@ class LanServerController(
             val ip = bindingIp ?: return
             bindServerAsync(network, ip)
         }
+    }
+
+    /** An explicit reconnect repeats discovery on the same receiver. Connected sessions keep their sockets. */
+    fun retryReceiver() {
+        if (!enabled || closed || handoverPending) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastManualDiscovery < 4_000L) return
+        lastManualDiscovery = now
+        if (lanCallback == null) {
+            val registered = registerLanNetworkCallbackIfNeeded()
+            state = state.copy(lastError = if (registered) null else "network_callback_unavailable")
+            publish()
+            return
+        }
+        val network = bindingNetwork ?: return
+        if (networkAllowed[network] != true) return
+        if (tlsServer != null) {
+            advertisedEndpoint = null
+            updateNsdAdvertisement()
+        } else if (state.lastError == "lan_bind_failed") bindingIp?.let { bindServerAsync(network, it) }
     }
 
     fun closePairingWindow() {

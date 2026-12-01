@@ -1,0 +1,8 @@
+<resources>
+    <string name="floating_manage_computers">管理電腦</string>
+    <string name="floating_retry_connection">重新連線</string>
+    <string name="floating_choose_computer">選擇電腦</string>
+    <string name="floating_computer_state">%1$s · %2$s</string>
+    <string name="floating_app_lan">手機 App · 區域網路</string>
+    <string name="floating_end_session">中斷這次連線</string>
+</resources>

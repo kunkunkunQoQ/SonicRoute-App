@@ -1,0 +1,5 @@
+<resources>
+    <string name="floating_audio_mute">Silenciar el audio multimedia</string>
+    <string name="floating_audio_unmute">Activar el audio multimedia</string>
+    <string name="floating_audio_to_pc">Volumen enviado al ordenador</string>
+</resources>

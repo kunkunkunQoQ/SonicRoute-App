@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission
@@ -28,7 +29,10 @@
         <service
             android:name="org.sonicroute.platform.SonicRouteConnectionService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice|mediaPlayback|mediaProjection" />
+            android:foregroundServiceType="connectedDevice|mediaPlayback|mediaProjection|specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled, always-available floating audio controls when no audio or PC connection is active" />
+        </service>
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

@@ -1,0 +1,22 @@
+<resources>
+    <string name="floating_ball_title">Schwebende Schaltfläche</string>
+    <string name="floating_ball_enable">Schwebende Schaltfläche anzeigen</string>
+    <string name="floating_ball_permission">Erlaube SonicRoute, über anderen Apps zu erscheinen, um die schwebende Schaltfläche zu verwenden.</string>
+    <string name="floating_ball_size_value">Größe · %1$d dp</string>
+    <string name="floating_ball_opacity_value">Deckkraft · %1$d %%</string>
+    <string name="floating_ball_snap">Am Bildschirmrand einrasten</string>
+    <string name="floating_ball_fade">Bei Inaktivität abblenden</string>
+    <string name="floating_ball_connected_only">Nur bei Verbindung mit einem Computer anzeigen</string>
+    <string name="floating_ball_alerts">Neue Anfragen von Computern hervorheben</string>
+    <string name="floating_ball_reset_position">Position zurücksetzen</string>
+    <string name="floating_ball_position_reset">Die Standardposition wurde wiederhergestellt.</string>
+    <string name="floating_ball_expand">Schnellzugriff öffnen</string>
+    <string name="floating_ball_collapse">Schnellzugriff schließen</string>
+    <string name="floating_ball_notification_title">Schwebende Schaltfläche ist aktiviert</string>
+    <string name="floating_ball_notification_text">Tippe auf die schwebende Schaltfläche, um den Ton oder die Computerverbindungen zu steuern.</string>
+    <string name="floating_ball_unavailable">Android konnte die schwebende Schaltfläche nicht anzeigen. Prüfe, ob SonicRoute über anderen Apps erscheinen darf, und versuche es erneut.</string>
+    <plurals name="floating_ball_requests">
+        <item quantity="one">%1$d ausstehende Anfrage von einem Computer</item>
+        <item quantity="other">%1$d ausstehende Anfragen von Computern</item>
+    </plurals>
+</resources>

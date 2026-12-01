@@ -36,4 +36,5 @@
     <string name="notification_pair_review">%1$s wants to pair. Tap to review.</string>
     <string name="notification_pair_waiting">Waiting for pairing confirmation on %1$s</string>
     <string name="notification_verify_connection">Tap to review a computer connection.</string>
+    <string name="notification_android_confirmation">Waiting for Android confirmation</string>
 </resources>

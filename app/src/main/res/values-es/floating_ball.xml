@@ -1,0 +1,23 @@
+<resources>
+    <string name="floating_ball_title">Botón flotante</string>
+    <string name="floating_ball_enable">Mostrar el botón flotante</string>
+    <string name="floating_ball_permission">Para usar el botón flotante, permite que SonicRoute se muestre sobre otras aplicaciones.</string>
+    <string name="floating_ball_size_value">Tamaño · %1$d dp</string>
+    <string name="floating_ball_opacity_value">Opacidad · %1$d %%</string>
+    <string name="floating_ball_snap">Ajustar al borde de la pantalla</string>
+    <string name="floating_ball_fade">Atenuar cuando no se use</string>
+    <string name="floating_ball_connected_only">Mostrar solo cuando haya un ordenador conectado</string>
+    <string name="floating_ball_alerts">Destacar nuevas solicitudes de los ordenadores</string>
+    <string name="floating_ball_reset_position">Restablecer la posición</string>
+    <string name="floating_ball_position_reset">Se ha restablecido la posición predeterminada.</string>
+    <string name="floating_ball_expand">Abrir el panel rápido</string>
+    <string name="floating_ball_collapse">Cerrar el panel rápido</string>
+    <string name="floating_ball_notification_title">El botón flotante está activado</string>
+    <string name="floating_ball_notification_text">Toca el botón flotante para ajustar el sonido o gestionar las conexiones con los ordenadores.</string>
+    <string name="floating_ball_unavailable">Android no ha podido mostrar el botón flotante. Comprueba que SonicRoute tenga permiso para mostrarse sobre otras aplicaciones y vuelve a intentarlo.</string>
+    <plurals name="floating_ball_requests">
+        <item quantity="one">%1$d solicitud pendiente de un ordenador</item>
+        <item quantity="many">%1$d solicitudes pendientes de ordenadores</item>
+        <item quantity="other">%1$d solicitudes pendientes de ordenadores</item>
+    </plurals>
+</resources>

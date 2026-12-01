@@ -1,0 +1,8 @@
+<resources>
+    <string name="floating_manage_computers">パソコンを管理</string>
+    <string name="floating_retry_connection">再接続</string>
+    <string name="floating_choose_computer">パソコンを選択</string>
+    <string name="floating_computer_state">%1$s · %2$s</string>
+    <string name="floating_app_lan">SonicRoute アプリ · ローカルネットワーク</string>
+    <string name="floating_end_session">この接続を終了</string>
+</resources>

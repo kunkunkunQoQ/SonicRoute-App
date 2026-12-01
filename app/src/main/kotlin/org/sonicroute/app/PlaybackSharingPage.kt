@@ -21,13 +21,10 @@ internal class PlaybackSharingPage(private val page: Activity, private val runti
                                   private val peerNames: PairedComputerNames) {
     private val button = page.findViewById<Button>(R.id.capture_playback)
     private val status = page.findViewById<TextView>(R.id.capture_playback_status)
-    private val volume: ConfirmedVolumeSlider<Long> = ConfirmedVolumeSlider(page.findViewById(R.id.capture_volume_row),
-        page.findViewById(R.id.capture_volume_slider), page.findViewById(R.id.capture_volume_value)) { grantId, percent ->
-        runtime.setPlaybackSharingVolume(grantId, percent)
-        renderVolume(runtime.currentSnapshot().playbackSharing)
-    }
+    private val volume = CaptureSendVolumeControl(page.findViewById(R.id.capture_volume_row), runtime)
     private var peer = saved?.getString("capturePeer")
     private var session = saved?.getString("captureSession")
+    private var reviewId = saved?.getString("captureReview")
     private var picker: AlertDialog? = null
     private var dialogGrant: Long? = null
 
@@ -38,14 +35,15 @@ internal class PlaybackSharingPage(private val page: Activity, private val runti
                 snap.playbackSharing?.needsAudioScope == true && canChoose(snap) -> showScope(snap, snap.playbackSharing!!)
                 snap.playbackSharing != null -> runtime.stopSharingPlayback()
                 session == null && snap.screenSharing == null ->
-                    picker = chooseProjectionPeer(page, runtime, snap, peerNames, R.string.capture_peer, R.string.capture_description, ::request)
+                    picker = chooseProjectionPeer(page, runtime, snap, peerNames, R.string.capture_peer, R.string.capture_description,
+                        { pin, sid -> request(pin, sid) })
             }
         }
     }
 
     fun render(snap: SonicRouteRuntimeSnapshot) {
         val sharing = snap.playbackSharing
-        renderVolume(sharing)
+        volume.render(sharing)
         if (dialogGrant != null && dialogGrant != sharing?.grantId) dismissPicker()
         val detail = sharing?.let {
             val target = peerNames.label(snap.lan, sharing.peer)
@@ -70,16 +68,11 @@ internal class PlaybackSharingPage(private val page: Activity, private val runti
         } else button.setText(if (sharing == null) R.string.capture_title else R.string.capture_stop)
     }
 
-    private fun renderVolume(sharing: SharedPlaybackState?) {
-        val active = sharing?.takeIf { it.ready }
-        volume.bind(active?.grantId, page.getString(R.string.capture_send_volume), active?.sentVolume,
-            active?.requestedVolume, pending = active != null && active.sentVolume != active.requestedVolume)
-    }
-
-    fun request(pin: String, sid: String) {
+    fun request(pin: String, sid: String, review: String? = null) {
         if (session != null) return
         dismissPicker()
-        if (runtime.captureSessionForPeer(pin) != sid) { show(R.string.capture_expired); return }
+        reviewId = review
+        if (!currentTarget(pin, sid)) { clear(); show(R.string.capture_expired); return }
         peer = pin
         session = sid
         if (page.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) project()
@@ -87,7 +80,9 @@ internal class PlaybackSharingPage(private val page: Activity, private val runti
     }
 
     private fun project() {
-        if (session == null || peer?.let(runtime::captureSessionForPeer) != session) { clear(); show(R.string.capture_expired); return }
+        val pin = peer
+        val sid = session
+        if (pin == null || sid == null || !currentTarget(pin, sid)) { clear(); show(R.string.capture_expired); return }
         runCatching {
             val manager = page.getSystemService(MediaProjectionManager::class.java)
             val intent = if (Build.VERSION.SDK_INT >= 34)
@@ -181,17 +176,27 @@ internal class PlaybackSharingPage(private val page: Activity, private val runti
         if (code != PROJECT) return
         val pin = peer
         val sid = session
-        clear()
-        if (result == Activity.RESULT_OK && data != null &&
-            (pin == null || sid == null || !runtime.sharePlayback(null, pin, sid, result, data))) show(R.string.capture_refused)
+        try {
+            if (result == Activity.RESULT_OK && data != null &&
+                (pin == null || sid == null || !currentTarget(pin, sid) || !runtime.sharePlayback(null, pin, sid, result, data))) {
+                show(R.string.capture_refused)
+            }
+        } finally { clear() }
     }
 
     fun save(bundle: Bundle) {
         bundle.putString("capturePeer", peer)
         bundle.putString("captureSession", session)
+        bundle.putString("captureReview", reviewId)
     }
     val pending get() = session != null
-    private fun clear() { peer = null; session = null }
+    private fun currentTarget(pin: String, sid: String) = runtime.captureSessionForPeer(pin) == sid &&
+        reviewId?.let { runtime.canCompleteSharingReview(it, sid, pin, "audio") } != false
+    private fun clear() {
+        val finished = reviewId
+        peer = null; session = null; reviewId = null
+        runtime.finishSharingReview(finished)
+    }
     private fun show(id: Int) { Toast.makeText(page, id, Toast.LENGTH_LONG).show() }
     private companion object { const val RECORD = 1401; const val PROJECT = 1402 }
 }

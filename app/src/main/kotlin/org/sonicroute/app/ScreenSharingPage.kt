@@ -76,6 +76,7 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
                                 private val peerNames: PairedComputerNames) {
     private var peer = saved?.getString("screenPeer")
     private var session = saved?.getString("screenSession")
+    private var reviewId = saved?.getString("screenReview")
     private var picker: AlertDialog? = null
     private val button = page.findViewById<Button>(R.id.share_screen)
     private val status = page.findViewById<TextView>(R.id.share_screen_status)
@@ -91,15 +92,16 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
             }
             if (session != null || current.playbackSharing != null) return@setOnClickListener
             val guide = if (Build.VERSION.SDK_INT >= 34) R.string.screen_guide else R.string.screen_full_guide
-            picker = chooseProjectionPeer(page, runtime, current, peerNames, R.string.screen_peer, guide, ::requestProjection)
+            picker = chooseProjectionPeer(page, runtime, current, peerNames, R.string.screen_peer, guide, { pin, sid -> requestProjection(pin, sid) })
         }
     }
 
     val pending get() = session != null
-    fun requestProjection(pin: String, sid: String) {
+    fun requestProjection(pin: String, sid: String, review: String? = null) {
         if (pending) return
         picker = null
-        if (runtime.captureSessionForPeer(pin) != sid) { failed(); return }
+        reviewId = review
+        if (!currentTarget(pin, sid)) { clear(); failed(); return }
         peer = pin
         session = sid
         if (page.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) launchProjection()
@@ -115,7 +117,7 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
     private fun launchProjection() {
         val pin = peer
         val sid = session
-        if (pin == null || sid == null || runtime.captureSessionForPeer(pin) != sid) {
+        if (pin == null || sid == null || !currentTarget(pin, sid)) {
             clear()
             failed()
             return
@@ -147,15 +149,27 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
         if (code != PROJECT) return
         val pin = peer
         val sid = session
-        clear()
-        if (result != Activity.RESULT_OK || data == null) return
-        val (w, h) = if (Build.VERSION.SDK_INT >= 30) page.windowManager.maximumWindowMetrics.bounds.let { it.width() to it.height() }
-            else DisplayMetrics().apply { page.windowManager.defaultDisplay.getRealMetrics(this) }.let { it.widthPixels to it.heightPixels }
-        if (pin == null || sid == null || !runtime.shareScreen(sid, pin, result, data, w, h, page.resources.displayMetrics.densityDpi)) failed()
+        try {
+            if (result != Activity.RESULT_OK || data == null) return
+            val (w, h) = if (Build.VERSION.SDK_INT >= 30) page.windowManager.maximumWindowMetrics.bounds.let { it.width() to it.height() }
+                else DisplayMetrics().apply { page.windowManager.defaultDisplay.getRealMetrics(this) }.let { it.widthPixels to it.heightPixels }
+            if (pin == null || sid == null || !currentTarget(pin, sid) ||
+                !runtime.shareScreen(sid, pin, result, data, w, h, page.resources.displayMetrics.densityDpi)) failed()
+        } finally { clear() }
     }
 
-    fun save(bundle: Bundle) { bundle.putString("screenPeer", peer); bundle.putString("screenSession", session) }
-    private fun clear() { peer = null; session = null }
+    fun save(bundle: Bundle) {
+        bundle.putString("screenPeer", peer)
+        bundle.putString("screenSession", session)
+        bundle.putString("screenReview", reviewId)
+    }
+    private fun currentTarget(pin: String, sid: String) = runtime.captureSessionForPeer(pin) == sid &&
+        reviewId?.let { runtime.canCompleteSharingReview(it, sid, pin, "screen") } != false
+    private fun clear() {
+        val finished = reviewId
+        peer = null; session = null; reviewId = null
+        runtime.finishSharingReview(finished)
+    }
     private fun failed() { Toast.makeText(page, R.string.screen_failed, Toast.LENGTH_LONG).show() }
     private companion object { const val PROJECT = 1403; const val RECORD = 1405 }
 }

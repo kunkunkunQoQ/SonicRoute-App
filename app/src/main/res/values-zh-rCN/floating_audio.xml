@@ -1,0 +1,5 @@
+<resources>
+    <string name="floating_audio_mute">静音媒体</string>
+    <string name="floating_audio_unmute">恢复媒体声音</string>
+    <string name="floating_audio_to_pc">发送到电脑的音量</string>
+</resources>

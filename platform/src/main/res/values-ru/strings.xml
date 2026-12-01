@@ -48,4 +48,5 @@
     <string name="notification_screen_stop">Остановить трансляцию</string>
     <string name="notification_screen_waiting">Ожидание открытия экрана на %1$s</string>
     <string name="notification_verify_connection">Нажмите, чтобы проверить подключение компьютера.</string>
+    <string name="notification_android_confirmation">Ожидание подтверждения в Android</string>
 </resources>

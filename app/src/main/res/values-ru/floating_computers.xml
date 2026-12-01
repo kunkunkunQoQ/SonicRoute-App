@@ -1,0 +1,8 @@
+<resources>
+    <string name="floating_manage_computers">Управление компьютерами</string>
+    <string name="floating_retry_connection">Подключиться снова</string>
+    <string name="floating_choose_computer">Выбрать компьютер</string>
+    <string name="floating_computer_state">%1$s · %2$s</string>
+    <string name="floating_app_lan">Приложение SonicRoute · Локальная сеть</string>
+    <string name="floating_end_session">Завершить это соединение</string>
+</resources>

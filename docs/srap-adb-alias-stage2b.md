@@ -4,6 +4,8 @@
 
 ## 控制流
 
+支持 Android 用户隔离的 App 会在已认证的 `identity.alias.adb` 能力条目中发送可选字符串 `limits.appUid`。该值是本次安装进程的完整十进制 UID（含 Android 用户作用域），取自 `Process.myUid()`。Windows 可通过同一 ADB 附件核对指定用户下 `org.sonicroute.app` 的完整 UID，并继续进行下述双向签名证明。旧 App 缺省此字段，不能据此确认用户作用域。能力通过现有 SRAP 1.0 能力表协商，签名输入及帧格式保持兼容。
+
 1. Windows 设备页由用户选择现有 **ADB 档案** 和 **已配对 App**。取当前已验证的 ADB 附件、进程内附件代次和档案版本。为本次操作保留 16 字节随机 `attachment` 标记，映射到该附件和代次。计算 `profileRef = SHA256(ASCII("SRAP1/PROFILE") || 00 || UTF8(profile.Id))`。主通道使用双方固定公钥的当前已认证 LAN 会话。请求 `alias.bind.begin`，体为 `{profileRef, attachment}`，沿用 `request`、能力修订和 `id`。每个 App 安装同时只允许一个绑定窗口。
 2. Android 通过本地界面确认当前已配对电脑及绑定动作。等待确认最多 60 秒，拒绝或超时通过同请求返回错误。已确认时为本次授权开独占临时 **IPv4 127.0.0.1** TLS 动态端口，生成 `bindId` 16 字节、`challenge` 32 字节。其主会话响应为 `status:"done", result:{bindId, challenge, port, expiresInMs:30000}`。开始签发后仅开放 30 秒，主会话断开、信任撤销、用户取消或本地接收结束立即清理。主通道从始至终保持同一代，重连不能延用窗口。
 3. Windows 通过已选 ADB 附件申请自己的临时 `tcp:0 -> tcp:<port>` forward。必须核实管理器仍持有原附件和同代授权，选择能证明该附件的 transport ID 或进程内附件句柄。禁止全局选机、模糊序列匹配、复用旧 forward、LAN 回退。PC 端仅连接本机回环并确认 forward 的所有权和对应远端端口。外部 ADB 下无法保证本机回环绑定或精确清理的实现关闭此能力。

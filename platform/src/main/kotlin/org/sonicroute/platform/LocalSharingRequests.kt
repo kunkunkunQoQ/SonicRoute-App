@@ -1,0 +1,112 @@
+package org.sonicroute.platform
+
+import android.os.Handler
+import android.os.SystemClock
+import org.sonicroute.core.OperationResult
+import org.sonicroute.core.ProtocolError
+import java.util.UUID
+
+class LocalSharingRequest internal constructor(
+    val session: String, val peer: String, val kind: String, val name: String,
+    val localId: String = UUID.randomUUID().toString()
+)
+
+/** Main-looper state shared by the activity, notification and overlay. No permission tokens are stored here. */
+internal class LocalSharingRequests(private val main: Handler, private val changed: () -> Unit) {
+    private class Entry(val request: LocalSharingRequest, val expires: Long) {
+        val wireIds = mutableSetOf<String>()
+    }
+    private data class Receipt(val session: String, val id: String)
+    private val entries = mutableListOf<Entry>()
+    private val retired = linkedMapOf<Receipt, Long>()
+    private val lastPrompts = mutableMapOf<Pair<String, String>, Long>()
+    private val expire = Runnable { expireDue() }
+    var snapshot: List<LocalSharingRequest> = emptyList()
+        private set
+    var reviewing: String? = null
+        private set
+
+    fun offer(session: String, peer: String, kind: String, name: String, wireId: String): OperationResult<Unit> {
+        val now = SystemClock.elapsedRealtime()
+        expireDue()
+        retired.entries.removeAll { now >= it.value }
+        if (Receipt(session, wireId) in retired) return OperationResult.Failure(ProtocolError.CANCELED)
+        val repeated = entries.find { it.request.session == session && wireId in it.wireIds }
+        if (repeated != null) return if (repeated.request.kind == kind) OperationResult.Done(Unit)
+            else OperationResult.Failure(ProtocolError.INVALID_ARGUMENT)
+        val equivalent = entries.find { it.request.session == session && it.request.kind == kind }
+        if (equivalent != null) {
+            if (equivalent.wireIds.size >= MAX_WIRE_IDS) return OperationResult.Failure(ProtocolError.BUSY)
+            equivalent.wireIds += wireId
+            return OperationResult.Done(Unit)
+        }
+        lastPrompts.entries.removeAll { now - it.value >= 4_000L }
+        val source = peer to kind
+        if (entries.size >= MAX_PENDING || source in lastPrompts) return OperationResult.Failure(ProtocolError.BUSY)
+        entries += Entry(LocalSharingRequest(session, peer, kind, name), now + DEADLINE_MS).apply { wireIds += wireId }
+        lastPrompts[source] = now
+        updated()
+        return OperationResult.Done(Unit)
+    }
+
+    fun claim(request: LocalSharingRequest): Boolean {
+        expireDue()
+        if (reviewing != null || entries.none { it.request === request }) return false
+        reviewing = request.localId
+        changed()
+        return true
+    }
+
+    fun withdraw(session: String, wireId: String) =
+        removeIf { it.request.session == session && wireId in it.wireIds }
+
+    fun dismiss(request: LocalSharingRequest) = removeIf { it.request === request }
+
+    fun finish(id: String) = removeIf { it.request.localId == id }
+
+    fun isReviewing(id: String, session: String, peer: String, kind: String): Boolean {
+        expireDue()
+        return reviewing == id && entries.any {
+            it.request.localId == id && it.request.session == session && it.request.peer == peer && it.request.kind == kind
+        }
+    }
+
+    fun retainSessions(current: (LocalSharingRequest) -> Boolean) = removeIf { !current(it.request) }
+
+    fun clear() = removeIf { true }
+
+    fun expireDue() {
+        if (entries.isEmpty()) return
+        val now = SystemClock.elapsedRealtime()
+        removeIf { now >= it.expires }
+    }
+
+    private fun removeIf(remove: (Entry) -> Boolean) {
+        if (entries.isEmpty()) return
+        val now = SystemClock.elapsedRealtime()
+        val removed = entries.removeAll {
+            if (!remove(it)) return@removeAll false
+            if (reviewing == it.request.localId) reviewing = null
+            for (id in it.wireIds) retired[Receipt(it.request.session, id)] = now + DEADLINE_MS
+            true
+        }
+        if (!removed) return
+        while (retired.size > MAX_RECEIPTS) retired.remove(retired.keys.first())
+        updated()
+    }
+
+    private fun updated() {
+        snapshot = entries.map { it.request }
+        main.removeCallbacks(expire)
+        // All requests have the same TTL and retain insertion order. Only the first deadline needs a wakeup.
+        entries.firstOrNull()?.let { main.postDelayed(expire, (it.expires - SystemClock.elapsedRealtime()).coerceAtLeast(0L)) }
+        changed()
+    }
+
+    private companion object {
+        const val DEADLINE_MS = 60_000L
+        const val MAX_PENDING = 8
+        const val MAX_WIRE_IDS = 8
+        const val MAX_RECEIPTS = 128
+    }
+}

@@ -27,6 +27,7 @@ import org.sonicroute.core.OperationResult
 import org.sonicroute.core.OwnedFocusPhase
 import org.sonicroute.core.OwnedPlaybackState
 import org.sonicroute.platform.LocalAudioState
+import org.sonicroute.platform.LocalSharingRequest
 import org.sonicroute.platform.AppAppearance
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
@@ -54,6 +55,9 @@ class MainActivity : Activity() {
     private lateinit var pcListeningPage: PcAudioListeningPage
     private lateinit var screenPage: ScreenSharingPage
     private lateinit var appearancePage: AppearancePage
+    private lateinit var floatingSettings: FloatingBallSettings
+    private val floatingHost get() = application as SonicRouteApplication
+    private var floatingIntent: Intent? = null
     private lateinit var aboutSection: AboutSection
     private lateinit var nativeRouteDialog: NativeAppRouteDialog
     private var restoreRouteDialog: Bundle? = null
@@ -76,7 +80,6 @@ class MainActivity : Activity() {
     private var started = false
     private var notificationIntent: Intent? = null
     private var notificationPicker: android.app.AlertDialog? = null
-    private var skippedNotificationRequest: org.sonicroute.platform.LocalSharingRequest? = null
 
     private val uiObserver: (SonicRouteRuntimeSnapshot) -> Unit = ::render
 
@@ -96,6 +99,7 @@ class MainActivity : Activity() {
         applyAccentTheme()
         super.onCreate(savedInstanceState)
         notificationIntent = intent?.takeIf(SonicRouteConnectionService::isShortcut)
+        floatingIntent = intent?.takeIf(SonicRouteApplication::isWindowAction)
         runtime = SonicRouteRuntime.getInstance(this)
         setContentView(R.layout.activity_main)
         if (Build.VERSION.SDK_INT >= 35) {
@@ -119,7 +123,9 @@ class MainActivity : Activity() {
         trackGainLabel = findViewById(R.id.track_gain_label)
         trackGainSlider = findViewById(R.id.track_gain_slider)
         clearPreviousInvite = previousInvitationCleanup(applicationContext)
-        computerPage = ComputerPage(this, runtime, savedInstanceState, peerNames, ::maybeRequestNotificationPermission)
+        computerPage = ComputerPage(this, runtime, savedInstanceState, peerNames, ::maybeRequestNotificationPermission) {
+            handleSharingRequest(runtime.currentSnapshot(), it)
+        }
         accessMode = HomeAccessMode(this, runtime::selectBackend)
         rulesPage = VolumeRulesPage(this, runtime)
         mediaPage = MediaPlayersPage(this, runtime)
@@ -127,6 +133,8 @@ class MainActivity : Activity() {
         pcListeningPage = PcAudioListeningPage(this, runtime, peerNames)
         screenPage = ScreenSharingPage(this, runtime, savedInstanceState, peerNames)
         appearancePage = AppearancePage(this, runtime::refreshAppearance)
+        floatingSettings = FloatingBallSettings(this, floatingHost::syncFromActivity)
+        if (savedInstanceState?.getBoolean("floatingSettings") == true) floatingSettings.expand()
         aboutSection = AboutSection(this, runtime, savedInstanceState)
         runtime.refreshAppearance()
         quickApps = HomeQuickApps(this, runtime, savedInstanceState?.getBundle("quickApps"), ::showAccessMode,
@@ -217,6 +225,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         started = true
+        floatingSettings.onStart()
         lastOutputSignature = ""
         runtime.attachUi(uiObserver)
         aboutSection.start()
@@ -231,21 +240,26 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         appearancePage.render()
+        syncConsentWindow()
+        floatingSettings.onResume()
         aboutSection.renderStatic()
         runtime.refreshForeground()
         handleNotification()
+        handleFloatingNavigation()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        skippedNotificationRequest = null
         notificationIntent = intent.takeIf(SonicRouteConnectionService::isShortcut)
+        floatingIntent = intent.takeIf(SonicRouteApplication::isWindowAction)
         handleNotification()
+        handleFloatingNavigation()
     }
 
     override fun onStop() {
         started = false
+        floatingSettings.onStop()
         notificationPicker?.dismiss()
         if (isChangingConfigurations) {
             stoppedRouteDialog = nativeRouteDialog.saveState()
@@ -282,15 +296,18 @@ class MainActivity : Activity() {
         outState.putBoolean("previewExpanded", previewExpanded)
         outState.putBoolean("bluetoothExpanded", bluetoothExpanded)
         outState.putBoolean("notificationsRequested", notificationPermissionPrompted)
+        outState.putBoolean("floatingSettings", floatingSettings.expanded)
         aboutSection.save(outState)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (floatingSettings.onActivityResult(requestCode)) return
         val keyguard = getSystemService(android.app.KeyguardManager::class.java)
         val grant = if (keyguard.isDeviceLocked || keyguard.isKeyguardLocked) RESULT_CANCELED else resultCode
         capturePage.activityResult(requestCode, grant, data)
         screenPage.activityResult(requestCode, grant, data)
+        syncConsentWindow()
         aboutSection.activityResult(requestCode, grant, data)
     }
 
@@ -302,10 +319,11 @@ class MainActivity : Activity() {
             cleanup?.invoke()
         }
         if (::runtime.isInitialized) runtime.setSharingWindowFocused(started && hasFocus, window.decorView)
+        if (::screenPage.isInitialized && ::capturePage.isInitialized) syncConsentWindow()
         if (hasFocus && started && ::capturePage.isInitialized) {
             handleNotification()
+            handleFloatingNavigation()
             val snapshot = runtime.currentSnapshot()
-            snapshot.sharingRequest?.let { handleSharingRequest(snapshot) }
             if (activePage == R.id.nav_pc && snapshot.playbackSharing?.needsAudioScope == true) capturePage.render(snapshot)
         }
     }
@@ -364,6 +382,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations) floatingHost.setConsentInProgress(false)
         quickApps.close()
         bindPageBack(false)
         super.onDestroy()
@@ -433,6 +452,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         capturePage.permissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         screenPage.permissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        syncConsentWindow()
         if (requestCode == REQ_BT_CONNECT) {
             val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
             if (!granted) {
@@ -459,9 +479,9 @@ class MainActivity : Activity() {
     }
 
     private fun render(snap: SonicRouteRuntimeSnapshot) {
-        if (snap.sharingRequest != null && handleSharingRequest(snap)) return
         nativeRouteDialog.render(snap)
         val consent = snap.lan.aliasBinding?.confirmationId ?: snap.lan.pendingPairing ?: snap.lan.approvedNearbyPairing
+            ?: snap.sharingRequest?.localId
         val newConsent = consent != null && consent != lastConsent
         lastConsent = consent
         if (started && newConsent) {
@@ -504,18 +524,69 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun handleSharingRequest(snap: SonicRouteRuntimeSnapshot): Boolean {
-        val request = snap.sharingRequest ?: return false
+    private fun handleSharingRequest(snap: SonicRouteRuntimeSnapshot, request: LocalSharingRequest): Boolean {
         if (!started || !hasWindowFocus() || notificationIntent != null || notificationPicker != null ||
-            request === skippedNotificationRequest || screenPage.pending || capturePage.pending ||
+            screenPage.pending || capturePage.pending ||
             snap.lan.pendingPairing != null || snap.lan.aliasBinding != null ||
             snap.screenSharing != null || snap.playbackSharing != null || !runtime.takeSharingRequest(request)) return false
         if (activePage != R.id.nav_pc) openPage(R.id.nav_pc)
         Toast.makeText(this, getString(if (request.kind == "screen") R.string.screen_request_from else R.string.audio_request_from,
             request.name), Toast.LENGTH_LONG).show()
-        if (request.kind == "screen") screenPage.requestProjection(request.peer, request.session)
-        else capturePage.request(request.peer, request.session)
+        if (request.kind == "screen") screenPage.requestProjection(request.peer, request.session, request.localId)
+        else capturePage.request(request.peer, request.session, request.localId)
+        syncConsentWindow()
         return true
+    }
+
+    private fun syncConsentWindow() {
+        floatingHost.setConsentInProgress(screenPage.pending || capturePage.pending)
+    }
+
+    private fun handleFloatingNavigation() {
+        val incoming = floatingIntent ?: return
+        val lock = getSystemService(android.app.KeyguardManager::class.java)
+        if (!started || !hasWindowFocus() || lock.isDeviceLocked || lock.isKeyguardLocked) return
+        floatingIntent = null
+        val destination = if (incoming.action == SonicRouteApplication.ACTION_SETTINGS) "settings"
+            else floatingHost.takeDestination(incoming) ?: return
+        if (intent === incoming) setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
+        when (destination) {
+            "settings" -> {
+                openPage(R.id.nav_settings)
+                floatingSettings.expand()
+                val toggle = findViewById<View>(R.id.floating_ball_settings_toggle)
+                toggle.post { toggle.requestRectangleOnScreen(android.graphics.Rect(0, 0, toggle.width, toggle.height), true) }
+            }
+            "computer" -> { openPage(R.id.nav_pc); computerPage.showManagement() }
+            "receiver" -> { openPage(R.id.nav_pc); computerPage.startReceiver() }
+            FloatingAudioPanel.DEST_DEVICES -> openPage(R.id.open_devices)
+            FloatingAudioPanel.DEST_ROUTE -> { openPage(R.id.nav_audio); nativeRouteDialog.show() }
+            FloatingAudioPanel.DEST_ACCESS -> showAccessMode()
+            FloatingAudioPanel.DEST_VENDOR_VOLUME -> if (hasVendorAppVolumeSettings()) openVendorAppVolumeSettings()
+            else -> {
+                openPage(R.id.nav_pc)
+                val snap = runtime.currentSnapshot()
+                val key = destination.substringAfter(':', "")
+                if (key.isEmpty()) return
+                when (destination.substringBefore(':')) {
+                    "sharing" -> {
+                        val request = snap.sharingRequests.firstOrNull { it.localId == key }
+                        if (request == null || !handleSharingRequest(snap, request))
+                            Toast.makeText(this, R.string.pc_listen_changed, Toast.LENGTH_SHORT).show()
+                    }
+                    "audio", "screen" -> {
+                        if (capturePage.pending || screenPage.pending || snap.screenSharing != null || snap.playbackSharing != null ||
+                            snap.sharingRequests.isNotEmpty() || snap.lan.pendingPairing != null || snap.lan.approvedNearbyPairing != null ||
+                            snap.lan.aliasBinding != null) return
+                        val peer = snap.lan.connectedPeers.singleOrNull { runtime.captureSessionForPeer(it.fingerprintSha256) == key }
+                        if (peer == null) Toast.makeText(this, R.string.pc_listen_changed, Toast.LENGTH_SHORT).show()
+                        else if (destination.startsWith("screen:")) screenPage.requestProjection(peer.fingerprintSha256, key)
+                        else capturePage.request(peer.fingerprintSha256, key)
+                        syncConsentWindow()
+                    }
+                }
+            }
+        }
     }
 
     private fun handleNotification() {
@@ -524,18 +595,16 @@ class MainActivity : Activity() {
         if (!started || !hasWindowFocus() || keyguard.isKeyguardLocked || keyguard.isDeviceLocked) return
         notificationIntent = null
         val shortcut = SonicRouteConnectionService.takeShortcut(this, incoming)
-        if (shortcut == null) {
-            skippedNotificationRequest = runtime.currentSnapshot().sharingRequest
-            return
-        }
-        skippedNotificationRequest = if (shortcut.action == ConnectionAction.OPEN_PC) null else runtime.currentSnapshot().sharingRequest
+        if (shortcut == null) return
         if (shortcut.action == ConnectionAction.OPEN_AUDIO) {
             if (activePage != R.id.nav_audio) openPage(R.id.nav_audio)
             return
         }
         if (activePage != R.id.nav_pc) openPage(R.id.nav_pc)
         if (shortcut.action == ConnectionAction.OPEN_PC) {
-            handleSharingRequest(runtime.currentSnapshot())
+            val snap = runtime.currentSnapshot()
+            if (shortcut.request != null && floatingPendingCount(snap) == 1)
+                snap.sharingRequests.singleOrNull()?.let { handleSharingRequest(snap, it) }
             return
         }
         if (capturePage.pending || screenPage.pending) return

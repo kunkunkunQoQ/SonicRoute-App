@@ -1,0 +1,24 @@
+<resources>
+    <string name="floating_ball_title">Плавающая кнопка</string>
+    <string name="floating_ball_enable">Показывать плавающую кнопку</string>
+    <string name="floating_ball_permission">Чтобы пользоваться плавающей кнопкой, разрешите SonicRoute отображаться поверх других приложений.</string>
+    <string name="floating_ball_size_value">Размер · %1$d dp</string>
+    <string name="floating_ball_opacity_value">Непрозрачность · %1$d %%</string>
+    <string name="floating_ball_snap">Привязывать к краю экрана</string>
+    <string name="floating_ball_fade">Приглушать при бездействии</string>
+    <string name="floating_ball_connected_only">Показывать только при подключении к компьютеру</string>
+    <string name="floating_ball_alerts">Выделять новые запросы с компьютеров</string>
+    <string name="floating_ball_reset_position">Вернуть исходное положение</string>
+    <string name="floating_ball_position_reset">Исходное положение восстановлено.</string>
+    <string name="floating_ball_expand">Открыть панель быстрого доступа</string>
+    <string name="floating_ball_collapse">Закрыть панель быстрого доступа</string>
+    <string name="floating_ball_notification_title">Плавающая кнопка включена</string>
+    <string name="floating_ball_notification_text">Нажмите плавающую кнопку, чтобы настроить звук или управлять подключениями к компьютерам.</string>
+    <string name="floating_ball_unavailable">Android не удалось показать плавающую кнопку. Проверьте, разрешено ли SonicRoute отображаться поверх других приложений, и повторите попытку.</string>
+    <plurals name="floating_ball_requests">
+        <item quantity="one">%1$d запрос с компьютера ожидает ответа</item>
+        <item quantity="few">%1$d запроса с компьютеров ожидают ответа</item>
+        <item quantity="many">%1$d запросов с компьютеров ожидают ответа</item>
+        <item quantity="other">%1$d запроса с компьютеров ожидают ответа</item>
+    </plurals>
+</resources>

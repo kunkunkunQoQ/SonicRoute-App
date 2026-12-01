@@ -1,0 +1,5 @@
+<resources>
+    <string name="floating_audio_mute">Couper le son des médias</string>
+    <string name="floating_audio_unmute">Rétablir le son des médias</string>
+    <string name="floating_audio_to_pc">Volume envoyé à l’ordinateur</string>
+</resources>

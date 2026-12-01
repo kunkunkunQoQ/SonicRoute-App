@@ -64,7 +64,11 @@ class SharedPlaybackCapture internal constructor(private val context: Context, p
     fun setVolume(id: Long, percent: Int): Boolean {
         val g = grant?.takeIf { it.id == id && it.ready } ?: return false
         if (percent !in 0..100) return false
-        g.volume.request(percent)
+        if (g.volume.requestedPercent != percent) {
+            g.volume.request(percent)
+            // An authorized stream waiting for a reader has no PCM callback to notify either UI.
+            if (g.reader == null) volumeChanged()
+        }
         return true
     }
     fun belongsTo(id: Long, session: String) = grant?.let { it.id == id && it.session == session } == true

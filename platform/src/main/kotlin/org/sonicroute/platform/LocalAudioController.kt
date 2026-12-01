@@ -49,7 +49,8 @@ data class LocalAudioState(
     val appCatalog: AppCatalogSnapshot = AppCatalogSnapshot(),
     val catalogState: LauncherCatalogState = LauncherCatalogState.IDLE,
     val focusEnabled: Boolean = false,
-    val installedAppsRevision: Long = 0
+    val installedAppsRevision: Long = 0,
+    val hasVolumeReading: Boolean = false
 )
 
 /**
@@ -135,11 +136,11 @@ class LocalAudioController(
 
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (!observersActive) return
+            if (!volumeReceiverRegistered) return
             when (intent?.action) {
-                Intent.ACTION_LOCALE_CHANGED -> invalidateCatalog(emptySet())
+                Intent.ACTION_LOCALE_CHANGED -> if (observersActive) invalidateCatalog(emptySet())
                 Intent.ACTION_EXTERNAL_APPLICATIONS_AVAILABLE, Intent.ACTION_EXTERNAL_APPLICATIONS_UNAVAILABLE ->
-                    invalidateCatalog(intent.getStringArrayExtra(Intent.EXTRA_CHANGED_PACKAGE_LIST)?.toSet().orEmpty())
+                    if (observersActive) invalidateCatalog(intent.getStringArrayExtra(Intent.EXTRA_CHANGED_PACKAGE_LIST)?.toSet().orEmpty())
                 else -> refreshSystemVolume()
             }
         }
@@ -154,32 +155,36 @@ class LocalAudioController(
     private val profileListeners = mutableMapOf<Int, BluetoothProfile.ServiceListener>()
 
     private var observersActive = false
+    private var volumeAndDevicesActive = false
 
     fun start() = setObserversActive(true)
 
-    /**
-     * Power-gating hook: registers AudioDeviceCallback, VOLUME_CHANGED receiver, and Bluetooth
-     * proxies ONLY when UI is visible or at least one trusted PC session is connected.
-     */
-    fun setObserversActive(active: Boolean) {
-        if (closed || observersActive == active) return
+    /** The compact panel only needs media volume and physical output events. */
+    fun setObserversActive(active: Boolean, floatingAudio: Boolean = false) {
+        val needVolume = active || floatingAudio
+        if (closed || observersActive == active && volumeAndDevicesActive == needVolume) return
+        val newVolumeObserver = needVolume && !volumeAndDevicesActive
+        val newFullObserver = active && !observersActive
         observersActive = active
+        volumeAndDevicesActive = needVolume
         updateDeviceCallback()
-        if (active) {
-            if (!volumeReceiverRegistered) {
-                val filter = IntentFilter(ACTION_VOLUME_CHANGED).apply {
-                    addAction(Intent.ACTION_LOCALE_CHANGED)
-                    addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_AVAILABLE)
-                    addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_UNAVAILABLE)
-                }
-                if (Build.VERSION.SDK_INT >= 33) {
-                    appContext.registerReceiver(volumeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                } else {
-                    @Suppress("DEPRECATION")
-                    appContext.registerReceiver(volumeReceiver, filter)
-                }
-                volumeReceiverRegistered = true
+        if (newVolumeObserver) {
+            val filter = IntentFilter(ACTION_VOLUME_CHANGED).apply {
+                addAction(ACTION_STREAM_MUTE_CHANGED)
+                addAction(Intent.ACTION_LOCALE_CHANGED)
+                addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_AVAILABLE)
+                addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_UNAVAILABLE)
             }
+            if (Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(volumeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else @Suppress("DEPRECATION") appContext.registerReceiver(volumeReceiver, filter)
+            volumeReceiverRegistered = true
+            refreshAudioDevices()
+            refreshSystemVolume()
+        } else if (!needVolume && volumeReceiverRegistered) {
+            runCatching { appContext.unregisterReceiver(volumeReceiver) }
+            volumeReceiverRegistered = false
+        }
+        if (newFullObserver) {
             if (!packageReceiverRegistered) {
                 val filter = IntentFilter().apply {
                     addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -192,9 +197,12 @@ class LocalAudioController(
                 else appContext.registerReceiver(packageReceiver, filter)
                 packageReceiverRegistered = true
             }
-            refreshAll()
-        } else {
-            detachSystemObservers()
+            attachBluetoothProxiesIfPermitted()
+            refreshBluetooth()
+        } else if (!active && packageReceiverRegistered) {
+            runCatching { appContext.unregisterReceiver(packageReceiver) }
+            packageReceiverRegistered = false
+            detachBluetoothProfiles()
             clearCatalogIconCache()
         }
     }
@@ -218,7 +226,7 @@ class LocalAudioController(
     }
 
     private fun updateDeviceCallback() {
-        val needed = !closed && (observersActive || automationMonitoring)
+        val needed = !closed && (volumeAndDevicesActive || automationMonitoring)
         if (needed == deviceCallbackRegistered) return
         if (needed) {
             audioManager.registerAudioDeviceCallback(audioDeviceCallback, main)
@@ -357,35 +365,42 @@ class LocalAudioController(
 
     fun setSystemMediaVolumeIndex(index: Int) = setSystemMediaVolume { _, _ -> index }
 
+    fun setSystemMediaMuted(muted: Boolean): OperationResult<SystemVolumeSnapshot> =
+        changeSystemMediaVolume(write = {
+            val direction = if (muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
+        }, confirmed = { it.isMuted == muted })
+
     private inline fun setSystemMediaVolume(target: (Int, Int) -> Int): OperationResult<SystemVolumeSnapshot> {
-        if (closed) return OperationResult.Failure(ProtocolError.STALE_SESSION, "controller_closed")
-        return try {
+        var targetIndex = 0
+        return changeSystemMediaVolume(write = {
             val min = getMediaMinVolume()
             val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            targetIndex = target(min, max)
+            if (targetIndex !in min..max)
+                return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT, "index_out_of_range")
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
+        }, confirmed = { it.streamIndex == targetIndex })
+    }
+
+    private inline fun changeSystemMediaVolume(write: () -> Unit, confirmed: (SystemVolumeSnapshot) -> Boolean): OperationResult<SystemVolumeSnapshot> {
+        if (closed) return OperationResult.Failure(ProtocolError.STALE_SESSION, "controller_closed")
+        return try {
             if (audioManager.isVolumeFixed) {
                 refreshSystemVolume()
                 return OperationResult.Failure(ProtocolError.UNSUPPORTED, "volume_fixed")
             }
-            val targetIndex = target(min, max)
-            if (targetIndex !in min..max)
-                return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT, "index_out_of_range")
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
-            // Always read back true system state rather than assuming setStreamVolume succeeded.
+            write()
             val updated = readSystemVolume(dndRestricted = false)
-            state = state.copy(volume = updated)
-            publish()
-            publishLocalCapabilities()
-            if (updated.streamIndex == targetIndex) OperationResult.Done(updated)
+            publishVolume(updated)
+            if (confirmed(updated)) OperationResult.Done(updated)
             else {
                 compatibilityEvents.record(CompatibilityEventLog.Feature.VOLUME, CompatibilityEventLog.Result.READBACK_MISMATCH)
                 OperationResult.Failure(ProtocolError.IO_FAILURE, "volume_readback_mismatch")
             }
         } catch (_: SecurityException) {
-            val updated = runCatching { readSystemVolume(dndRestricted = true) }
-                .getOrElse { state.volume.copy(dndRestricted = true) }
-            state = state.copy(volume = updated)
-            publish()
-            publishLocalCapabilities()
+            val latest = runCatching { readSystemVolume(dndRestricted = true) }.getOrNull()
+            publishVolume(latest ?: state.volume.copy(dndRestricted = true), latest != null)
             compatibilityEvents.record(CompatibilityEventLog.Feature.VOLUME, CompatibilityEventLog.Result.DENIED)
             OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED, "dnd_policy_restriction")
         } catch (_: RuntimeException) {
@@ -583,10 +598,16 @@ class LocalAudioController(
 
     private fun refreshSystemVolume() {
         val current = runCatching { readSystemVolume(dndRestricted = state.volume.dndRestricted) }.getOrElse {
+            publishVolume(state.volume, known = false)
             compatibilityEvents.record(CompatibilityEventLog.Feature.VOLUME, CompatibilityEventLog.Result.UNAVAILABLE)
             return
         }
-        state = state.copy(volume = current)
+        publishVolume(current)
+    }
+
+    private fun publishVolume(volume: SystemVolumeSnapshot, known: Boolean = true) {
+        if (state.volume == volume && state.hasVolumeReading == known) return
+        state = state.copy(volume = volume, hasVolumeReading = known)
         publish()
         publishLocalCapabilities()
     }
@@ -861,5 +882,6 @@ class LocalAudioController(
 
     private companion object {
         const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        const val ACTION_STREAM_MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION"
     }
 }

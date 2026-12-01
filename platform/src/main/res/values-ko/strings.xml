@@ -48,4 +48,5 @@
     <string name="notification_screen_stop">화면 공유 중지</string>
     <string name="notification_screen_waiting">%1$s에서 화면 열기 대기 중</string>
     <string name="notification_verify_connection">탭하여 컴퓨터 연결을 확인하세요.</string>
+    <string name="notification_android_confirmation">Android 확인 대기 중</string>
 </resources>

@@ -174,6 +174,13 @@ class SrapTlsServer(
         }
     }
 
+    fun disconnectPeerSession(fingerprint: String, session: String) {
+        if (uniqueSessionForPeer(fingerprint) != session) return
+        val connection = activeConnections.firstOrNull { it.sessionId == session && it.peerFingerprint == fingerprint } ?: return
+        try { connection.endSession(ProtocolError.CANCELED, "closed_on_phone") }
+        catch (_: IOException) { connection.close() }
+    }
+
     fun activeAuthenticatedPeers(): List<TrustedPeer> = synchronized(authenticatedPeers) {
         authenticatedPeers.values.distinctBy { it.fingerprintSha256 }
     }

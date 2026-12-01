@@ -696,7 +696,7 @@ internal class TestOperationBridge : SrapOperationBridge {
     override fun currentPermissionSnapshot(): PermissionSnapshot = permState.snapshot()
     var lastPrompt: Triple<String, String, String>? = null
         private set
-    override fun requestSharing(session: String, peer: String, revision: Long, kind: String): OperationResult<Unit> {
+    override fun requestSharing(session: String, peer: String, revision: Long, kind: String, requestId: String): OperationResult<Unit> {
         lastPrompt = Triple(session, peer, kind)
         return OperationResult.Done(Unit)
     }

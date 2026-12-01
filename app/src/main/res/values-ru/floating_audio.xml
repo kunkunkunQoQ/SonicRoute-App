@@ -1,0 +1,5 @@
+<resources>
+    <string name="floating_audio_mute">Выключить звук мультимедиа</string>
+    <string name="floating_audio_unmute">Включить звук мультимедиа</string>
+    <string name="floating_audio_to_pc">Громкость звука для компьютера</string>
+</resources>

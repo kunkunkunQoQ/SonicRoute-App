@@ -1,0 +1,66 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/SonicRoute.Column"
+    android:paddingHorizontal="10dp">
+
+    <Switch
+        android:id="@+id/floating_ball_enabled"
+        style="@style/SonicRoute.Switch"
+        android:saveEnabled="false"
+        android:text="@string/floating_ball_enable" />
+
+    <TextView
+        android:id="@+id/floating_ball_permission_hint"
+        style="@style/SonicRoute.Body"
+        android:layout_marginBottom="6dp"
+        android:accessibilityLiveRegion="polite"
+        android:text="@string/floating_ball_permission" />
+
+    <TextView
+        android:id="@+id/floating_ball_size_label"
+        style="@style/SonicRoute.Body"
+        android:labelFor="@id/floating_ball_size" />
+    <SeekBar
+        android:id="@+id/floating_ball_size"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/touch_min_height"
+        android:saveEnabled="false" />
+
+    <TextView
+        android:id="@+id/floating_ball_opacity_label"
+        style="@style/SonicRoute.Body"
+        android:labelFor="@id/floating_ball_opacity" />
+    <SeekBar
+        android:id="@+id/floating_ball_opacity"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/touch_min_height"
+        android:saveEnabled="false" />
+
+    <Switch
+        android:id="@+id/floating_ball_snap"
+        style="@style/SonicRoute.Switch"
+        android:saveEnabled="false"
+        android:text="@string/floating_ball_snap" />
+
+    <Switch
+        android:id="@+id/floating_ball_fade"
+        style="@style/SonicRoute.Switch"
+        android:saveEnabled="false"
+        android:text="@string/floating_ball_fade" />
+
+    <Switch
+        android:id="@+id/floating_ball_connected_only"
+        style="@style/SonicRoute.Switch"
+        android:saveEnabled="false"
+        android:text="@string/floating_ball_connected_only" />
+
+    <Switch
+        android:id="@+id/floating_ball_alerts"
+        style="@style/SonicRoute.Switch"
+        android:saveEnabled="false"
+        android:text="@string/floating_ball_alerts" />
+
+    <Button
+        android:id="@+id/floating_ball_reset_position"
+        style="@style/SonicRoute.ActionButton"
+        android:text="@string/floating_ball_reset_position" />
+</LinearLayout>

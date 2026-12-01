@@ -34,4 +34,5 @@
     <string name="notification_pair_review">%1$s 请求配对，点按查看。</string>
     <string name="notification_pair_waiting">正在等待 %1$s 确认配对</string>
     <string name="notification_verify_connection">有电脑连接需要确认，点按查看。</string>
+    <string name="notification_android_confirmation">等待 Android 系统确认</string>
 </resources>
