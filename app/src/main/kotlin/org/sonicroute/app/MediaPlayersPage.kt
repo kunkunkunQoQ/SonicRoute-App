@@ -37,6 +37,7 @@ internal class MediaPlayersPage(private val activity: Activity, private val runt
     private val cards = mutableMapOf<String, PlayerCard>()
     private val icons = mutableMapOf<String, CompletableFuture<Bitmap?>>()
     private var lastInput: LocalMediaState? = null
+    private var lastEnabled: Boolean? = null
 
     init { access.setOnClickListener { openSettings() } }
 
@@ -52,11 +53,25 @@ internal class MediaPlayersPage(private val activity: Activity, private val runt
         }
     }
 
-    fun render(current: LocalMediaState) {
+    fun render(current: LocalMediaState, enabled: Boolean) {
         val previous = lastInput
-        if (current === previous) return
+        val wasEnabled = lastEnabled
+        if (current === previous && wasEnabled == enabled) return
         lastInput = current
-        if (previous != null && current.accessGranted == previous.accessGranted &&
+        lastEnabled = enabled
+        if (!enabled) {
+            access.visibility = View.GONE
+            status.visibility = View.GONE
+            rows.visibility = View.GONE
+            otherRows.visibility = View.GONE
+            if (cards.isNotEmpty()) {
+                for (card in cards.values) (card.view.parent as? ViewGroup)?.removeView(card.view)
+                cards.clear()
+            }
+            icons.clear()
+            return
+        }
+        if (wasEnabled == true && previous != null && current.accessGranted == previous.accessGranted &&
             current.unavailable == previous.unavailable && current.truncated == previous.truncated &&
             current.players.size == previous.players.size &&
             current.players.indices.all { current.players[it].sameCard(previous.players[it]) }) return

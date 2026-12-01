@@ -64,10 +64,10 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
                 instrument.onMain { page.findViewById<View>(R.id.panel_settings).isShown }
             }
 
-            // 1. Dynamic version readout (must match PackageInfo versionName == "1.1")
+            // 1. Dynamic version readout (must match PackageInfo versionName == "1.2")
             stage = "version-display"
             val installedVersion = instrument.onMain { resolveInstalledVersionName(page) }
-            check(installedVersion == "1.1") { "Expected dynamic versionName 1.1, got $installedVersion" }
+            check(installedVersion == "1.2") { "Expected dynamic versionName 1.2, got $installedVersion" }
             val versionText = instrument.onMain { page.findViewById<TextView>(R.id.about_version).text.toString() }
             check(versionText.contains(installedVersion)) { "Version view missing $installedVersion: $versionText" }
             gallery?.saveActivity("about-settings", page) { page.findViewById(R.id.about_section) }
@@ -101,14 +101,14 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
                     ]
                   },
                   {
-                    "tag_name": "v1.2",
-                    "name": "SonicRoute 安卓版 1.2",
+                    "tag_name": "v1.3",
+                    "name": "SonicRoute 安卓版 1.3",
                     "draft": false,
                     "prerelease": false,
-                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.2",
+                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3",
                     "body": "## 新特性\n- 测试更新说明",
                     "assets": [
-                      {"name": "SonicRoute-Android-v1.2.apk", "state": "uploaded", "size": 3600000, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.2/SonicRoute-Android-v1.2.apk"}
+                      {"name": "SonicRoute-Android-v1.3.apk", "state": "uploaded", "size": 3600000, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.3/SonicRoute-Android-v1.3.apk"}
                     ]
                   }
                 ]
@@ -136,7 +136,7 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
             }
             val dialogVersions = requireNotNull(find(appId("update_dialog_versions"))?.text?.toString())
             val dialogNotes = requireNotNull(find(appId("update_dialog_notes"))?.text?.toString())
-            check(dialogVersions.contains("1.1") && dialogVersions.contains("1.2")) { "Bad dialog versions: $dialogVersions" }
+            check(dialogVersions.contains("1.2") && dialogVersions.contains("1.3")) { "Bad dialog versions: $dialogVersions" }
             check(dialogNotes.contains("测试更新说明")) { "Missing release notes: $dialogNotes" }
             gallery?.save("about-update-dialog")
 
@@ -147,14 +147,14 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
                 synchronized(capturedIntents) { capturedIntents.isNotEmpty() }
             }
             val dlIntent = synchronized(capturedIntents) { capturedIntents.single() }
-            check(dlIntent.dataString == "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.2") {
+            check(dlIntent.dataString == "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3") {
                 "Unexpected download page URL: ${dlIntent.dataString}"
             }
             await("inline_update_status_missing") {
                 instrument.onMain {
                     val status = page.findViewById<TextView>(R.id.about_update_status)
                     val reopen = page.findViewById<Button>(R.id.about_view_update)
-                    status.visibility == View.VISIBLE && status.text.contains("1.2") && reopen.visibility == View.VISIBLE
+                    status.visibility == View.VISIBLE && status.text.contains("1.3") && reopen.visibility == View.VISIBLE
                 }
             }
 
@@ -163,32 +163,32 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
             val upToDateJson = """
                 [
                   {
-                    "tag_name": "v1.3-beta.1",
-                    "name": "SonicRoute android 1.3 beta",
+                    "tag_name": "v1.4-beta.1",
+                    "name": "SonicRoute android 1.4 beta",
                     "draft": false,
                     "prerelease": true,
-                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3-beta.1",
+                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.4-beta.1",
                     "body": "Beta",
                     "assets": [
-                      {"name": "SonicRoute-Android-v1.3-beta.1.apk", "state": "uploaded", "size": 1000, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.3-beta.1/SonicRoute-Android-v1.3-beta.1.apk"}
+                      {"name": "SonicRoute-Android-v1.4-beta.1.apk", "state": "uploaded", "size": 1000, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.4-beta.1/SonicRoute-Android-v1.4-beta.1.apk"}
                     ]
                   },
                   {
-                    "tag_name": "v1.0",
-                    "name": "SonicRoute android 1.0",
+                    "tag_name": "v1.1",
+                    "name": "SonicRoute android 1.1",
                     "draft": false,
                     "prerelease": false,
-                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.0",
-                    "body": "Initial",
+                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.1",
+                    "body": "Previous",
                     "assets": [
-                      {"name": "SonicRoute-Android-v1.0.apk", "state": "uploaded", "size": 3498606, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.0/SonicRoute-Android-v1.0.apk"}
+                      {"name": "SonicRoute-Android-v1.1.apk", "state": "uploaded", "size": 3809902, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.1/SonicRoute-Android-v1.1.apk"}
                     ]
                   }
                 ]
             """.trimIndent().toByteArray(Charsets.UTF_8)
             runtime.appUpdates.setTransportForTesting { _, _, _ -> HttpUpdateResponse(200, emptyMap(), upToDateJson) }
             instrument.onMain { check(page.findViewById<Button>(R.id.about_check_update).performClick()) }
-            val expectedUpToDate = instrument.onMain { page.getString(R.string.about_update_up_to_date, "1.1") }
+            val expectedUpToDate = instrument.onMain { page.getString(R.string.about_update_up_to_date, "1.2") }
             await("up_to_date_status_missing") {
                 instrument.onMain {
                     page.findViewById<TextView>(R.id.about_update_status).text.toString() == expectedUpToDate &&
@@ -223,11 +223,11 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
                 HttpUpdateResponse(
                     200,
                     emptyMap(),
-                    """[{"tag_name":"v1.2","name":"SonicRoute android 1.2","draft":false,"prerelease":false,"html_url":"https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.2","body":"","assets":[{"name":"SHA256SUMS.txt","state":"uploaded","size":94,"browser_download_url":"https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.2/SHA256SUMS.txt"}]}]""".toByteArray()
+                    """[{"tag_name":"v1.3","name":"SonicRoute android 1.3","draft":false,"prerelease":false,"html_url":"https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3","body":"","assets":[{"name":"SHA256SUMS.txt","state":"uploaded","size":94,"browser_download_url":"https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.3/SHA256SUMS.txt"}]}]""".toByteArray()
                 )
             }
 
-            receipt.putString("about_updates", "version=1.1, github intent, duplicate-request guard, update dialog, up-to-date and 4 error states passed")
+            receipt.putString("about_updates", "version=1.2, github intent, duplicate-request guard, update dialog, up-to-date and 4 error states passed")
             code = Activity.RESULT_OK
         } catch (e: Exception) {
             val problem = e.cause ?: e

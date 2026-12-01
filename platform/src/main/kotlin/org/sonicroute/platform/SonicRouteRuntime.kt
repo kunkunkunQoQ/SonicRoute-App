@@ -494,7 +494,10 @@ class SonicRouteRuntime private constructor(context: Context) {
         if (publishedMediaEnabled == enabled || !lifecycleMachine.snapshot().uiAttached) return
         publishedMediaEnabled = enabled
         sharingSettings.edit().putBoolean("paired_computers", enabled).apply()
-        if (!enabled) mediaSessions.cancelCommands(shared = true)
+        if (!enabled) {
+            mediaSessions.cancelCommands(shared = true)
+            mediaSessions.cancelCommands(shared = false)
+        }
         reconcileResources()
         mediaSessions.refresh()
         onMediaChanged()
@@ -524,7 +527,7 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     fun controlLocalMedia(key: String, action: String, completed: (OperationResult<MediaPlayerSnapshot>) -> Unit): AutoCloseable {
-        if (!audioPageVisible || !lifecycleMachine.snapshot().uiAttached) {
+        if (!publishedMediaEnabled || !audioPageVisible || !lifecycleMachine.snapshot().uiAttached) {
             completed(OperationResult.Failure(ProtocolError.CANCELED))
             return AutoCloseable {}
         }
@@ -905,7 +908,7 @@ class SonicRouteRuntime private constructor(context: Context) {
             )
             audioController.setCatalogNeeded(org.sonicroute.core.LocalAppCatalog.isNeeded(
                 lc.activeSessionCount, lc.uiAttached, appPickerOwners.isNotEmpty(), diagnosticsVisible))
-            mediaSessions.setNeeded(lc.uiAttached && audioPageVisible || lc.activeSessionCount > 0 && publishedMediaEnabled)
+            mediaSessions.setNeeded(publishedMediaEnabled && (lc.uiAttached && audioPageVisible || lc.activeSessionCount > 0))
         } finally {
             reconciling = false
         }

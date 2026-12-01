@@ -12,8 +12,8 @@ android {
         minSdk = rootProject.extra["androidMinSdk"] as Int
         targetSdk = 35
         testInstrumentationRunner = "org.sonicroute.app.test.LanInteropRunner"
-        versionCode = 3
-        versionName = "1.1"
+        versionCode = 4
+        versionName = "1.2"
     }
     buildFeatures {
         buildConfig = true

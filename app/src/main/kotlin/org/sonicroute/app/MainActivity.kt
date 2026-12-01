@@ -503,7 +503,7 @@ class MainActivity : Activity() {
                 accessMode.render(snap.permissions, snap.preferredBackend)
                 renderAudio(snap.audio)
                 quickApps.render(snap)
-                mediaPage.render(snap.media)
+                mediaPage.render(snap.media, snap.publishedMediaEnabled)
             }
             R.id.open_devices -> renderAudio(snap.audio)
             R.id.open_rules -> rulesPage.render(snap.volumeRules)

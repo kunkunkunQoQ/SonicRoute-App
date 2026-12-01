@@ -65,12 +65,17 @@ internal class MediaSessionInterop(private val instrument: Instrumentation, priv
         var step = "host-launch"
         var code = Activity.RESULT_CANCELED
         val owned = OwnedWavSession(instrument)
+        var restoreMediaShare: Pair<SonicRouteRuntime, Boolean>? = null
         try {
             val page = pages.launch()
             val gallery = evidence?.let { PhoneUiEvidence(instrument, it) }
             val runtime = ui {
                 page.findViewById<RadioGroup>(R.id.navigation).check(R.id.nav_audio)
-                SonicRouteRuntime.getInstance(context).also { it.refreshForeground() }
+                SonicRouteRuntime.getInstance(context).also {
+                    restoreMediaShare = it to it.publishedMediaEnabled
+                    if (!it.publishedMediaEnabled) it.setPublishedMediaEnabled(true)
+                    it.refreshForeground()
+                }
             }
             step = "notification-access"
             check(ui { runtime.currentSnapshot().media.accessGranted })
@@ -148,6 +153,7 @@ internal class MediaSessionInterop(private val instrument: Instrumentation, priv
         } catch (e: Exception) {
             result.putString("media_session", "failed-$step-${e.javaClass.simpleName}")
         } finally {
+            restoreMediaShare?.let { (rt, original) -> runCatching { ui { rt.setPublishedMediaEnabled(original) } } }
             owned.close()
             pages.close()
             instrument.finish(code, result)
