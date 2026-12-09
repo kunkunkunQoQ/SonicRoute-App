@@ -20,6 +20,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import org.sonicroute.core.AudioSinkNormalizer
 import org.sonicroute.core.AudioOutputKind
 import org.sonicroute.core.ConnectionAction
 import org.sonicroute.core.ConnectionShortcut
@@ -46,6 +47,7 @@ class MainActivity : Activity() {
     }
     private lateinit var runtime: SonicRouteRuntime
     private var lastOutputSignature: String = ""
+    private var outputLabels: Map<String, String> = emptyMap()
     private var updatingSystemSlider = false
     private var updatingTrackSlider = false
     private var notificationPermissionPrompted = false
@@ -688,18 +690,20 @@ class MainActivity : Activity() {
             }
             return
         }
+        val target = AudioSinkNormalizer.findSink(state.outputs, state.localPlayback.targetKey)
         val signature = buildString {
             append(state.localPlayback.targetKey)
             append('|')
             for (o in state.outputs) {
-                append(o.key).append(':').append(o.isDefault).append(':').append(o.name).append(';')
+                append(o.key).append(':').append(o.androidDeviceId).append(':').append(o.isDefault).append(':').append(o.name).append(';')
             }
         }
         if (signature != lastOutputSignature) {
             lastOutputSignature = signature
             outputsContainer.removeAllViews()
+            outputLabels = AudioSinkNormalizer.pickerLabels(state.outputs)
             for (sink in state.outputs) {
-                val selected = sink.key.equals(state.localPlayback.targetKey, ignoreCase = true)
+                val selected = sink === target
                 val icon = when (sink.kind) {
                     AudioOutputKind.CURRENT -> R.drawable.ic_devices
                     AudioOutputKind.SPEAKER -> R.drawable.ic_speaker
@@ -711,7 +715,7 @@ class MainActivity : Activity() {
                     isActivated = selected
                     isSelected = selected
                     setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, if (selected) R.drawable.ic_check else 0, 0)
-                    text = if (sink.isFallbackProfile) "${sink.name} · SCO" else sink.name
+                    text = outputLabels[sink.key]
                     setOnClickListener { runtime.selectOutputTarget(sink.key) }
                 }
                 outputsContainer.addView(button)
@@ -743,8 +747,7 @@ class MainActivity : Activity() {
         }
 
         val pb = state.localPlayback
-        val target = state.outputs.firstOrNull { it.key.equals(pb.targetKey, true) }
-        val targetName = target?.name ?: getString(R.string.output_offline)
+        val targetName = target?.let { outputLabels[it.key] } ?: getString(R.string.output_offline)
         val isPlaying = pb.state == OwnedPlaybackState.PLAYING || pb.state == OwnedPlaybackState.STARTING
         btnPlayToggle.setText(if (isPlaying) R.string.action_stop_tone else R.string.action_play_tone)
         btnPlayToggle.isEnabled = isPlaying || target != null

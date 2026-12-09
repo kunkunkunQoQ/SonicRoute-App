@@ -82,7 +82,7 @@ class LanServerController(
         { OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val sharedCapture: SharedPlaybackCapture? = null,
     private val sharedScreen: SharedScreenProjection? = null,
-    private val requestLocalSharing: (String, String, String, String) -> OperationResult<Unit> = { _, _, _, _ ->
+    private val requestLocalSharing: (String, String, String, String) -> OperationResult<AutoCloseable> = { _, _, _, _ ->
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val cancelLocalSharing: (String, String) -> Unit = { _, _ -> },
     private val onSessionLimitsChanged: () -> Unit = {},
@@ -147,8 +147,12 @@ class LanServerController(
 
 
     private val operationBridge = object : SrapOperationBridge {
-        override fun requestSharing(session: String, peer: String, revision: Long, kind: String, requestId: String) =
-            runAudioCommand(session, revision) { requestLocalSharing(session, peer, kind, requestId) }
+        override fun requestSharing(session: String, peer: String, revision: Long, kind: String, requestId: String): OperationResult<Unit> =
+            when (val admission = openAudioResource(session, revision) { requestLocalSharing(session, peer, kind, requestId) }) {
+                is OperationResult.Done -> OperationResult.Done(Unit)
+                is OperationResult.Pending -> admission
+                is OperationResult.Failure -> admission
+            }
         override fun cancelSharingRequest(session: String, requestId: String) {
             main.post { cancelLocalSharing(session, requestId) }
         }

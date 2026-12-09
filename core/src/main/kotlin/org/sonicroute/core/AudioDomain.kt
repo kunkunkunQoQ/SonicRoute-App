@@ -153,7 +153,6 @@ object AudioSinkNormalizer {
         val selected = primary.ifEmpty { rawDevices.filter { it.kind == AudioOutputKind.BLUETOOTH && it.isFallbackBluetooth } }
         val namedAddresses = selected.filter { bluetoothAddress(it.address) != null }
             .mapTo(HashSet()) { it.productName.trim().take(96).lowercase(Locale.ROOT) }
-        val keys = HashSet<String>()
         for (d in selected) {
             val addr = bluetoothAddress(d.address)
             val name = d.productName.trim().take(96)
@@ -161,7 +160,12 @@ object AudioSinkNormalizer {
             if (addr == null && name.isNotEmpty() && name.lowercase(Locale.ROOT) in namedAddresses) continue
             val label = name.ifEmpty { addr?.let { "Bluetooth $it" } ?: if (primary.isEmpty()) "Bluetooth SCO" else "Bluetooth audio" }
             val key = bluetoothSinkKey(label, addr)
-            if (keys.add(key.lowercase(Locale.ROOT))) primaryBt[key] = AudioOutputSink(
+            val identity = key.lowercase(Locale.ROOT)
+            val prior = primaryBt[identity]
+            // A2DP/LE profiles can share the same MAC. Prefer the port actually chosen
+            // by Android instead of pinning whichever profile getDevices() listed first.
+            if (prior != null && (prior.isDefault || !d.isDefaultMedia)) continue
+            primaryBt[identity] = AudioOutputSink(
                 key, AudioOutputKind.BLUETOOTH, d.id, d.type, label, addr, d.isDefaultMedia, primary.isEmpty()
             )
         }
@@ -187,6 +191,21 @@ object AudioSinkNormalizer {
         result.addAll(wired.values)
         result.addAll(usb.values)
         return result
+    }
+
+    /** Local picker labels only; never change the names or route keys sent on the wire. */
+    fun pickerLabels(sinks: List<AudioOutputSink>): Map<String, String> {
+        val groups = sinks.filter { it.kind == AudioOutputKind.BLUETOOTH }.groupBy { it.name.lowercase(Locale.ROOT) }
+        return sinks.associate { sink ->
+            val peers = groups[sink.name.lowercase(Locale.ROOT)].orEmpty()
+            val name = if (sink.kind == AudioOutputKind.BLUETOOTH && peers.size > 1) {
+                val suffix = sink.address?.takeLast(5)
+                val identity = suffix?.takeIf { tail -> peers.count { it.address?.endsWith(tail, ignoreCase = true) == true } == 1 }
+                    ?: "#${sink.androidDeviceId}"
+                "${sink.name} · $identity"
+            } else sink.name
+            sink.key to if (sink.isFallbackProfile) "$name · SCO" else name
+        }
     }
 
     fun findSink(sinks: List<AudioOutputSink>, targetKey: String): AudioOutputSink? {

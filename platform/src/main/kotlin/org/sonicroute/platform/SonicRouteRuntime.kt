@@ -301,7 +301,7 @@ class SonicRouteRuntime private constructor(context: Context) {
             sharedScreen.begin(session, peer, result, data, width, height, dpi, lastPermissionSnapshot.active)
     fun stopSharingScreen() = sharedScreen.stop()
 
-    private fun requestLocalSharing(session: String, peer: String, kind: String, requestId: String): OperationResult<Unit> {
+    private fun requestLocalSharing(session: String, peer: String, kind: String, requestId: String): OperationResult<AutoCloseable> {
         val sender = lastLanState.connectedPeers.firstOrNull { it.fingerprintSha256 == peer }
             ?: return OperationResult.Failure(ProtocolError.STALE_SESSION)
         if (captureSessionForPeer(peer) != session) return OperationResult.Failure(ProtocolError.STALE_SESSION)
