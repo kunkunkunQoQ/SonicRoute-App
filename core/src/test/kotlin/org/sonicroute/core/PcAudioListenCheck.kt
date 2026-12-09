@@ -59,6 +59,24 @@ private class ListenClient(private val socket: SSLSocket) : Closeable {
     fun start(id: Long, token: String? = null, expected: String = "done") = command("audio.play.start",
         StrictJson.obj("streamId" to StrictJson.num(id), "listenRequest" to token?.let(StrictJson::str),
             "encoding" to token?.let { StrictJson.str(SrapPcmInput.FORMAT) }), expected)
+    fun cancelStream(stream: Long) {
+        val id = UUID.randomUUID().toString()
+        SrapCodec.writeFrame(socket.outputStream, SrapCodec.encodeControl(SrapControlEnvelope(
+            "cancel", StrictJson.obj("streamId" to StrictJson.num(stream)), id = id, session = session)))
+        while (true) {
+            val reply = readControl(socket)
+            when (reply.type) {
+                "event" -> Unit
+                "capabilities" -> caps = SrapCodec.parseCapabilitiesBody(reply.body)
+                "response" -> {
+                    check(reply.id == id && SrapCodec.requiredText(reply.body, "status") == "done")
+                    return
+                }
+                else -> error("Unexpected cancel response")
+            }
+        }
+    }
+
     fun pcm(id: Long, seq: Int, value: Int) {
         val data = ByteBuffer.allocate(16).putInt(seq).putLong(seq.toLong()).putInt(value).array()
         SrapCodec.writeFrame(socket.outputStream, SrapFrame(SrapFrameType.DATA, id, data))
@@ -180,7 +198,17 @@ internal fun checkPcAudioListening(requestVector: BusinessVector) {
             a.nextCaps(); b.nextCaps()
             val replacement = checkNotNull(a.grant)
             check(replacement != token && !server.stopPcAudio(a.session, token))
-            a.report(replacement, "failed")
+            a.start(7, replacement)
+            val cancelInput = checkNotNull(inputs[a.session to 7L])
+            a.pcm(7, 0, 1)
+            cancelInput.written(checkNotNull(CompletableFuture.supplyAsync { cancelInput.take() }.get(4, TimeUnit.SECONDS)))
+            check(server.pcListeningState().selection?.phase == PcListenPhase.PLAYING)
+            a.cancelStream(7)
+            check(server.pcListeningState().selection?.phase == PcListenPhase.STOPPED)
+            check(server.pcListeningState().selection?.request == null && inputs[a.session to 7L] == null)
+            check(server.requestPcAudio(a.session, first.fingerprintSha256Upper))
+            while (a.caps.capabilityRevision < permission.get().capabilityRevision) a.nextCaps()
+            a.report(checkNotNull(a.grant), "failed")
             check(server.pcListeningState().selection?.phase == PcListenPhase.FAILED)
             while (a.caps.capabilityRevision < permission.get().capabilityRevision) a.nextCaps()
             while (b.caps.capabilityRevision < permission.get().capabilityRevision) b.nextCaps()

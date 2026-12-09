@@ -1043,11 +1043,15 @@ class SonicRouteRuntime private constructor(context: Context) {
         publish()
     }
 
-    private fun onRemoteAudioActiveChanged(active: Boolean) {
+    private fun onRemoteAudioActiveChanged(active: Boolean): Boolean {
         lifecycleMachine.onRemoteAudioActiveChanged(active)
         reconcileResources()
         refreshNotificationIfRunning()
         publish()
+        // Promotion can synchronously drop mediaPlayback or tear down LAN entirely.
+        val current = lifecycleMachine.snapshot()
+        return !active || (fgsRunning && current.lanEnabled && current.remoteAudioActive &&
+            SonicRouteConnectionService.hasMediaPlaybackType())
     }
 
     private fun refreshNotificationIfRunning() {

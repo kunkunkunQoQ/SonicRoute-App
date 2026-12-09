@@ -20,6 +20,7 @@ import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import org.sonicroute.core.AudioSinkNormalizer
 import org.sonicroute.core.AudioOutputKind
 import org.sonicroute.core.ConnectionAction
 import org.sonicroute.core.ConnectionShortcut
@@ -46,6 +47,7 @@ class MainActivity : Activity() {
     }
     private lateinit var runtime: SonicRouteRuntime
     private var lastOutputSignature: String = ""
+    private var outputLabels: Map<String, String> = emptyMap()
     private var updatingSystemSlider = false
     private var updatingTrackSlider = false
     private var notificationPermissionPrompted = false
@@ -127,7 +129,7 @@ class MainActivity : Activity() {
             handleSharingRequest(runtime.currentSnapshot(), it)
         }
         accessMode = HomeAccessMode(this, runtime::selectBackend)
-        rulesPage = VolumeRulesPage(this, runtime)
+        rulesPage = VolumeRulesPage(this, runtime, savedInstanceState)
         mediaPage = MediaPlayersPage(this, runtime)
         capturePage = PlaybackSharingPage(this, runtime, savedInstanceState, peerNames)
         pcListeningPage = PcAudioListeningPage(this, runtime, peerNames)
@@ -211,13 +213,19 @@ class MainActivity : Activity() {
         })
 
         trackGainSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            private var dragging = false
+
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser || updatingTrackSlider) return
                 runtime.setOwnedTrackGainPercent(progress)
+                if (!dragging) runtime.saveLocalPlaybackSettings()
             }
 
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = runtime.saveLocalPlaybackSettings()
+            override fun onStartTrackingTouch(seekBar: SeekBar?) { dragging = true }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                dragging = false
+                runtime.saveLocalPlaybackSettings()
+            }
         })
 
     }
@@ -229,6 +237,7 @@ class MainActivity : Activity() {
         lastOutputSignature = ""
         runtime.attachUi(uiObserver)
         aboutSection.start()
+        if (activePage == R.id.open_rules) rulesPage.start()
         quickApps.setVisible(activePage == R.id.nav_audio)
         stoppedQuickApps = null
         restoreRouteDialog?.let { if (activePage == R.id.nav_audio) nativeRouteDialog.show(it) }
@@ -270,6 +279,7 @@ class MainActivity : Activity() {
         capturePage.dismissPicker()
         pcListeningPage.dismiss()
         screenPage.dismissPicker()
+        rulesPage.stop()
         aboutSection.stop(isChangingConfigurations)
         runtime.setSharingWindowFocused(false, window.decorView)
         runtime.detachUi(uiObserver, isChangingConfigurations)
@@ -298,6 +308,7 @@ class MainActivity : Activity() {
         outState.putBoolean("notificationsRequested", notificationPermissionPrompted)
         outState.putBoolean("floatingSettings", floatingSettings.expanded)
         aboutSection.save(outState)
+        rulesPage.save(outState)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -679,18 +690,20 @@ class MainActivity : Activity() {
             }
             return
         }
+        val target = AudioSinkNormalizer.findSink(state.outputs, state.localPlayback.targetKey)
         val signature = buildString {
             append(state.localPlayback.targetKey)
             append('|')
             for (o in state.outputs) {
-                append(o.key).append(':').append(o.isDefault).append(':').append(o.name).append(';')
+                append(o.key).append(':').append(o.androidDeviceId).append(':').append(o.isDefault).append(':').append(o.name).append(';')
             }
         }
         if (signature != lastOutputSignature) {
             lastOutputSignature = signature
             outputsContainer.removeAllViews()
+            outputLabels = AudioSinkNormalizer.pickerLabels(state.outputs)
             for (sink in state.outputs) {
-                val selected = sink.key.equals(state.localPlayback.targetKey, ignoreCase = true)
+                val selected = sink === target
                 val icon = when (sink.kind) {
                     AudioOutputKind.CURRENT -> R.drawable.ic_devices
                     AudioOutputKind.SPEAKER -> R.drawable.ic_speaker
@@ -702,7 +715,7 @@ class MainActivity : Activity() {
                     isActivated = selected
                     isSelected = selected
                     setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, if (selected) R.drawable.ic_check else 0, 0)
-                    text = if (sink.isFallbackProfile) "${sink.name} · SCO" else sink.name
+                    text = outputLabels[sink.key]
                     setOnClickListener { runtime.selectOutputTarget(sink.key) }
                 }
                 outputsContainer.addView(button)
@@ -734,8 +747,7 @@ class MainActivity : Activity() {
         }
 
         val pb = state.localPlayback
-        val target = state.outputs.firstOrNull { it.key.equals(pb.targetKey, true) }
-        val targetName = target?.name ?: getString(R.string.output_offline)
+        val targetName = target?.let { outputLabels[it.key] } ?: getString(R.string.output_offline)
         val isPlaying = pb.state == OwnedPlaybackState.PLAYING || pb.state == OwnedPlaybackState.STARTING
         btnPlayToggle.setText(if (isPlaying) R.string.action_stop_tone else R.string.action_play_tone)
         btnPlayToggle.isEnabled = isPlaying || target != null

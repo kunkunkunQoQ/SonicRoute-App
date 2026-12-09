@@ -2,6 +2,7 @@ package org.sonicroute.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.TextAppearanceSpan
@@ -21,13 +22,47 @@ import org.sonicroute.platform.SonicRouteRuntime
 import java.text.DateFormat
 import java.util.Date
 
-internal class VolumeRulesPage(private val activity: Activity, private val runtime: SonicRouteRuntime) {
+internal class VolumeRulesPage(private val activity: Activity, private val runtime: SonicRouteRuntime, saved: Bundle?) {
     private val container = activity.findViewById<LinearLayout>(R.id.rule_list)
     private val add = activity.findViewById<Button>(R.id.add_rule)
     private val empty = activity.findViewById<TextView>(R.id.rules_empty)
     private val scope = activity.findViewById<TextView>(R.id.rules_scope)
     private var last: List<LocalVolumeRule>? = null
+    private data class Draft(val editing: OutputEvent?, val selected: OutputEvent?, val percent: Int)
+    private var editor: AlertDialog? = null
+    private var readDraft: (() -> Draft)? = null
+    private var stoppedDraft = saved?.getBundle("volumeRuleDraft")?.let { state ->
+        fun event(key: String) = OutputEvent.entries.firstOrNull { it.name == state.getString(key) }
+        Draft(event("editing"), event("selected"), state.getInt("percent").coerceIn(0, 100))
+    }
+
     init { add.setOnClickListener { edit(null) } }
+
+    fun start() {
+        val draft = stoppedDraft ?: return
+        stoppedDraft = null
+        val existing = draft.editing?.let { event ->
+            runtime.currentSnapshot().volumeRules.firstOrNull { it.event == event } ?: return
+        }
+        if (existing == null && runtime.currentSnapshot().volumeRules.any { it.event == draft.selected }) return
+        edit(existing, draft)
+    }
+
+    fun stop() {
+        stoppedDraft = readDraft?.takeIf { editor?.isShowing == true }?.invoke()
+        editor?.dismiss()
+        editor = null
+        readDraft = null
+    }
+
+    fun save(out: Bundle) {
+        val draft = readDraft?.takeIf { editor?.isShowing == true }?.invoke() ?: stoppedDraft ?: return
+        out.putBundle("volumeRuleDraft", Bundle().apply {
+            putString("editing", draft.editing?.name)
+            putString("selected", draft.selected?.name)
+            putInt("percent", draft.percent)
+        })
+    }
 
     fun render(rules: List<LocalVolumeRule>) {
         if (last == rules) return
@@ -61,7 +96,7 @@ internal class VolumeRulesPage(private val activity: Activity, private val runti
         }
     }
 
-    private fun edit(existing: LocalVolumeRule?) {
+    private fun edit(existing: LocalVolumeRule?, draft: Draft? = null) {
         val events = if (existing != null) listOf(existing.event)
             else OutputEvent.entries - runtime.currentSnapshot().volumeRules.map { it.event }.toSet()
         if (events.isEmpty()) return
@@ -74,6 +109,7 @@ internal class VolumeRulesPage(private val activity: Activity, private val runti
             id = View.generateViewId()
             adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, events.map(::eventName))
             isEnabled = existing == null
+            events.indexOf(draft?.selected).takeIf { it >= 0 }?.let(::setSelection)
         }
         if (existing == null) {
             body.addView(TextView(activity).apply { setText(R.string.rule_event); labelFor = trigger.id })
@@ -85,7 +121,7 @@ internal class VolumeRulesPage(private val activity: Activity, private val runti
             id = View.generateViewId()
             label.labelFor = id
             max = 100
-            progress = existing?.percent ?: runtime.currentSnapshot().audio.volume.percent
+            progress = draft?.percent ?: existing?.percent ?: runtime.currentSnapshot().audio.volume.percent
             label.text = activity.getString(R.string.rule_level, progress)
             minimumHeight = resources.getDimensionPixelSize(R.dimen.touch_min_height)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -111,7 +147,16 @@ internal class VolumeRulesPage(private val activity: Activity, private val runti
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.rule_remove) { _, _ -> runtime.removeVolumeRule(existing.event) }.show()
         }
-        dialog.show()
+        val shown = dialog.create()
+        editor = shown
+        readDraft = { Draft(existing?.event, events.getOrNull(trigger.selectedItemPosition), gain.progress) }
+        shown.setOnDismissListener {
+            if (editor === shown) {
+                editor = null
+                readDraft = null
+            }
+        }
+        shown.show()
     }
 
     private fun eventName(event: OutputEvent) = activity.getString(when (event) {

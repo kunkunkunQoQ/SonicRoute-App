@@ -181,6 +181,12 @@ class SonicRouteConnectionService : Service() {
         private const val TICKET_SCHEME = "sonicroute-notification"
         @Volatile private var activeInstance: SonicRouteConnectionService? = null
 
+        /** Read on the service looper. Desired lifecycle flags may differ after a promotion fallback. */
+        internal fun hasMediaPlaybackType(): Boolean {
+            val service = activeInstance ?: return false
+            return service.foregroundType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK != 0
+        }
+
         private fun standaloneType() = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
 
         internal fun updateWindowLifetime(context: Context) {

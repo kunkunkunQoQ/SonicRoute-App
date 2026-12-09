@@ -477,9 +477,8 @@ class LocalAudioController(
     }
 
     private fun resolveAudioDeviceInfo(targetKey: String): AudioDeviceInfo? {
-        deviceByKey[targetKey]?.let { return it }
         val sink = AudioSinkNormalizer.findSink(state.outputs, targetKey) ?: return null
-        return deviceByKey[sink.key]
+        return deviceByKey[sink.key]?.takeIf { it.id == sink.androidDeviceId }
             ?: runCatching {
                 audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                     .firstOrNull { it.isSink && it.id == sink.androidDeviceId }

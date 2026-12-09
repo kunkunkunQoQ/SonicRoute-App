@@ -332,6 +332,11 @@ fun main(args: Array<String>) {
                 bridge.catalogReady = true
                 val apps = sendRequest(sock, sid, "catalog.list", rev, StrictJson.obj()).body["result"] as JsonObject
                 check(((apps["apps"] as JsonArray).items.single() as JsonObject)["appKey"] == StrictJson.str("com.example.music"))
+                bridge.oversizedCatalog = true
+                val tooLarge = sendRequest(sock, sid, "catalog.list", rev, StrictJson.obj())
+                check(tooLarge.body["error"] == StrictJson.str("io_failure"))
+                check(tooLarge.body["reason"] == StrictJson.str("catalog_exceeds_frame_limit"))
+                bridge.oversizedCatalog = false
                 val iconRes = sendRequest(sock, sid, "catalog.icon", rev, StrictJson.obj("appKey" to StrictJson.str("com.example.music")))
                 check((iconRes.body["status"] as JsonString).value == "done")
                 val iconResult = iconRes.body["result"] as JsonObject
@@ -702,9 +707,12 @@ internal class TestOperationBridge : SrapOperationBridge {
     }
     override fun listAudioOutputs(): List<AudioOutputSink> = outputs
     @Volatile var catalogReady = true
+    @Volatile var oversizedCatalog = false
     override fun listAppCatalog(): AppCatalogSnapshot? = if (!catalogReady) null else AppCatalogSnapshot(
         "launcher_intents",
-        listOf(AppCatalogEntry("com.example.music", "Music", 10258))
+        if (oversizedCatalog) List(160) {
+            AppCatalogEntry("com.example.app$it", "音".repeat(200), it + 10258)
+        } else listOf(AppCatalogEntry("com.example.music", "Music", 10258))
     )
     override fun lookupAppCatalogEntry(packageName: String): AppCatalogEntry? = when (packageName) {
         "com.example.service" -> AppCatalogEntry(packageName, "Background Player", 10259)
