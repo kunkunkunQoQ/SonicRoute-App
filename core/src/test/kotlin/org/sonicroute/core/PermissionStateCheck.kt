@@ -253,6 +253,18 @@ private fun checkAudioSinkNormalizer() {
     check(wired.key.startsWith("wired:") && !wired.windowsCompatible)
     check(usb.key == "usb:card_1:dev_0" && !usb.windowsCompatible)
     check(AudioSinkNormalizer.findSink(sinks, "bt:Pixel_Buds")?.androidDeviceId == 8)
+
+    val a = raw[2]
+    val b = a.copy(id = 18, address = "AA:BB:CC:DD:EE:01", isDefaultMedia = true)
+    val hidden = a.copy(id = 19, address = "02:00:00:00:00:00")
+    val twin = AudioSinkNormalizer.normalize(listOf(hidden, a, b, a.copy(id = 20), raw[1]))
+    check(twin.filter { it.kind == AudioOutputKind.BLUETOOTH }.map { it.androidDeviceId } == listOf(8, 18))
+    check(AudioSinkNormalizer.findSink(twin, "bt:AA:BB:CC:DD:EE:01")?.isDefault == true)
+    check(AudioSinkNormalizer.findSink(twin, "bt:Pixel_Buds") == null)
+    val one = AudioSinkNormalizer.normalize(listOf(hidden))
+    check(AudioSinkNormalizer.findSink(one, "bt:Pixel_Buds")?.address == null)
+    val fallback = AudioSinkNormalizer.normalize(listOf(raw[1], raw[1].copy(id = 22, address = b.address)))
+    check(fallback.count { it.isFallbackProfile } == 2)
 }
 
 private fun checkSystemVolumeMath() {

@@ -127,7 +127,7 @@ class MainActivity : Activity() {
             handleSharingRequest(runtime.currentSnapshot(), it)
         }
         accessMode = HomeAccessMode(this, runtime::selectBackend)
-        rulesPage = VolumeRulesPage(this, runtime)
+        rulesPage = VolumeRulesPage(this, runtime, savedInstanceState)
         mediaPage = MediaPlayersPage(this, runtime)
         capturePage = PlaybackSharingPage(this, runtime, savedInstanceState, peerNames)
         pcListeningPage = PcAudioListeningPage(this, runtime, peerNames)
@@ -211,13 +211,19 @@ class MainActivity : Activity() {
         })
 
         trackGainSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            private var dragging = false
+
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser || updatingTrackSlider) return
                 runtime.setOwnedTrackGainPercent(progress)
+                if (!dragging) runtime.saveLocalPlaybackSettings()
             }
 
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = runtime.saveLocalPlaybackSettings()
+            override fun onStartTrackingTouch(seekBar: SeekBar?) { dragging = true }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                dragging = false
+                runtime.saveLocalPlaybackSettings()
+            }
         })
 
     }
@@ -229,6 +235,7 @@ class MainActivity : Activity() {
         lastOutputSignature = ""
         runtime.attachUi(uiObserver)
         aboutSection.start()
+        if (activePage == R.id.open_rules) rulesPage.start()
         quickApps.setVisible(activePage == R.id.nav_audio)
         stoppedQuickApps = null
         restoreRouteDialog?.let { if (activePage == R.id.nav_audio) nativeRouteDialog.show(it) }
@@ -270,6 +277,7 @@ class MainActivity : Activity() {
         capturePage.dismissPicker()
         pcListeningPage.dismiss()
         screenPage.dismissPicker()
+        rulesPage.stop()
         aboutSection.stop(isChangingConfigurations)
         runtime.setSharingWindowFocused(false, window.decorView)
         runtime.detachUi(uiObserver, isChangingConfigurations)
@@ -298,6 +306,7 @@ class MainActivity : Activity() {
         outState.putBoolean("notificationsRequested", notificationPermissionPrompted)
         outState.putBoolean("floatingSettings", floatingSettings.expanded)
         aboutSection.save(outState)
+        rulesPage.save(outState)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

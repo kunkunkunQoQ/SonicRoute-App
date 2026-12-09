@@ -75,7 +75,7 @@ class LanServerController(
     private val onStateChanged: (LanServerState) -> Unit,
     private val onLanAvailabilityChanged: (Boolean) -> Unit = {},
     private val onActiveSessionCountChanged: (Int) -> Unit = {},
-    private val onRemoteAudioActiveChanged: (Boolean) -> Unit = {},
+    private val onRemoteAudioActiveChanged: (Boolean) -> Boolean = { true },
     private val readSharedMedia: () -> OperationResult<List<MediaPlayerSnapshot>> =
         { OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val readSharedMediaPackageState: (String) -> OperationResult<Boolean> =
@@ -205,14 +205,19 @@ class LanServerController(
             targetKey: String, pcm: SrapPcmInput) = startPlayback(sessionId, expectedRevision, streamId, targetKey, pcm)
 
         private fun startPlayback(sessionId: String, expectedRevision: Long, streamId: Long, targetKey: String, pcm: SrapPcmInput?) =
-            runAudioCommand(sessionId, expectedRevision) {
+            runAudioCommand(sessionId, expectedRevision, { result ->
+                if (result is OperationResult.Done && ownsStream(sessionId, streamId)) releasePlayback(sessionId)
+            }) {
                 if (!isOutputAvailable(targetKey)) return@runAudioCommand outputUnavailable()
                 if (streamOwnerSessionId != null) {
                     return@runAudioCommand OperationResult.Failure(ProtocolError.BUSY, "owned_track_in_use")
                 }
                 streamOwnerSessionId = sessionId
                 streamOwnerStreamId = streamId
-                onRemoteAudioActiveChanged(true)
+                if (!onRemoteAudioActiveChanged(true) || !ownsStream(sessionId, streamId)) {
+                    if (ownsStream(sessionId, streamId)) releasePlayback(sessionId)
+                    return@runAudioCommand OperationResult.Failure(ProtocolError.PERMISSION_LOST, "playback_foreground_unavailable")
+                }
                 if (pcm == null) audioController.startTestTone(targetKey)
                 else audioController.startNetworkPcm(targetKey, pcm)
                 val playback = audioController.currentState().playback
@@ -225,7 +230,9 @@ class LanServerController(
             }
 
         override fun stopOwnedPlayback(sessionId: String, streamId: Long): Boolean =
-            onAudioThread(false) {
+            // The protocol has already retired this stream. Even if the reply times out,
+            // the queued cleanup must still run before a subsequently queued playback start.
+            onAudioThread(false, mustRun = true) {
                 if (ownsStream(sessionId, streamId)) releasePlayback(sessionId) else false
             }
 
@@ -312,11 +319,12 @@ class LanServerController(
         }
 
     // All ownership changes, Android writes, readbacks and UI notifications share one looper.
-    private fun <T> onAudioThread(timeout: T, onAbandoned: (T) -> Unit = {}, action: () -> T): T {
+    private fun <T> onAudioThread(timeout: T, onAbandoned: (T) -> Unit = {},
+        mustRun: Boolean = false, action: () -> T): T {
         if (Looper.myLooper() == main.looper) return action()
         val completion = java.util.concurrent.CompletableFuture<T>()
         val task = Runnable {
-            if (completion.isCancelled) return@Runnable
+            if (!mustRun && completion.isCancelled) return@Runnable
             val result = try {
                 action()
             } catch (failure: Throwable) {
@@ -336,7 +344,7 @@ class LanServerController(
             Thread.currentThread().interrupt()
             abandon()
         } finally {
-            main.removeCallbacks(task)
+            if (!mustRun) main.removeCallbacks(task)
         }
     }
 
@@ -586,12 +594,12 @@ class LanServerController(
                     bindAddress = InetAddress.getByName(localIp),
                     requestedPort = preferredPort,
                     onActiveSessionsChanged = { _ ->
-                        onAudioThread(Unit) {
-                            if (generation == bindingGeneration) {
-                                val connected = tlsServer?.activeAuthenticatedPeers().orEmpty()
-                                state = state.copy(connectedPeers = connected, trustedPeers = peerStore.listPeers())
-                                onActiveSessionCountChanged(connected.size)
-                                publish()
+                        main.post {
+                            if (!closed && generation == bindingGeneration) {
+                                tlsServer?.let {
+                                    reconcileConnectedPeers(it)
+                                    publish()
+                                }
                             }
                         }
                     }
@@ -603,6 +611,8 @@ class LanServerController(
                         closeDetachedServer(created)
                     } else {
                         tlsServer = created
+                        // An existing peer can reconnect to the persisted port before installation.
+                        reconcileConnectedPeers(created)
                         if (actualPort != preferredPort) listenerPreferences.edit().putInt("port", actualPort).apply()
                         publishListeningEndpoint()
                     }
@@ -623,6 +633,12 @@ class LanServerController(
                 }
             }
         }
+    }
+
+    private fun reconcileConnectedPeers(server: SrapTlsServer) {
+        val connected = server.activeAuthenticatedPeers()
+        state = state.copy(connectedPeers = connected, trustedPeers = peerStore.listPeers())
+        onActiveSessionCountChanged(connected.size)
     }
 
     private fun publishListeningEndpoint() {

@@ -325,7 +325,7 @@ internal class OwnedAudioTrackPlayer(
         if (!followsSystem && expected != null && Build.VERSION.SDK_INT >= 33) {
             runCatching {
                 val defaults = audioManager.getAudioDevicesForAttributes(attributes)
-                if (defaults.any { it.id == expected.id }) {
+                if (defaults.singleOrNull()?.id == expected.id) {
                     followsSystem = true
                 }
             }
@@ -496,7 +496,14 @@ internal class OwnedAudioTrackPlayer(
         }
         val followCurrent = targetKey.equals(AudioOutputSink.KEY_CURRENT, ignoreCase = true)
         val expected = if (followCurrent) null else resolveDeviceInfo(targetKey)
-        val actual = runCatching { currentTrack.routedDevice }.getOrNull()
+        // API 36's singular accessor returns only the first port. With an explicit
+        // target that must not authorize unmuting a simultaneous second output.
+        val actual = runCatching {
+            if (Build.VERSION.SDK_INT >= 36 && !followCurrent) {
+                val ports = currentTrack.javaClass.getMethod("getRoutedDevices").invoke(currentTrack) as? List<*>
+                ports?.singleOrNull() as? AudioDeviceInfo
+            } else currentTrack.routedDevice
+        }.getOrNull()
         val matches = actual != null && (followCurrent || (expected != null && actual.id == expected.id))
         val actualSink = actual?.let(describeDeviceInfo)
         val reason = when {

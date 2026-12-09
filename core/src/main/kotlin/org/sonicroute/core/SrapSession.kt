@@ -1146,7 +1146,13 @@ internal class SrapServerConnection(
                     }
                 }
             }
-            sendControl(SrapControlEnvelope(type = "response", id = reqId, session = sid, body = responseBody))
+            val envelope = SrapControlEnvelope(type = "response", id = reqId, session = sid, body = responseBody)
+            if (op == "catalog.list" && SrapCodec.encodeControl(envelope).payload.size > SrapCodec.MAX_PAYLOAD) {
+                // v1 has no pagination; don't report a truncated catalog as a complete result.
+                sendResponseError(sid, reqId, ProtocolError.IO_FAILURE, "catalog_exceeds_frame_limit")
+            } else {
+                sendControl(envelope)
+            }
         }
     }
 
@@ -1707,6 +1713,7 @@ internal class SrapServerConnection(
             display.stop(cancelStreamId)
             capture.stop(cancelStreamId)
             synchronized(stateLock) { ownedStreamLeases.remove(cancelStreamId); pcmInputs.remove(cancelStreamId)?.close() }
+            endPcAudioStream(sid, cancelStreamId, PcListenPhase.STOPPED)
             bridge.stopOwnedPlayback(sid, cancelStreamId)
         }
         if (reqId != null) {
