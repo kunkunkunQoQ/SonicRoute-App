@@ -57,8 +57,13 @@ internal class LocalSharingRequests(private val main: Handler, private val chang
         return true
     }
 
-    fun withdraw(session: String, wireId: String) =
-        removeIf { it.request.session == session && wireId in it.wireIds }
+    fun withdraw(session: String, wireId: String) {
+        val entry = entries.firstOrNull { it.request.session == session && wireId in it.wireIds } ?: return
+        entry.wireIds.remove(wireId)
+        retired[Receipt(session, wireId)] = SystemClock.elapsedRealtime() + DEADLINE_MS
+        while (retired.size > MAX_RECEIPTS) retired.remove(retired.keys.first())
+        if (entry.wireIds.isEmpty()) removeIf { it === entry }
+    }
 
     fun dismiss(request: LocalSharingRequest) = removeIf { it.request === request }
 
