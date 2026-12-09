@@ -7,7 +7,10 @@ android {
     namespace = "org.sonicroute.platform"
     compileSdk = rootProject.extra["androidCompileSdk"] as Int
     buildToolsVersion = rootProject.extra["androidBuildTools"] as String
-    defaultConfig { minSdk = rootProject.extra["androidMinSdk"] as Int }
+    defaultConfig {
+        minSdk = rootProject.extra["androidMinSdk"] as Int
+        testInstrumentationRunner = "org.sonicroute.platform.SharingAdmissionChecks"
+    }
     buildFeatures {
         aidl = true
     }

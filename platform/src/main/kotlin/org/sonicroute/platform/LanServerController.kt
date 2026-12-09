@@ -82,7 +82,7 @@ class LanServerController(
         { OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val sharedCapture: SharedPlaybackCapture? = null,
     private val sharedScreen: SharedScreenProjection? = null,
-    private val requestLocalSharing: (String, String, String, String) -> OperationResult<Unit> = { _, _, _, _ ->
+    private val requestLocalSharing: (String, String, String, String) -> OperationResult<AutoCloseable> = { _, _, _, _ ->
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val cancelLocalSharing: (String, String) -> Unit = { _, _ -> },
     private val onSessionLimitsChanged: () -> Unit = {},
@@ -147,22 +147,26 @@ class LanServerController(
 
 
     private val operationBridge = object : SrapOperationBridge {
-        override fun requestSharing(session: String, peer: String, revision: Long, kind: String, requestId: String) =
-            runAudioCommand(session, revision) { requestLocalSharing(session, peer, kind, requestId) }
+        override fun requestSharing(session: String, peer: String, revision: Long, kind: String, requestId: String): OperationResult<Unit> =
+            when (val admission = openAudioResource(session, revision) { requestLocalSharing(session, peer, kind, requestId) }) {
+                is OperationResult.Done -> OperationResult.Done(Unit)
+                is OperationResult.Pending -> admission
+                is OperationResult.Failure -> admission
+            }
         override fun cancelSharingRequest(session: String, requestId: String) {
             main.post { cancelLocalSharing(session, requestId) }
         }
         override fun grantsDisplay(session: String, peer: String) = sharedScreen?.granted(session, peer) == true
-        override fun openDisplay(session: String, peer: String, revision: Long) = runAudioCommand(session, revision) {
+        override fun openDisplay(session: String, peer: String, revision: Long) = openAudioResource(session, revision) {
             sharedScreen?.open(session, peer) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
         }
         override fun grantsCapture(session: String, peer: String) = sharedCapture?.granted(session, peer) == true
         override fun openCapture(session: String, revision: Long, peer: String, app: String) =
-            runAudioCommand(session, revision) {
+            openAudioResource(session, revision) {
                 sharedCapture?.open(session, peer, app) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
             }
         override fun openDeviceCapture(session: String, revision: Long, peer: String) =
-            runAudioCommand(session, revision) {
+            openAudioResource(session, revision) {
                 sharedCapture?.open(session, peer, null) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
             }
         override fun readMedia(sessionId: String, revision: Long) =
@@ -291,7 +295,17 @@ class LanServerController(
     private fun audioTimeout() = OperationResult.Failure(ProtocolError.TIMEOUT, "audio_command_timeout")
 
     private fun <T> runAudioCommand(sessionId: String, revision: Long, action: () -> OperationResult<T>): OperationResult<T> =
-        onAudioThread<OperationResult<T>>(audioTimeout()) {
+        runAudioCommand(sessionId, revision, {}, action)
+
+    private fun <T : AutoCloseable> openAudioResource(sessionId: String, revision: Long,
+        action: () -> OperationResult<T>): OperationResult<T> =
+        runAudioCommand(sessionId, revision, { result ->
+            if (result is OperationResult.Done) runCatching { result.value.close() }
+        }, action)
+
+    private fun <T> runAudioCommand(sessionId: String, revision: Long, onAbandoned: (OperationResult<T>) -> Unit,
+        action: () -> OperationResult<T>): OperationResult<T> =
+        onAudioThread<OperationResult<T>>(audioTimeout(), onAbandoned) {
             when {
                 closed || !enabled -> OperationResult.Failure(ProtocolError.STALE_SESSION, "listener_inactive")
                 tlsServer?.hasTrustedSession(sessionId) != true -> OperationResult.Failure(ProtocolError.STALE_SESSION, "session_not_current")
@@ -302,20 +316,31 @@ class LanServerController(
         }
 
     // All ownership changes, Android writes, readbacks and UI notifications share one looper.
-    private fun <T> onAudioThread(timeout: T, action: () -> T): T {
+    private fun <T> onAudioThread(timeout: T, onAbandoned: (T) -> Unit = {}, action: () -> T): T {
         if (Looper.myLooper() == main.looper) return action()
-        val task = java.util.concurrent.FutureTask(action)
+        val completion = java.util.concurrent.CompletableFuture<T>()
+        val task = Runnable {
+            if (completion.isCancelled) return@Runnable
+            val result = try {
+                action()
+            } catch (failure: Throwable) {
+                completion.completeExceptionally(failure)
+                return@Runnable
+            }
+            // Timeout and completion race for ownership. The looper releases any late resource.
+            if (!completion.complete(result)) onAbandoned(result)
+        }
         if (!main.post(task)) return timeout
+        fun abandon(): T = if (completion.cancel(false)) timeout else completion.getNow(timeout)
         return try {
-            task.get(3, java.util.concurrent.TimeUnit.SECONDS)
+            completion.get(3, java.util.concurrent.TimeUnit.SECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
-            timeout
+            abandon()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            timeout
+            abandon()
         } finally {
             main.removeCallbacks(task)
-            task.cancel(false)
         }
     }
 
