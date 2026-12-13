@@ -253,6 +253,32 @@ private fun checkAudioSinkNormalizer() {
     check(wired.key.startsWith("wired:") && !wired.windowsCompatible)
     check(usb.key == "usb:card_1:dev_0" && !usb.windowsCompatible)
     check(AudioSinkNormalizer.findSink(sinks, "bt:Pixel_Buds")?.androidDeviceId == 8)
+
+    val a = raw[2]
+    val b = a.copy(id = 18, address = "AA:BB:CC:DD:EE:01", isDefaultMedia = true)
+    val hidden = a.copy(id = 19, address = "02:00:00:00:00:00")
+    val twin = AudioSinkNormalizer.normalize(listOf(hidden, a, b, a.copy(id = 20), raw[1]))
+    check(twin.filter { it.kind == AudioOutputKind.BLUETOOTH }.map { it.androidDeviceId } == listOf(8, 18))
+    check(AudioSinkNormalizer.findSink(twin, "bt:AA:BB:CC:DD:EE:01")?.isDefault == true)
+    check(AudioSinkNormalizer.findSink(twin, "bt:Pixel_Buds") == null)
+    val activePort = a.copy(id = 21, type = 26, address = a.address?.lowercase(), isDefaultMedia = true)
+    for (ports in listOf(listOf(a, activePort, b), listOf(activePort, a, b))) {
+        val result = AudioSinkNormalizer.normalize(ports)
+        check(result.count { it.kind == AudioOutputKind.BLUETOOTH } == 2)
+        val active = checkNotNull(AudioSinkNormalizer.findSink(result, "bt:AA:BB:CC:DD:EE:FF"))
+        check(active.androidDeviceId == 21 && active.isDefault)
+        check(AudioSinkNormalizer.findSink(result, "bt:Pixel_Buds") == null)
+    }
+    val twinLabels = AudioSinkNormalizer.pickerLabels(twin)
+    check(twinLabels["bt:AA:BB:CC:DD:EE:FF"] == "Pixel Buds · EE:FF")
+    check(twinLabels["bt:AA:BB:CC:DD:EE:01"] == "Pixel Buds · EE:01")
+    val sameSuffix = AudioSinkNormalizer.normalize(listOf(a, b.copy(address = "BB:BB:CC:DD:EE:FF")))
+    check(AudioSinkNormalizer.pickerLabels(sameSuffix).values.let { "Pixel Buds · #8" in it && "Pixel Buds · #18" in it })
+    val one = AudioSinkNormalizer.normalize(listOf(hidden))
+    check(AudioSinkNormalizer.pickerLabels(one)["bt:Pixel_Buds"] == "Pixel Buds")
+    check(AudioSinkNormalizer.findSink(one, "bt:Pixel_Buds")?.address == null)
+    val fallback = AudioSinkNormalizer.normalize(listOf(raw[1], raw[1].copy(id = 22, address = b.address)))
+    check(fallback.count { it.isFallbackProfile } == 2)
 }
 
 private fun checkSystemVolumeMath() {

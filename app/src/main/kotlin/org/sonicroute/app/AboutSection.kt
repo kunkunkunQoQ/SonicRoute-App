@@ -24,6 +24,7 @@ import org.sonicroute.core.SonicRouteRepository
 import org.sonicroute.core.UpdateCheckOutcome
 import org.sonicroute.platform.AppUpdateState
 import org.sonicroute.platform.SonicRouteRuntime
+import java.util.UUID
 
 internal fun resolveInstalledVersionName(context: Context): String {
     val fromPackage = runCatching {
@@ -83,8 +84,9 @@ internal class AboutSection(
     private val viewUpdateButton = activity.findViewById<Button>(R.id.about_view_update)
     private val githubButton = activity.findViewById<Button>(R.id.about_github)
 
-    private var lastPresentedCheckId = savedInstanceState?.getLong(KEY_PRESENTED_CHECK_ID, 0L) ?: 0L
-    private var reopenDialogAfterRestore = savedInstanceState?.getBoolean(KEY_DIALOG_OPEN, false) == true
+    private val restoredState = savedInstanceState?.takeIf { it.getString(KEY_PROCESS_EPOCH) == processEpoch }
+    private var lastPresentedCheckId = restoredState?.getLong(KEY_PRESENTED_CHECK_ID, 0L) ?: 0L
+    private var reopenDialogAfterRestore = restoredState?.getBoolean(KEY_DIALOG_OPEN, false) == true
     private var updateDialog: AlertDialog? = null
     private var lastRenderedState: AppUpdateState? = null
     private var started = false
@@ -159,6 +161,7 @@ internal class AboutSection(
     }
 
     fun save(outState: Bundle) {
+        outState.putString(KEY_PROCESS_EPOCH, processEpoch)
         outState.putLong(KEY_PRESENTED_CHECK_ID, lastPresentedCheckId)
         outState.putBoolean(KEY_DIALOG_OPEN, reopenDialogAfterRestore || updateDialog?.isShowing == true)
     }
@@ -325,6 +328,8 @@ internal class AboutSection(
     }
 
     internal companion object {
+        private val processEpoch = UUID.randomUUID().toString()
+        private const val KEY_PROCESS_EPOCH = "about_process_epoch"
         private const val KEY_PRESENTED_CHECK_ID = "about_presented_check_id"
         private const val KEY_DIALOG_OPEN = "about_update_dialog_open"
 

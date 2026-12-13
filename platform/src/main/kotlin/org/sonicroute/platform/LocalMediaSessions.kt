@@ -263,9 +263,21 @@ internal class LocalMediaSessions(private val context: Context, private val chan
                     if (before.actions and direct != 0L) {
                         if (action == "play") transport.play() else transport.pause()
                     } else {
-                        val accepted = row.controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
-                        row.controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
-                        if (!accepted) finish(row, request, OperationResult.Failure(ProtocolError.UNSUPPORTED))
+                        // A toggle is not a directional pause. In STOPPED or BUFFERING, Android's
+                        // default media-button handler can start playback instead. Check again
+                        // immediately before dispatch; don't pretend a non-paused state is PAUSED.
+                        val current = row.read()
+                        when {
+                            action == "play" && current.playing || action == "pause" && current.state == PlaybackState.STATE_PAUSED ->
+                                finish(row, request, OperationResult.Done(current))
+                            current.actions and PlaybackState.ACTION_PLAY_PAUSE == 0L || action == "pause" && !current.playing ->
+                                finish(row, request, OperationResult.Failure(ProtocolError.UNSUPPORTED))
+                            else -> {
+                                val accepted = row.controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+                                row.controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+                                if (!accepted) finish(row, request, OperationResult.Failure(ProtocolError.UNSUPPORTED))
+                            }
+                        }
                     }
                 }
                 "next" -> transport.skipToNext()
