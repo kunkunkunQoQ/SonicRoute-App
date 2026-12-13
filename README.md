@@ -6,6 +6,17 @@
 
 📥 [下载安装](#install) · [核心功能](#features) · [权限说明](#permissions) · [连接电脑](#pair) · [常见问题](#faq) · [SonicRoute 电脑版](https://github.com/kunkunkunQoQ/SonicRoute)
 
+<table>
+<tr>
+<th scope="col" align="center">声音首页 · 权限切换与快捷应用</th>
+<th scope="col" align="center">设置页 · 主题、自动化与悬浮球</th>
+</tr>
+<tr>
+<td align="center" valign="top"><a href="docs/images/audio-home-v1.2.png"><img src="docs/images/audio-home-v1.2.png" width="260" alt="SonicRoute v1.2 声音首页：权限方式切换、媒体音量调节、快捷应用播放设备与同时播放"></a></td>
+<td align="center" valign="top"><a href="docs/images/settings-v1.2.png"><img src="docs/images/settings-v1.2.png" width="260" alt="SonicRoute v1.2 设置页：主题色、语言、音量自动化、悬浮球与版本检查"></a></td>
+</tr>
+</table>
+
 <a name="install"></a>
 
 ## 🚀 下载与安装
@@ -36,6 +47,11 @@
 | **📱 手机独立使用**<br>（「声音」页） | • **单应用切换输出**：指定应用走蓝牙耳机、蓝牙音箱、有线/USB 或扬声器，其余应用不受影响<br>• **多设备同时播放**：保留原输出并同步转发到额外设备（支持多选），单独调节「捕获音量」<br>• **快捷控制**：固定常用应用一键切设备、首页迷你播放器切歌，并在「音频设备」试听确认输出 |
 | **🖥️ 连接电脑**<br>（「电脑」页） | • **双向共享声音**：用电脑耳机听手机声音（按应用或整机捕获、单独调「发送音量」），或用手机听电脑声音<br>• **授权投屏**：将单个应用（Android 14+）或整个屏幕投到 [Windows Full 版](https://github.com/kunkunkunQoQ/SonicRoute)，同时传声自动复用授权<br>• **局域网免调试**：8 位码配对后无需开启无线调试，回到同一局域网自动重连 |
 | **⚡ 快捷与个性化**<br>（「设置」页） | • **悬浮球与通知栏**：悬浮球原地切输出/调音量/处理电脑请求；展开通知栏一键听传声、投屏或按 10% 步进调第二路音量<br>• **音量自动化**：蓝牙/有线耳机插拔时自动调整媒体音量（如拔下耳机自动降至 20%）<br>• **多语言与维护**：4 种主题色、9 种语言（含跟随系统）、应用内检查更新与导出诊断日志 |
+
+<p align="center">
+  <a href="docs/images/floating-ball-v1.2.png"><img src="docs/images/floating-ball-v1.2.png" width="480" alt="SonicRoute v1.2 悬浮球快捷面板：悬浮在桌面原地切换声音与电脑、调节音量与快捷应用"></a><br>
+  <sub>v1.2 悬浮球快捷面板：可在任意界面原地调节音量、切换快捷应用或管理电脑连接</sub>
+</p>
 
 <a name="permissions"></a>
 
