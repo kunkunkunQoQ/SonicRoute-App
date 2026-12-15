@@ -203,7 +203,164 @@ fun main(args: Array<String>) {
     }
     media.close()
     capture.close()
-    println("PASS owned-track focus, PCM, isolated app/device capture grants and revocation, media commands, 16-player boundary and package-state vectors")
+    checkDynamicMultiAppCapture()
+    println("PASS owned-track focus, PCM, isolated app/device capture grants and revocation, dynamic multi-app hot-swap & continuity, media commands, 16-player boundary and package-state vectors")
+}
+
+private fun checkDynamicMultiAppCapture() {
+    val work = ArrayDeque<Runnable>()
+    val executor = Executor { work.add(it) }
+    val base = TestOperationBridge()
+    val initial = base.currentPermissionSnapshot()
+    val blocked = CapabilityEntry(CapabilityStatus.NEEDS_AUTHORIZATION, reason = "local_playback_capture_consent")
+    val dynamicLimits = mapOf(
+        "pcm" to SrapPcmInput.FORMAT,
+        "mode" to "playback_capture",
+        "grant" to "12",
+        "targets" to CaptureTargetSelection.DYNAMIC_TARGETS_LIMIT,
+        "reusable" to "1"
+    )
+    var snapshot = initial.copy(
+        capabilityRevision = initial.capabilityRevision + 1,
+        capabilityEntries = initial.capabilityEntries + mapOf(
+            Capability.CAPTURE_APP to blocked,
+            Capability.CAPTURE_DEVICE to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = CaptureTargetSelection.MODE_DEVICE, limits = dynamicLimits)
+        )
+    )
+    var currentTargets = CaptureTargetSelection.DEVICE_MEDIA
+    var currentPayloadByte: Byte = 11
+    var closedCount = 0
+    val sentLevels = mutableListOf<Int>()
+    lateinit var volume: CaptureSendVolume
+    volume = CaptureSendVolume { sentLevels += volume.sentPercent!! }
+    val ops = object : SrapOperationBridge by base {
+        override fun currentPermissionSnapshot() = snapshot
+        override fun grantsCapture(session: String, peer: String) = session == "session" && peer == "peer"
+        override fun openDeviceCapture(session: String, revision: Long, peer: String): OperationResult<PlaybackCapture> {
+            currentTargets = CaptureTargetSelection.DEVICE_MEDIA
+            currentPayloadByte = 11
+            return OperationResult.Done(object : PlaybackCapture {
+                override val sendVolume = volume
+                override fun read(buffer: ByteArray, offset: Int, count: Int): Int { buffer[offset] = currentPayloadByte; return 4 }
+                override fun close() { closedCount++ }
+            })
+        }
+        override fun openAppsCapture(session: String, revision: Long, peer: String, appKeys: List<String>): OperationResult<PlaybackCapture> {
+            currentTargets = CaptureTargetSelection.apps(appKeys)
+            currentPayloadByte = 22
+            return OperationResult.Done(object : PlaybackCapture {
+                override val sendVolume = volume
+                override fun read(buffer: ByteArray, offset: Int, count: Int): Int { buffer[offset] = currentPayloadByte; return 4 }
+                override fun close() { closedCount++ }
+            })
+        }
+        override fun readCaptureTargets(session: String, peer: String) = OperationResult.Done(currentTargets)
+        override fun updateCaptureTargets(
+            session: String,
+            revision: Long,
+            peer: String,
+            mode: String,
+            action: String,
+            appKeys: List<String>
+        ): OperationResult<CaptureTargetSelection> {
+            currentTargets = when (mode) {
+                CaptureTargetSelection.MODE_DEVICE -> CaptureTargetSelection.DEVICE_MEDIA
+                CaptureTargetSelection.MODE_APPS -> when (action) {
+                    CaptureTargetSelection.ACTION_REPLACE -> CaptureTargetSelection.apps(appKeys)
+                    CaptureTargetSelection.ACTION_ADD -> CaptureTargetSelection.apps((currentTargets.appKeys + appKeys).distinct())
+                    CaptureTargetSelection.ACTION_REMOVE -> {
+                        val remaining = currentTargets.appKeys.filterNot { it in appKeys }
+                        if (remaining.isEmpty()) return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT, "empty_targets")
+                        CaptureTargetSelection.apps(remaining)
+                    }
+                    else -> return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT)
+                }
+                else -> return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT)
+            }
+            currentPayloadByte = if (currentTargets.deviceMedia) 33 else (40 + currentTargets.appKeys.size).toByte()
+            return OperationResult.Done(currentTargets)
+        }
+    }
+    val received = mutableListOf<ByteArray>()
+    val endedReasons = mutableListOf<ProtocolError>()
+    val capture = SrapCapture(ops, executor, { 4L }, { true }, { _, data -> received += data; true }, { _, err -> endedReasons += err })
+    val rev = snapshot.capabilityRevision
+
+    // Invalid multi-app requests rejected cleanly
+    check(capture.open("session", "peer", rev, StrictJson.obj(
+        "appKeys" to StrictJson.arr(emptyList()), "encoding" to StrictJson.str(SrapPcmInput.FORMAT), "keepPhoneAudio" to StrictJson.bool(true)
+    )) is OperationResult.Failure)
+    check(capture.open("session", "peer", rev, StrictJson.obj(
+        "appKeys" to StrictJson.arr(listOf(StrictJson.str("not valid pkg"))), "encoding" to StrictJson.str(SrapPcmInput.FORMAT), "keepPhoneAudio" to StrictJson.bool(true)
+    )) is OperationResult.Failure)
+    check(capture.open("session", "peer", rev, StrictJson.obj(
+        "scope" to StrictJson.str("device_media"), "appKeys" to StrictJson.arr(listOf(StrictJson.str("example.a"))),
+        "encoding" to StrictJson.str(SrapPcmInput.FORMAT), "keepPhoneAudio" to StrictJson.bool(true)
+    )) is OperationResult.Failure)
+
+    // Open with multi-app appKeys under CAPTURE_DEVICE (CAPTURE_APP stays NEEDS_AUTHORIZATION!)
+    val opened = (capture.open("session", "peer", rev, StrictJson.obj(
+        "appKeys" to StrictJson.arr(listOf(StrictJson.str("example.a"), StrictJson.str("example.b"))),
+        "encoding" to StrictJson.str(SrapPcmInput.FORMAT),
+        "keepPhoneAudio" to StrictJson.bool(true)
+    )) as OperationResult.Done).value
+    check(opened == StrictJson.obj("streamId" to StrictJson.num(4), "encoding" to StrictJson.str(SrapPcmInput.FORMAT), "credit" to StrictJson.num(4)))
+    check((capture.readTargets("session", "peer", rev, StrictJson.obj()) as OperationResult.Done).value ==
+        CaptureTargetSelection.apps(listOf("example.a", "example.b")).toJson(4L))
+
+    // Pump initial 4 packets (seq 0..3, payload 22)
+    check(capture.credit(StrictJson.obj("streamId" to StrictJson.num(4), "consumedPackets" to StrictJson.num(0))) is OperationResult.Done)
+    while (work.isNotEmpty()) work.removeFirst().run()
+    check(received.size == 4 && received.all { it[12] == 22.toByte() })
+
+    // Live add third app -> seq/position stay continuous, capture never closes!
+    val added = (capture.updateTargets("session", "peer", rev, StrictJson.obj(
+        "mode" to StrictJson.str("apps"), "action" to StrictJson.str("add"),
+        "appKeys" to StrictJson.arr(listOf(StrictJson.str("example.c")))
+    )) as OperationResult.Done).value
+    check(added == CaptureTargetSelection.apps(listOf("example.a", "example.b", "example.c")).toJson(4L))
+    check(closedCount == 0)
+    check(capture.credit(StrictJson.obj("streamId" to StrictJson.num(4), "consumedPackets" to StrictJson.num(2))) is OperationResult.Done)
+    while (work.isNotEmpty()) work.removeFirst().run()
+    check(received.size == 6 && received.takeLast(2).all { it[12] == 43.toByte() })
+
+    // Live remove one app, then reject removing all remaining apps, reject uid field
+    val removed = (capture.updateTargets("session", "peer", rev, StrictJson.obj(
+        "mode" to StrictJson.str("apps"), "action" to StrictJson.str("remove"),
+        "appKeys" to StrictJson.arr(listOf(StrictJson.str("example.a")))
+    )) as OperationResult.Done).value
+    check(removed == CaptureTargetSelection.apps(listOf("example.b", "example.c")).toJson(4L))
+    check((capture.updateTargets("session", "peer", rev, StrictJson.obj(
+        "mode" to StrictJson.str("apps"), "action" to StrictJson.str("remove"),
+        "appKeys" to StrictJson.arr(listOf(StrictJson.str("example.b"), StrictJson.str("example.c")))
+    )) as OperationResult.Failure).error == ProtocolError.INVALID_ARGUMENT)
+    check((capture.updateTargets("session", "peer", rev, StrictJson.obj(
+        "mode" to StrictJson.str("apps"), "uid" to StrictJson.num(10258),
+        "appKeys" to StrictJson.arr(listOf(StrictJson.str("example.b")))
+    )) as OperationResult.Failure).error == ProtocolError.INVALID_ARGUMENT)
+
+    // Live switch to whole-device media while streaming
+    val toDevice = (capture.updateTargets("session", "peer", rev, StrictJson.obj(
+        "mode" to StrictJson.str("device_media"), "action" to StrictJson.str("replace")
+    )) as OperationResult.Done).value
+    check(toDevice == CaptureTargetSelection.DEVICE_MEDIA.toJson(4L))
+    check(capture.credit(StrictJson.obj("streamId" to StrictJson.num(4), "consumedPackets" to StrictJson.num(4))) is OperationResult.Done)
+    while (work.isNotEmpty()) work.removeFirst().run()
+    check(received.size == 8 && received.takeLast(2).all { it[12] == 33.toByte() })
+    // Verify unbroken seq (0..7) and position (0..7) across every live target switch!
+    for ((i, bytes) in received.withIndex()) {
+        val header = ByteBuffer.wrap(bytes)
+        check(header.int == i && header.long == i.toLong()) { "PCM discontinuity at packet $i" }
+    }
+    check(closedCount == 0 && endedReasons.isEmpty())
+
+    // Revoking CAPTURE_DEVICE closes stream cleanly and blocks further target updates
+    snapshot = snapshot.copy(capabilityRevision = rev + 1, capabilityEntries = snapshot.capabilityEntries + (Capability.CAPTURE_DEVICE to blocked))
+    capture.revalidate()
+    check(closedCount == 1 && endedReasons == listOf(ProtocolError.PERMISSION_LOST))
+    check(capture.readTargets("session", "peer", rev + 1, StrictJson.obj()) is OperationResult.Failure)
+    check(capture.updateTargets("session", "peer", rev + 1, StrictJson.obj("mode" to StrictJson.str("device_media"))) is OperationResult.Failure)
+    capture.close()
 }
 
 private fun checkCaptureSendVolume() {

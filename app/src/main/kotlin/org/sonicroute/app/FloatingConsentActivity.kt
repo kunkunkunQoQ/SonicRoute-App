@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import org.sonicroute.core.CaptureTargetSelection
 import org.sonicroute.platform.AppAppearance
 import org.sonicroute.platform.SonicRouteRuntime
 
@@ -31,6 +32,9 @@ class FloatingConsentActivity : Activity() {
     private var mode: String? = null
     private var peer: String? = null
     private var session: String? = null
+    private var reviewId: String? = null
+    private var pendingTargets: CaptureTargetSelection? = null
+    private var waitingForWindowFocus = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyAccentTheme()
@@ -44,6 +48,8 @@ class FloatingConsentActivity : Activity() {
             mode = savedInstanceState.getString(STATE_MODE)
             peer = savedInstanceState.getString(STATE_PEER)
             session = savedInstanceState.getString(STATE_SESSION)
+            reviewId = savedInstanceState.getString(STATE_REVIEW)
+            pendingTargets = restorePendingTargets(savedInstanceState)
             if (flowStarted) floatingHost.setConsentInProgress(FloatingConsentActivity::class.java, true)
             if (flowStarted && mode == null) finishSilently()
             return
@@ -80,6 +86,20 @@ class FloatingConsentActivity : Activity() {
         pendingDestination = null
         flowStarted = true
         floatingHost.setConsentInProgress(FloatingConsentActivity::class.java, true)
+        if (destination.startsWith("sharing:") && !window.decorView.hasWindowFocus()) {
+            pendingDestination = destination
+            waitingForWindowFocus = true
+            return
+        }
+        startDestination(destination)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || !waitingForWindowFocus || isFinishing) return
+        val destination = pendingDestination ?: return
+        waitingForWindowFocus = false
+        pendingDestination = null
         startDestination(destination)
     }
 
@@ -87,22 +107,70 @@ class FloatingConsentActivity : Activity() {
         val kind = destination.substringBefore(':')
         val key = destination.substringAfter(':', "")
         val snap = runtime.currentSnapshot()
-        if ((kind != "audio" && kind != "screen") || key.isEmpty() ||
-            snap.screenSharing != null || snap.playbackSharing != null || floatingPendingCount(snap) > 0) {
-            finishSilently()
+        if (kind == "sharing") {
+            val request = snap.sharingRequests.firstOrNull { it.localId == key }
+            if (request == null || !runtime.takeSharingRequestFromWindow(request, window.decorView)) {
+                Toast.makeText(this, R.string.pc_listen_changed, Toast.LENGTH_SHORT).show()
+                finishSilently()
+                return
+            }
+            reviewId = request.localId
+            pendingTargets = request.targets
+            mode = request.kind
+            peer = request.peer
+            session = request.session
+            if (request.kind == "screen") {
+                if (runtime.canReuseScreenProjection(request.session, request.peer)) {
+                    val (w, h) = projectionDisplaySize()
+                    if (!runtime.reuseScreen(request.session, request.peer, w, h, resources.displayMetrics.densityDpi)) {
+                        Toast.makeText(this, R.string.screen_failed, Toast.LENGTH_LONG).show()
+                    }
+                    finishSilently()
+                    return
+                }
+                launchProjection()
+                return
+            }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                activateAudioOrProject()
+            } else {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD)
+            }
             return
         }
         val target = snap.lan.connectedPeers.singleOrNull { runtime.captureSessionForPeer(it.fingerprintSha256) == key }
+        if ((kind != "audio" && kind != "screen") || key.isEmpty() || floatingPendingCount(snap) > 0 ||
+            (kind == "screen" && snap.screenSharing != null) ||
+            (kind == "audio" && snap.playbackSharing != null)) {
+            finishSilently()
+            return
+        }
         if (target == null) {
             Toast.makeText(this, R.string.pc_listen_changed, Toast.LENGTH_SHORT).show()
+            finishSilently()
+            return
+        }
+        if (snap.reusableProjectionPeer != null && snap.reusableProjectionPeer != target.fingerprintSha256) {
             finishSilently()
             return
         }
         mode = kind
         peer = target.fingerprintSha256
         session = key
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+        if (kind == "screen") {
+            if (runtime.canReuseScreenProjection(key, target.fingerprintSha256)) {
+                val (w, h) = projectionDisplaySize()
+                if (!runtime.reuseScreen(key, target.fingerprintSha256, w, h, resources.displayMetrics.densityDpi)) {
+                    Toast.makeText(this, R.string.screen_failed, Toast.LENGTH_LONG).show()
+                }
+                finishSilently()
+                return
+            }
             launchProjection()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            activateAudioOrProject()
         } else {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD)
         }
@@ -113,32 +181,53 @@ class FloatingConsentActivity : Activity() {
         if (requestCode != REQ_RECORD) return
         val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
         when (mode) {
-            "audio" -> if (granted) launchProjection() else {
+            "audio" -> if (granted) activateAudioOrProject() else {
                 Toast.makeText(this, R.string.capture_permission, Toast.LENGTH_LONG).show()
                 finishSilently()
-            }
-            "screen" -> {
-                if (!granted) Toast.makeText(this, R.string.capture_permission, Toast.LENGTH_LONG).show()
-                launchProjection()
             }
             else -> finishSilently()
         }
     }
 
+    private fun activateAudioOrProject() {
+        val pin = peer
+        val sid = session
+        if (pin == null || sid == null || !isTargetStillValid(pin, sid, "audio")) {
+            Toast.makeText(this, R.string.capture_expired, Toast.LENGTH_LONG).show()
+            finishSilently()
+            return
+        }
+        if (runtime.hasReusableProjection(sid, pin)) {
+            if (!runtime.reusePlayback(sid, pin, pendingTargets)) {
+                Toast.makeText(this, R.string.capture_refused, Toast.LENGTH_LONG).show()
+            }
+            finishSilently()
+            return
+        }
+        launchProjection()
+    }
+
     private fun launchProjection() {
         val pin = peer
         val sid = session
-        if (pin == null || sid == null || runtime.captureSessionForPeer(pin) != sid) {
-            Toast.makeText(this, if (mode == "screen") R.string.screen_failed else R.string.capture_expired, Toast.LENGTH_LONG).show()
+        val currentMode = mode
+        if (pin == null || sid == null || currentMode == null || !isTargetStillValid(pin, sid, currentMode)) {
+            Toast.makeText(this, if (currentMode == "screen") R.string.screen_failed else R.string.capture_expired, Toast.LENGTH_LONG).show()
             finishSilently()
             return
         }
         runCatching {
             startActivityForResult(createProjectionConsentIntent(), REQ_PROJECT)
         }.onFailure {
-            Toast.makeText(this, if (mode == "screen") R.string.screen_failed else R.string.capture_refused, Toast.LENGTH_LONG).show()
+            Toast.makeText(this, if (currentMode == "screen") R.string.screen_failed else R.string.capture_refused, Toast.LENGTH_LONG).show()
             finishSilently()
         }
+    }
+
+    private fun isTargetStillValid(pin: String, sid: String, kind: String): Boolean {
+        val id = reviewId
+        return if (id != null) runtime.canCompleteSharingReview(id, sid, pin, kind)
+        else runtime.captureSessionForPeer(pin) == sid
     }
 
     @Suppress("DEPRECATION")
@@ -154,17 +243,15 @@ class FloatingConsentActivity : Activity() {
         when (mode) {
             "screen" -> {
                 val (w, h) = projectionDisplaySize()
-                if (pin == null || sid == null || runtime.captureSessionForPeer(pin) != sid ||
+                if (pin == null || sid == null || !isTargetStillValid(pin, sid, "screen") ||
                     !runtime.shareScreen(sid, pin, resultCode, data, w, h, resources.displayMetrics.densityDpi)) {
                     Toast.makeText(this, R.string.screen_failed, Toast.LENGTH_LONG).show()
                 }
             }
             "audio" -> {
-                if (pin == null || sid == null || runtime.captureSessionForPeer(pin) != sid ||
-                    !runtime.sharePlayback(null, pin, sid, resultCode, data)) {
+                if (pin == null || sid == null || !isTargetStillValid(pin, sid, "audio") ||
+                    !runtime.sharePlayback(pendingTargets, pin, sid, resultCode, data)) {
                     Toast.makeText(this, R.string.capture_refused, Toast.LENGTH_LONG).show()
-                } else {
-                    floatingHost.notifyFloatingAudioShareStarted()
                 }
             }
         }
@@ -178,10 +265,18 @@ class FloatingConsentActivity : Activity() {
         outState.putString(STATE_MODE, mode)
         outState.putString(STATE_PEER, peer)
         outState.putString(STATE_SESSION, session)
+        outState.putString(STATE_REVIEW, reviewId)
+        val targets = pendingTargets
+        if (targets != null) {
+            outState.putBoolean(STATE_TARGETS_DEVICE, targets.deviceMedia)
+            outState.putStringArrayList(STATE_TARGETS_APPS, ArrayList(targets.appKeys))
+        }
     }
 
     override fun onDestroy() {
         if (!isChangingConfigurations) {
+            runtime.finishSharingReview(reviewId)
+            reviewId = null
             floatingHost.setConsentInProgress(FloatingConsentActivity::class.java, false)
         }
         super.onDestroy()
@@ -189,9 +284,20 @@ class FloatingConsentActivity : Activity() {
 
     private fun finishSilently() {
         if (isFinishing) return
+        waitingForWindowFocus = false
+        runtime.finishSharingReview(reviewId)
+        reviewId = null
         floatingHost.setConsentInProgress(FloatingConsentActivity::class.java, false)
         finish()
         suppressTransitions()
+    }
+
+    private fun restorePendingTargets(saved: Bundle): CaptureTargetSelection? {
+        if (!saved.containsKey(STATE_TARGETS_DEVICE)) return null
+        val device = saved.getBoolean(STATE_TARGETS_DEVICE, true)
+        if (device) return CaptureTargetSelection.DEVICE_MEDIA
+        val apps = saved.getStringArrayList(STATE_TARGETS_APPS)?.takeIf { it.isNotEmpty() } ?: return null
+        return runCatching { CaptureTargetSelection.apps(apps) }.getOrNull()
     }
 
     @Suppress("DEPRECATION")
@@ -212,5 +318,8 @@ class FloatingConsentActivity : Activity() {
         const val STATE_MODE = "floatingConsentMode"
         const val STATE_PEER = "floatingConsentPeer"
         const val STATE_SESSION = "floatingConsentSession"
+        const val STATE_REVIEW = "floatingConsentReview"
+        const val STATE_TARGETS_DEVICE = "floatingConsentTargetsDevice"
+        const val STATE_TARGETS_APPS = "floatingConsentTargetsApps"
     }
 }

@@ -143,7 +143,7 @@ internal class CaptureDialogInterop(private val instrument: Instrumentation) {
         require(run.matches(Regex("[a-f0-9]{32}")))
         fun authorized() = instrument.onMain { runtime.currentSnapshot().let { snap ->
             snap.lan.connectedPeers.count { it.fingerprintSha256 == pin } == 1 &&
-                snap.playbackSharing?.let { it.peer == pin && it.grantId == grantId && it.needsAudioScope } == true } }
+                snap.playbackSharing?.let { it.peer == pin && it.grantId == grantId && it.ready } == true } }
         check(authorized())
         val label = instrument.onMain {
             val entries = runtime.currentSnapshot().audio.appCatalog.entries.filter { !it.isSelf && it.uid % 100000 >= 10000 }

@@ -3,6 +3,8 @@ package org.sonicroute.app
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -30,6 +32,7 @@ internal fun Context.floatingIcon(id: Int, sizeDp: Int, tint: Int): Drawable? =
         val px = floatingDp(sizeDp)
         setBounds(0, 0, px, px)
         setTint(tint)
+        colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)
     }
 
 internal fun Context.floatingDivider(topDp: Int = 6, bottomDp: Int = 6): View = View(this).apply {
@@ -47,7 +50,10 @@ internal enum class BallConnection(val label: Int) {
 
 internal class FloatingButton(context: Context) : FrameLayout(context) {
     private val accent = context.themeColor(R.attr.sonicAccentColor)
+    private val buttonColor = context.themeColor(R.attr.sonicButtonColor)
+    private val card = context.getColor(R.color.sonic_card)
     private val surface = context.getColor(R.color.sonic_surface)
+    private val success = context.getColor(R.color.sonic_success)
     private val badge = TextView(context)
     private val glyph = ImageView(context)
     private var drawn: Triple<BallConnection, Int, Boolean>? = null
@@ -55,11 +61,12 @@ internal class FloatingButton(context: Context) : FrameLayout(context) {
     init {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(context.themeColor(R.attr.sonicButtonColor))
-            setStroke(context.floatingDp(1), context.themeColor(R.attr.sonicSelectionColor))
+            setColor(card)
+            setStroke((resources.displayMetrics.density * 1.5f).roundToInt().coerceAtLeast(1), accent)
         }
+        elevation = context.floatingDp(6).toFloat()
         glyph.setImageResource(PlatformR.drawable.brand_mark)
-        glyph.imageTintList = ColorStateList.valueOf(Color.WHITE)
+        glyph.imageTintList = ColorStateList.valueOf(accent)
         glyph.scaleType = ImageView.ScaleType.FIT_CENTER
         glyph.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(glyph, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER))
@@ -76,7 +83,7 @@ internal class FloatingButton(context: Context) : FrameLayout(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val diameter = minOf(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
         if (diameter > 0) {
-            val inset = (diameter * .21f).roundToInt()
+            val inset = (diameter * .22f).roundToInt()
             if (glyph.paddingLeft != inset) glyph.setPadding(inset, inset, inset, inset)
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -88,20 +95,32 @@ internal class FloatingButton(context: Context) : FrameLayout(context) {
         val key = Triple(state, requests, expanded)
         if (drawn == key) return
         drawn = key
-        val ink = context.getColor(R.color.sonic_ink)
+        val ink = context.getColor(R.color.sonic_secondary)
         val pending = requests > 0
+        val online = state == BallConnection.ONLINE
         val mark = when {
             pending -> "!"
-            state == BallConnection.ONLINE -> "✓"
+            online -> "✓"
             state == BallConnection.OFF -> "−"
             else -> "…"
         }
         badge.text = mark
-        badge.setTextColor(if (pending || state == BallConnection.ONLINE) accent else ink)
+        badge.setTextColor(when {
+            pending -> Color.WHITE
+            online -> success
+            else -> ink
+        })
         badge.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(surface)
-            setStroke(context.floatingDp(1), if (pending || state == BallConnection.ONLINE) accent else context.getColor(R.color.sonic_line))
+            setColor(if (pending) buttonColor else surface)
+            setStroke(
+                context.floatingDp(1).coerceAtLeast(1),
+                when {
+                    pending -> accent
+                    online -> success
+                    else -> context.getColor(R.color.sonic_line)
+                }
+            )
         }
         contentDescription = listOfNotNull(context.getString(if (expanded) R.string.floating_ball_collapse else R.string.floating_ball_expand),
             context.getString(state.label), if (pending) resources.getQuantityString(R.plurals.floating_ball_requests, requests, requests) else null)
@@ -120,16 +139,12 @@ internal class FloatingQuickPanel(
         isVerticalScrollBarEnabled = false
         overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
     }
-    private val track = LinearLayout(context).apply {
-        orientation = HORIZONTAL
-        setBackgroundResource(R.drawable.home_access_track)
-        val inset = context.floatingDp(2)
-        setPadding(inset, inset, inset, inset)
-    }
+    private val track = SlidingSegmentTrack(context)
     private val audioTab = tab(R.string.nav_audio)
     private val computerTab = tab(R.string.nav_pc)
     private var audio: FloatingAudioPanel? = null
     private var computer: FloatingComputerPanel? = null
+    private var initialized = false
     var computers = showComputers
         private set
     var heightLimit = Int.MAX_VALUE
@@ -138,13 +153,14 @@ internal class FloatingQuickPanel(
     init {
         orientation = VERTICAL
         background = GradientDrawable().apply {
-            cornerRadius = context.floatingDp(18).toFloat()
-            setColor(context.getColor(R.color.sonic_surface))
-            setStroke(context.floatingDp(1), context.getColor(R.color.sonic_line))
+            cornerRadius = context.floatingDp(14).toFloat()
+            setColor(context.getColor(R.color.sonic_background))
+            setStroke(context.floatingDp(1).coerceAtLeast(1), context.getColor(R.color.sonic_line))
         }
+        elevation = context.floatingDp(10).toFloat()
         clipToOutline = true
         val padH = context.floatingDp(10)
-        setPadding(padH, context.floatingDp(8), padH, context.floatingDp(10))
+        setPadding(padH, context.floatingDp(10), padH, context.floatingDp(10))
 
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -156,8 +172,8 @@ internal class FloatingQuickPanel(
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             val pad = context.floatingDp(8)
             setPadding(pad, pad, pad, pad)
-            imageTintList = ColorStateList.valueOf(context.themeColor(R.attr.sonicAccentColor))
-            setBackgroundResource(R.drawable.row_surface)
+            imageTintList = ColorStateList.valueOf(context.getColor(R.color.sonic_secondary))
+            setBackgroundResource(R.drawable.floating_ghost_button)
             contentDescription = context.getText(R.string.nav_settings)
             setOnClickListener { open("settings") }
         }
@@ -171,19 +187,21 @@ internal class FloatingQuickPanel(
         audioTab.setOnClickListener { if (computers) select(false) }
         computerTab.setOnClickListener { if (!computers) select(true) }
         select(showComputers)
+        initialized = true
     }
 
     private fun tab(label: Int) = context.rowButton(R.style.SonicRoute_ActionButton).also {
         it.setText(label)
-        it.textSize = 13.5f
+        it.textSize = 13f
         it.isSingleLine = true
         it.ellipsize = TextUtils.TruncateAt.END
-        val h = context.floatingDp(36)
+        val h = context.floatingDp(32)
         it.minHeight = h
         it.minimumHeight = h
         it.minWidth = 0
         it.minimumWidth = 0
-        it.setPadding(context.floatingDp(8), context.floatingDp(5), context.floatingDp(8), context.floatingDp(5))
+        it.setBackgroundResource(R.drawable.home_access_segment)
+        it.setPadding(context.floatingDp(8), context.floatingDp(4), context.floatingDp(8), context.floatingDp(4))
         track.addView(it, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
 
@@ -194,16 +212,14 @@ internal class FloatingQuickPanel(
     private fun select(showComputers: Boolean) {
         close()
         computers = showComputers
-        val accent = context.themeColor(R.attr.sonicAccentColor)
+        val ink = context.getColor(R.color.sonic_ink)
         val secondary = context.getColor(R.color.sonic_secondary)
         for ((button, selected) in listOf(audioTab to !computers, computerTab to computers)) {
             button.isSelected = selected
-            button.setTextColor(if (selected) accent else secondary)
-            if (selected) button.background = GradientDrawable().apply {
-                cornerRadius = context.floatingDp(11).toFloat()
-                setColor(context.themeColor(R.attr.sonicSelectionColor))
-            } else button.setBackgroundResource(R.drawable.row_surface)
+            button.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            button.setTextColor(if (selected) ink else secondary)
         }
+        track.selectIndex(if (computers) 1 else 0, animate = initialized)
         val content = if (computers) FloatingComputerPanel(context, runtime, open, onFocusableChanged).also { computer = it }.view
             else FloatingAudioPanel(context, runtime) { outside(-1L) }.also { audio = it }.view
         scroll.addView(content)

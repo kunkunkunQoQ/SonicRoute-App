@@ -1,12 +1,31 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/home_access_mode" style="@style/SonicRoute.Column"
-    android:layout_marginBottom="12dp">
+    android:layout_marginBottom="10dp">
 
-    <TextView style="@style/SonicRoute.SectionTitle"
-        android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:layout_marginStart="2dp" android:layout_marginBottom="5dp"
-        android:text="@string/access_method" android:textSize="14sp"
-        android:accessibilityHeading="true" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="2dp"
+        android:layout_marginEnd="2dp"
+        android:layout_marginBottom="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <TextView style="@style/SonicRoute.SectionTitle"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/access_method" android:textSize="13sp"
+            android:textColor="@color/sonic_secondary"
+            android:accessibilityHeading="true" />
+        <TextView
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:text="@string/access_method_app_hint"
+            android:textSize="11.5sp"
+            android:textColor="@color/sonic_secondary"
+            android:alpha="0.82"
+            android:singleLine="true"
+            android:ellipsize="end" />
+    </LinearLayout>
 
     <org.sonicroute.app.AccessSegments
         android:id="@+id/backend_list" android:layout_width="match_parent"

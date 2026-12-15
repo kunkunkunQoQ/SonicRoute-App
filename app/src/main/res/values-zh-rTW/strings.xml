@@ -3,6 +3,8 @@
     <string name="about_check_update">檢查更新</string>
     <string name="about_checking_update">正在檢查更新…</string>
     <string name="about_github">GitHub 專案首頁</string>
+    <string name="about_support">支持專案</string>
+    <string name="about_support_platform">Afdian</string>
     <string name="about_link_unavailable">找不到可開啟此連結的應用程式。</string>
     <string name="about_update_apk">APK 安裝檔：%1$s</string>
     <string name="about_update_available_inline">有可用更新 · v%1$s</string>
@@ -23,9 +25,15 @@
     <string name="about_view_update">檢視更新詳情</string>
     <string name="accent_blue">海洋藍</string>
     <string name="accent_clay">陶土橘</string>
+    <string name="accent_cyan">極光青</string>
     <string name="accent_teal">青綠</string>
     <string name="accent_violet">紫羅蘭</string>
     <string name="access_method">權限方式</string>
+    <string name="access_method_app_hint">App 連線電腦無需提升權限</string>
+    <string name="settings_boot_start">開機自動啟動</string>
+    <string name="settings_boot_start_hint">開機解鎖後自動啟動所需服務（如自動連線電腦或獨立懸浮球）；部分系統需在系統設定中允許自動啟動。</string>
+    <string name="pc_auto_connect">自動連線電腦</string>
+    <string name="pc_auto_connect_hint">開啟應用程式或開機自啟時自動開啟接收連線，讓已配對電腦自動連入。</string>
     <string name="action_bt_settings">藍牙設定</string>
     <string name="action_grant_bt">允許存取鄰近裝置</string>
     <string name="action_lan_start">開啟接收</string>

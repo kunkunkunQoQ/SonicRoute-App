@@ -4,8 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -26,9 +26,9 @@ import android.widget.TextView
 import android.widget.Toast
 import org.sonicroute.core.AppCatalogEntry
 import org.sonicroute.core.AppCatalogSnapshot
+import org.sonicroute.core.CaptureTargetSelection
 import org.sonicroute.core.LanServicePhase
 import org.sonicroute.core.LanStopReason
-import org.sonicroute.core.MediaPlayerSnapshot
 import org.sonicroute.core.PcAudioOffer
 import org.sonicroute.platform.LanServerState
 import org.sonicroute.platform.LauncherCatalogState
@@ -137,16 +137,16 @@ internal class FloatingComputerPanel(
     private var stop: LanStopReason? = null
     private var enabled = false
     private var canPlay = false
-    private var canShare = false
+    private var hasPendingPrompts = false
+    private var reusableProjectionPeer: String? = null
     private var playbackSharing: SharedPlaybackState? = null
     private var screenSharing: SharedScreenState? = null
     private var lastCatalogState: LauncherCatalogState? = null
     private var lastCatalog: AppCatalogSnapshot? = null
-    private var lastPlayers: List<MediaPlayerSnapshot>? = null
-
-    private var scopeIcons: InstalledAppIcons? = null
-    private var inlineAppPicker: InlineScopeAppPicker? = null
-    private var pickingAppGrantId: Long? = null
+    private var pickingTargetsGrantId: Long? = null
+    private var targetIcons: InstalledAppIcons? = null
+    private var inlineTargetsPicker: InlinePlaybackTargetsPicker? = null
+    private val pickerCatalogOwner = Any()
 
     init {
         val dotSize = context.floatingDp(7)
@@ -173,9 +173,7 @@ internal class FloatingComputerPanel(
         column.addView(peers, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = context.floatingDp(6)
         })
-        column.addView(scopeBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = context.floatingDp(6)
-        })
+        column.addView(scopeBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         column.addView(detail, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = context.floatingDp(4)
         })
@@ -193,107 +191,97 @@ internal class FloatingComputerPanel(
         consents?.render(snap)
         sharing.render(snap)
         val pcm = canPlayPcAudio(snap)
-        val share = snap.screenSharing == null && snap.playbackSharing == null && floatingPendingCount(snap) == 0
-        val scopeNeedsCatalog = snap.playbackSharing?.needsAudioScope == true
-        val catalogChanged = scopeNeedsCatalog && (lastCatalogState != snap.audio.catalogState ||
-            lastCatalog !== snap.audio.appCatalog || lastPlayers != snap.media.players)
-        if (previous === lan && phase == snap.lifecycle.phase && stop == snap.lifecycle.lastStopReason &&
-            enabled == snap.lifecycle.lanEnabled && canPlay == pcm && canShare == share &&
-            playbackSharing == snap.playbackSharing && screenSharing == snap.screenSharing && !catalogChanged) return
+        val pendingNow = floatingPendingCount(snap) > 0
+        val pickingTargets = pickingTargetsGrantId != null
+        val catalogChanged = pickingTargets &&
+            (lastCatalogState != snap.audio.catalogState || lastCatalog !== snap.audio.appCatalog)
+        if (!catalogChanged &&
+            previous === lan && phase == snap.lifecycle.phase && stop == snap.lifecycle.lastStopReason &&
+            enabled == snap.lifecycle.lanEnabled && canPlay == pcm && hasPendingPrompts == pendingNow &&
+            reusableProjectionPeer == snap.reusableProjectionPeer &&
+            playbackSharing == snap.playbackSharing && screenSharing == snap.screenSharing) return
         previous = lan
         phase = snap.lifecycle.phase
         stop = snap.lifecycle.lastStopReason
         enabled = snap.lifecycle.lanEnabled
         canPlay = pcm
-        canShare = share
+        hasPendingPrompts = pendingNow
+        reusableProjectionPeer = snap.reusableProjectionPeer
         playbackSharing = snap.playbackSharing
         screenSharing = snap.screenSharing
-        if (scopeNeedsCatalog) {
-            lastCatalogState = snap.audio.catalogState
-            lastCatalog = snap.audio.appCatalog
-            lastPlayers = snap.media.players
-        } else {
-            lastCatalogState = null
-            lastCatalog = null
-            lastPlayers = null
-        }
+        lastCatalogState = snap.audio.catalogState
+        lastCatalog = snap.audio.appCatalog
         renderBody(snap)
     }
 
     fun handleBack(): Boolean {
-        if (pickingAppGrantId == null) return false
-        exitAppPicker()
+        if (pickingTargetsGrantId == null) return false
+        exitTargetsPicker()
         renderBody(runtime.currentSnapshot())
         return true
     }
 
     private fun renderBody(snap: SonicRouteRuntimeSnapshot) {
+        val activePlayback = snap.playbackSharing
+        val activeGrant = pickingTargetsGrantId
+        if (activeGrant != null) {
+            if (activePlayback == null || activePlayback.grantId != activeGrant) {
+                exitTargetsPicker()
+            } else {
+                statusCard.visibility = View.GONE
+                peers.visibility = View.GONE
+                detail.visibility = View.GONE
+                footerDivider.visibility = View.GONE
+                footerRow.visibility = View.GONE
+                scopeBox.visibility = View.VISIBLE
+                val choices = playbackScopeChoices(snap)
+                val existing = inlineTargetsPicker
+                if (existing != null && existing.grantId == activeGrant) {
+                    existing.update(choices, snap.audio.catalogState)
+                } else {
+                    scopeBox.removeAllViews()
+                    val icons = ensureTargetIcons()
+                    val picker = InlinePlaybackTargetsPicker(
+                        context = context,
+                        grantId = activeGrant,
+                        initialState = activePlayback,
+                        initialEntries = choices,
+                        initialCatalogState = snap.audio.catalogState,
+                        icons = icons,
+                        onBack = {
+                            exitTargetsPicker()
+                            renderBody(runtime.currentSnapshot())
+                        },
+                        onApply = { selection ->
+                            exitTargetsPicker()
+                            if (!runtime.updatePlaybackTargets(selection)) {
+                                Toast.makeText(context, R.string.capture_refused, Toast.LENGTH_LONG).show()
+                            }
+                            renderBody(runtime.currentSnapshot())
+                        }
+                    )
+                    inlineTargetsPicker = picker
+                    scopeBox.addView(picker.view)
+                    onFocusableChanged(true)
+                }
+                return
+            }
+        }
+        scopeBox.visibility = View.GONE
+        scopeBox.removeAllViews()
+
         val lan = snap.lan
         val trusted = lan.trustedPeers
         val onlineList = lan.connectedPeers.distinctBy { it.fingerprintSha256 }
         val online = onlineList.mapTo(mutableSetOf()) { it.fingerprintSha256 }
-        val pendingScope = snap.playbackSharing?.takeIf { it.needsAudioScope }
-        if (pendingScope == null || pickingAppGrantId != pendingScope.grantId) {
-            exitAppPicker()
-        }
-        if (pendingScope != null && trusted.any { it.fingerprintSha256 == pendingScope.peer }) {
-            selectedPeer = pendingScope.peer
-            peersExpanded = false
-        } else {
-            selectedPeer = selectedPeer?.takeIf { pin -> trusted.any { it.fingerprintSha256 == pin } }
-                ?: onlineList.firstOrNull()?.fingerprintSha256
-                ?: trusted.singleOrNull()?.fingerprintSha256
-        }
+        selectedPeer = selectedPeer?.takeIf { pin -> trusted.any { it.fingerprintSha256 == pin } }
+            ?: onlineList.firstOrNull()?.fingerprintSha256
+            ?: trusted.singleOrNull()?.fingerprintSha256
         if (trusted.size <= 1) peersExpanded = false
-
-        // When the inline searchable app list is open, devote the floating panel to search + list
-        // without rebuilding the EditText so the keyboard and query stay uninterrupted.
-        if (pendingScope != null && pickingAppGrantId == pendingScope.grantId) {
-            statusCard.visibility = View.GONE
-            peers.visibility = View.GONE
-            detail.visibility = View.GONE
-            footerDivider.visibility = View.GONE
-            footerRow.visibility = View.GONE
-            scopeBox.visibility = View.VISIBLE
-            (scopeBox.layoutParams as LinearLayout.LayoutParams).topMargin = 0
-            val choices = playbackScopeChoices(snap)
-            val existing = inlineAppPicker
-            if (existing != null && existing.grantId == pendingScope.grantId) {
-                existing.update(choices)
-            } else {
-                scopeBox.removeAllViews()
-                val icons = ensureScopeIcons()
-                val picker = InlineScopeAppPicker(
-                    context = context,
-                    grantId = pendingScope.grantId,
-                    initial = choices,
-                    icons = icons,
-                    onBack = {
-                        exitAppPicker()
-                        renderBody(runtime.currentSnapshot())
-                    },
-                    onCancel = {
-                        exitAppPicker()
-                        if (runtime.currentSnapshot().playbackSharing?.grantId == pendingScope.grantId) {
-                            runtime.stopSharingPlayback()
-                        }
-                    },
-                    onSelected = { app ->
-                        exitAppPicker()
-                        context.applyPlaybackScopeChoice(runtime, pendingScope.grantId, app)
-                    }
-                )
-                inlineAppPicker = picker
-                scopeBox.addView(picker.view)
-                onFocusableChanged(true)
-            }
-            return
-        }
 
         statusCard.visibility = View.VISIBLE
         footerDivider.visibility = View.VISIBLE
         footerRow.visibility = View.VISIBLE
-        (scopeBox.layoutParams as LinearLayout.LayoutParams).topMargin = context.floatingDp(6)
 
         val accent = context.themeColor(R.attr.sonicAccentColor)
         val ink = context.getColor(R.color.sonic_ink)
@@ -306,7 +294,7 @@ internal class FloatingComputerPanel(
         val peerName = pin?.let { names.label(lan, it) }
 
         val dotColor = when {
-            peerOnline -> accent
+            peerOnline -> context.getColor(R.color.sonic_success)
             enabled -> secondary
             else -> disabled
         }
@@ -321,16 +309,18 @@ internal class FloatingComputerPanel(
             val scoped = sid?.let { session -> selection?.takeIf { it.source.peer == pin && it.source.session == session } }
             val pb = snap.playbackSharing?.takeIf { it.peer == pin }
             val sc = snap.screenSharing?.takeIf { it.peer == pin }
-            val activeText = when {
-                pb != null -> playbackStatusText(snap, pb, peerName)
-                scoped != null -> context.pcListeningDetail(scoped, peerName)
-                sc != null -> context.getString(
+            val activeParts = mutableListOf<String>()
+            if (pb != null) activeParts += playbackStatusText(snap, pb, peerName)
+            if (sc != null) {
+                activeParts += context.getString(
                     if (sc.connected) PlatformR.string.notification_screen_sending
                     else PlatformR.string.notification_screen_waiting,
                     peerName
                 )
-                else -> context.getString(R.string.lan_peer_online)
             }
+            if (scoped != null) activeParts += context.pcListeningDetail(scoped, peerName)
+            val activeText = if (activeParts.isEmpty()) context.getString(R.string.lan_peer_online)
+                else activeParts.joinToString(" · ")
             subtitleText.text = activeText
             subtitleText.setTextColor(accent)
             subtitleText.visibility = View.VISIBLE
@@ -353,7 +343,7 @@ internal class FloatingComputerPanel(
             }
         }
 
-        if (trusted.size > 1 && pendingScope == null) {
+        if (trusted.size > 1) {
             peerChevron.visibility = View.VISIBLE
             peerChevron.setImageDrawable(context.floatingIcon(if (peersExpanded) R.drawable.ic_down else R.drawable.ic_next, 14, secondary))
             identityColumn.setBackgroundResource(R.drawable.row_surface)
@@ -370,19 +360,16 @@ internal class FloatingComputerPanel(
         }
 
         receiverToggle.setText(if (enabled) R.string.action_lan_stop else R.string.action_lan_start)
+        val toggleHeight = context.floatingDp(40)
+        receiverToggle.minHeight = toggleHeight
+        receiverToggle.minimumHeight = toggleHeight
         if (enabled) {
             receiverToggle.setBackgroundResource(R.drawable.home_quick_output_chip)
-            val h = context.floatingDp(40)
-            receiverToggle.minHeight = h
-            receiverToggle.minimumHeight = h
             receiverToggle.setPadding(context.floatingDp(10), context.floatingDp(8), context.floatingDp(10), context.floatingDp(8))
             receiverToggle.setTextColor(ink)
         } else {
             receiverToggle.setBackgroundResource(R.drawable.primary_action)
-            val h = context.floatingDp(32)
-            receiverToggle.minHeight = h
-            receiverToggle.minimumHeight = h
-            receiverToggle.setPadding(context.floatingDp(12), context.floatingDp(6), context.floatingDp(12), context.floatingDp(6))
+            receiverToggle.setPadding(context.floatingDp(12), context.floatingDp(8), context.floatingDp(12), context.floatingDp(8))
             receiverToggle.setTextColor(Color.WHITE)
         }
         receiverToggle.setOnClickListener {
@@ -422,14 +409,6 @@ internal class FloatingComputerPanel(
             }
         }
 
-        if (pendingScope != null) {
-            renderInlineScopeChoices(snap, pendingScope)
-            detail.removeAllViews()
-            detail.visibility = View.GONE
-            return
-        }
-
-        clearScopeBox()
         detail.removeAllViews()
         if (peersExpanded) {
             detail.visibility = View.GONE
@@ -446,6 +425,8 @@ internal class FloatingComputerPanel(
                 val source = availablePcAudioSources(lan.pcListening.sources).firstOrNull { it.peer == pin && it.session == sid }
                 val audioHere = snap.playbackSharing?.takeIf { it.peer == pin }
                 val screenHere = snap.screenSharing?.takeIf { it.peer == pin }
+                val canUseProjectionForPeer = !hasPendingPrompts &&
+                    (snap.reusableProjectionPeer == null || snap.reusableProjectionPeer == pin)
 
                 val tiles = mutableListOf<Button>()
                 var needsAuthHint = false
@@ -464,16 +445,32 @@ internal class FloatingComputerPanel(
                     tiles += tile(PlatformR.string.notification_audio_stop, R.drawable.ic_music, active = true) {
                         runtime.stopSharingPlayback()
                     }
-                } else if (canShare) {
-                    tiles += tile(PlatformR.string.notification_audio_start, R.drawable.ic_music) { open("audio:$sid") }
+                    tiles += tile(R.string.capture_scope_action, R.drawable.ic_search) {
+                        openTargetsPicker(audioHere.grantId)
+                    }
+                } else if (canUseProjectionForPeer) {
+                    tiles += tile(PlatformR.string.notification_audio_start, R.drawable.ic_music) {
+                        if (runtime.hasReusableProjection(sid, pin) && runtime.hasRecordAudioPermission()) {
+                            if (!runtime.reusePlayback(sid, pin)) changed()
+                        } else {
+                            open("audio:$sid")
+                        }
+                    }
                 }
 
                 if (screenHere != null) {
                     tiles += tile(PlatformR.string.notification_screen_stop, R.drawable.ic_screen, active = true) {
                         runtime.stopSharingScreen()
                     }
-                } else if (canShare) {
-                    tiles += tile(PlatformR.string.notification_screen_start, R.drawable.ic_screen) { open("screen:$sid") }
+                } else if (canUseProjectionForPeer) {
+                    tiles += tile(PlatformR.string.notification_screen_start, R.drawable.ic_screen) {
+                        if (runtime.canReuseScreenProjection(sid, pin)) {
+                            val (w, h) = context.projectionDisplaySize()
+                            if (!runtime.reuseScreen(sid, pin, w, h, context.resources.displayMetrics.densityDpi)) changed()
+                        } else {
+                            open("screen:$sid")
+                        }
+                    }
                 }
 
                 tiles += tile(R.string.floating_end_session, R.drawable.ic_clear, secondaryTone = true) {
@@ -493,139 +490,33 @@ internal class FloatingComputerPanel(
     }
 
     private fun playbackStatusText(snap: SonicRouteRuntimeSnapshot, state: SharedPlaybackState, peerName: String): String {
-        val app = state.app?.let { pkg -> snap.audio.appCatalog.entries.find { it.packageName == pkg }?.label ?: pkg }
+        val summary = playbackTargetSummary(context, snap, state)
         return when {
-            state.needsAudioScope -> context.getString(R.string.capture_scope_action)
             !state.ready -> context.getString(R.string.capture_resolving)
-            state.recording && state.silenced -> context.getString(R.string.capture_silenced, app ?: context.getString(R.string.capture_device))
-            state.recording -> context.getString(PlatformR.string.notification_audio_sending, peerName)
-            else -> context.getString(PlatformR.string.notification_audio_waiting, peerName)
+            state.recording && state.silenced -> context.getString(R.string.capture_silenced, summary)
+            state.recording -> "${context.getString(PlatformR.string.notification_audio_sending, peerName)} · $summary"
+            else -> "${context.getString(PlatformR.string.notification_audio_waiting, peerName)} · $summary"
         }
     }
 
-    private fun renderInlineScopeChoices(snap: SonicRouteRuntimeSnapshot, state: SharedPlaybackState) {
-        scopeBox.removeAllViews()
-        scopeBox.visibility = View.VISIBLE
-        val accent = context.themeColor(R.attr.sonicAccentColor)
-        val ink = context.getColor(R.color.sonic_ink)
-        val secondary = context.getColor(R.color.sonic_secondary)
-
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = context.floatingDp(14).toFloat()
-                setColor(context.getColor(R.color.sonic_surface))
-                setStroke(context.floatingDp(1), context.getColor(R.color.sonic_line))
-            }
-            val padH = context.floatingDp(10)
-            val padV = context.floatingDp(8)
-            setPadding(padH, padV, padH, padV)
-        }
-        card.addView(TextView(context).apply {
-            setText(R.string.capture_scope_action)
-            textSize = 13.5f
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            setTextColor(ink)
-        })
-        card.addView(TextView(context, null, 0, R.style.SonicRoute_RowDetail).apply {
-            setText(when {
-                !canChoosePlaybackScope(snap) -> R.string.app_catalog_loading
-                Build.VERSION.SDK_INT < 34 -> R.string.capture_scope_choose
-                else -> R.string.capture_scope_needed
-            })
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = context.floatingDp(2)
-                bottomMargin = context.floatingDp(4)
-            }
-        })
-
-        fun scopeRow(label: String, iconRes: Int? = null, trailingRes: Int = 0, app: AppCatalogEntry? = null, click: () -> Unit) {
-            card.addView(context.rowButton().apply {
-                text = label
-                textSize = 13f
-                val h = context.floatingDp(40)
-                minHeight = h
-                minimumHeight = h
-                setPadding(context.floatingDp(8), context.floatingDp(6), context.floatingDp(8), context.floatingDp(6))
-                compoundDrawablePadding = context.floatingDp(8)
-                setTextColor(ink)
-                val endIcon = if (trailingRes != 0) context.floatingIcon(trailingRes, 15, accent) else null
-                if (app != null) {
-                    setCompoundDrawablesRelative(null, null, endIcon, null)
-                    ensureScopeIcons().bind(this, app)
-                } else {
-                    val startIcon = iconRes?.let { context.floatingIcon(it, 16, accent) }
-                    compoundDrawableTintList = ColorStateList.valueOf(accent)
-                    setCompoundDrawablesRelative(startIcon, null, endIcon, null)
-                }
-                filterTouchesWhenObscured = true
-                setOnClickListener { click() }
-            })
-        }
-
-        if (canChoosePlaybackScope(snap)) {
-            val choices = playbackScopeChoices(snap)
-            val recent = playbackScopeRecentApps(snap, choices)
-            for (app in recent) {
-                scopeRow(context.getString(R.string.capture_one_app, app.label), app = app) {
-                    context.applyPlaybackScopeChoice(runtime, state.grantId, app)
-                }
-            }
-            if (snap.audio.catalogState == LauncherCatalogState.FAILED) {
-                scopeRow(context.getString(R.string.capture_retry_apps), iconRes = R.drawable.ic_search) {
-                    runtime.retryAppCatalogIfFailed()
-                }
-            }
-            if (choices.isNotEmpty()) {
-                scopeRow(context.getString(R.string.capture_other_app), iconRes = R.drawable.ic_search, trailingRes = R.drawable.ic_next) {
-                    pickingAppGrantId = state.grantId
-                    renderBody(runtime.currentSnapshot())
-                }
-            }
-            scopeRow(context.getString(R.string.capture_device_action), iconRes = R.drawable.ic_music) {
-                context.applyPlaybackScopeChoice(runtime, state.grantId, null)
-            }
-        }
-
-        card.addView(context.rowButton(R.style.SonicRoute_ActionButton).apply {
-            setText(android.R.string.cancel)
-            textSize = 12.5f
-            val h = context.floatingDp(36)
-            minHeight = h
-            minimumHeight = h
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(context.floatingDp(12), context.floatingDp(4), context.floatingDp(12), context.floatingDp(4))
-            setTextColor(secondary)
-            filterTouchesWhenObscured = true
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.END
-                topMargin = context.floatingDp(2)
-            }
-            setOnClickListener {
-                if (runtime.currentSnapshot().playbackSharing?.grantId == state.grantId) runtime.stopSharingPlayback()
-            }
-        })
-        scopeBox.addView(card)
+    private fun openTargetsPicker(grantId: Long) {
+        pickingTargetsGrantId = grantId
+        runtime.setAppPickerOpen(pickerCatalogOwner, true)
+        renderBody(runtime.currentSnapshot())
     }
 
-    private fun ensureScopeIcons(): InstalledAppIcons =
-        scopeIcons ?: InstalledAppIcons(context, iconSizeDp = 24).also { scopeIcons = it }
+    private fun ensureTargetIcons(): InstalledAppIcons =
+        targetIcons ?: InstalledAppIcons(context, iconSizeDp = 26).also { targetIcons = it }
 
-    private fun exitAppPicker() {
-        val hadPicker = pickingAppGrantId != null || inlineAppPicker != null
-        pickingAppGrantId = null
-        inlineAppPicker?.close()
-        inlineAppPicker = null
-        if (hadPicker) onFocusableChanged(false)
-    }
-
-    private fun clearScopeBox() {
-        exitAppPicker()
+    private fun exitTargetsPicker() {
+        val hadPicker = pickingTargetsGrantId != null || inlineTargetsPicker != null
+        pickingTargetsGrantId = null
+        inlineTargetsPicker?.close()
+        inlineTargetsPicker = null
         scopeBox.removeAllViews()
         scopeBox.visibility = View.GONE
-        scopeIcons?.close()
-        scopeIcons = null
+        runtime.setAppPickerOpen(pickerCatalogOwner, false)
+        if (hadPicker) onFocusableChanged(false)
     }
 
     private fun addTileGrid(tiles: List<Button>) {
@@ -705,56 +596,73 @@ internal class FloatingComputerPanel(
     private fun changed() { Toast.makeText(context, R.string.pc_listen_changed, Toast.LENGTH_SHORT).show() }
 
     fun close() {
-        clearScopeBox()
+        exitTargetsPicker()
+        targetIcons?.close()
+        targetIcons = null
         column.removeAllViews()
     }
 }
 
-/** Reuses R.layout.installed_app_picker, route_app_option, matchingApps and InstalledAppIcons inside the floating panel. */
 @SuppressLint("ClickableViewAccessibility")
-private class InlineScopeAppPicker(
+private class InlinePlaybackTargetsPicker(
     private val context: Context,
     val grantId: Long,
-    initial: List<AppCatalogEntry>,
+    initialState: SharedPlaybackState,
+    initialEntries: List<AppCatalogEntry>,
+    initialCatalogState: LauncherCatalogState,
     private val icons: InstalledAppIcons,
     private val onBack: () -> Unit,
-    private val onCancel: () -> Unit,
-    private val onSelected: (AppCatalogEntry) -> Unit
+    private val onApply: (CaptureTargetSelection) -> Unit
 ) {
-    val view: LinearLayout = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val inflater = LayoutInflater.from(context)
-    private val pickerRoot = inflater.inflate(R.layout.installed_app_picker, view, false)
+    val view: LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = GradientDrawable().apply {
+            cornerRadius = context.floatingDp(12).toFloat()
+            setColor(context.getColor(R.color.sonic_surface))
+            setStroke(context.floatingDp(1).coerceAtLeast(1), context.getColor(R.color.sonic_line))
+        }
+        val pad = context.floatingDp(8)
+        setPadding(pad, pad, pad, pad)
+    }
+
+    private val pickerRoot = LayoutInflater.from(context).inflate(R.layout.installed_app_picker, view, false)
     private val search = pickerRoot.findViewById<EditText>(R.id.app_picker_query)
     private val clear = pickerRoot.findViewById<View>(R.id.app_picker_clear)
     private val empty = pickerRoot.findViewById<TextView>(R.id.app_picker_empty)
     private val list = pickerRoot.findViewById<ListView>(R.id.app_picker_list)
     private val searchEndPadding = search.paddingEnd
-    private var all = initial
-    private var matches = initial
+    private val accent = context.themeColor(R.attr.sonicAccentColor)
+    private val ink = context.getColor(R.color.sonic_ink)
+    private val selectedPackages = LinkedHashSet<String>(if (initialState.deviceMedia) emptyList() else initialState.apps)
+    private val deviceRow: Button
+    private var all = initialEntries
+    private var matches = initialEntries
+    private var catalogState = initialCatalogState
+
     private val adapter = object : BaseAdapter() {
         override fun getCount() = matches.size
         override fun getItem(position: Int) = matches[position]
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
-            val row = recycled as? TextView ?: (inflater.inflate(R.layout.route_app_option, parent, false) as TextView).apply {
+            val row = recycled as? TextView ?: (LayoutInflater.from(context)
+                .inflate(R.layout.route_app_option, parent, false) as TextView).apply {
+                setBackgroundResource(R.drawable.row_surface)
+                setPaddingRelative(context.floatingDp(8), context.floatingDp(6), context.floatingDp(8), context.floatingDp(6))
                 textSize = 13.5f
-                val h = context.floatingDp(42)
-                minHeight = h
-                minimumHeight = h
-                setPadding(context.floatingDp(6), context.floatingDp(5), context.floatingDp(6), context.floatingDp(5))
+                minHeight = context.floatingDp(42)
             }
             val app = getItem(position)
+            val checked = app.packageName in selectedPackages
             row.text = context.appChoiceLabel(app)
+            row.isActivated = checked
+            row.isSelected = checked
+            row.setCompoundDrawablesRelative(null, null, context.selectionCheckIcon(checked, sizeDp = 20), null)
             icons.bind(row, app)
             return row
         }
     }
 
     init {
-        val accent = context.themeColor(R.attr.sonicAccentColor)
-        val ink = context.getColor(R.color.sonic_ink)
-        val secondary = context.getColor(R.color.sonic_secondary)
-
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -765,9 +673,9 @@ private class InlineScopeAppPicker(
             contentDescription = context.getString(R.string.page_go_back)
             setOnClickListener { hideKeyboard(); onBack() }
         }
-        header.addView(back, LinearLayout.LayoutParams(context.floatingDp(36), context.floatingDp(36)))
+        header.addView(back, LinearLayout.LayoutParams(context.floatingDp(34), context.floatingDp(34)))
         header.addView(TextView(context).apply {
-            setText(R.string.capture_other_app)
+            setText(R.string.capture_scope_action)
             textSize = 13.5f
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             setTextColor(ink)
@@ -777,29 +685,58 @@ private class InlineScopeAppPicker(
             marginStart = context.floatingDp(4)
         })
         header.addView(context.rowButton(R.style.SonicRoute_ActionButton).apply {
-            setText(android.R.string.cancel)
-            textSize = 12.5f
+            setText(android.R.string.ok)
+            textSize = 13f
             val h = context.floatingDp(34)
             minHeight = h
             minimumHeight = h
             minWidth = 0
             minimumWidth = 0
-            setPadding(context.floatingDp(8), context.floatingDp(4), context.floatingDp(8), context.floatingDp(4))
-            setTextColor(secondary)
-            setOnClickListener { hideKeyboard(); onCancel() }
+            setPadding(context.floatingDp(10), context.floatingDp(4), context.floatingDp(10), context.floatingDp(4))
+            setTextColor(accent)
+            filterTouchesWhenObscured = true
+            setOnClickListener {
+                hideKeyboard()
+                val selection = if (selectedPackages.isEmpty()) CaptureTargetSelection.DEVICE_MEDIA
+                    else CaptureTargetSelection.apps(selectedPackages.toList())
+                onApply(selection)
+            }
         })
         view.addView(header)
 
-        // Tighten inherited dialog margins inside the compact floating card.
+        deviceRow = context.rowButton().apply {
+            setText(R.string.capture_device_action)
+            textSize = 13f
+            val h = context.floatingDp(40)
+            minHeight = h
+            minimumHeight = h
+            setBackgroundResource(R.drawable.row_surface)
+            setPaddingRelative(context.floatingDp(8), context.floatingDp(6), context.floatingDp(8), context.floatingDp(6))
+            compoundDrawablePadding = context.floatingDp(10)
+            compoundDrawableTintList = null
+            setTextColor(ink)
+            filterTouchesWhenObscured = true
+            setOnClickListener {
+                hideKeyboard()
+                onApply(CaptureTargetSelection.DEVICE_MEDIA)
+            }
+        }
+        view.addView(deviceRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = context.floatingDp(6)
+        })
+
         val bar = pickerRoot.findViewById<View>(R.id.app_picker_bar)
         (bar.layoutParams as ViewGroup.MarginLayoutParams).apply {
             marginStart = 0
             marginEnd = 0
-            topMargin = context.floatingDp(4)
+            topMargin = context.floatingDp(6)
             bottomMargin = context.floatingDp(4)
         }
-        search.textSize = 14f
-        val searchH = context.floatingDp(40)
+        search.textSize = 13.5f
+        val searchH = context.floatingDp(38)
         search.minHeight = searchH
         search.minimumHeight = searchH
         clear.layoutParams = clear.layoutParams.apply {
@@ -807,18 +744,28 @@ private class InlineScopeAppPicker(
             height = searchH
         }
         empty.setPadding(context.floatingDp(6), context.floatingDp(10), context.floatingDp(6), context.floatingDp(10))
+        list.isFastScrollEnabled = false
+        list.isVerticalScrollBarEnabled = true
+        list.scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+        list.setPaddingRelative(0, 0, context.floatingDp(8), 0)
+        list.clipToPadding = false
+        list.divider = ColorDrawable(Color.TRANSPARENT)
+        list.dividerHeight = context.floatingDp(4)
         list.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, context.floatingDp(196))
         list.setOnTouchListener { v, _ ->
             v.parent?.requestDisallowInterceptTouchEvent(true)
             false
         }
-
         list.adapter = adapter
         list.setOnItemClickListener { _, _, index, _ ->
-            matches.getOrNull(index)?.let { app ->
-                hideKeyboard()
-                onSelected(app)
+            val app = matches.getOrNull(index) ?: return@setOnItemClickListener
+            if (!selectedPackages.remove(app.packageName)) {
+                if (selectedPackages.size < CaptureTargetSelection.MAX_APPS) {
+                    selectedPackages.add(app.packageName)
+                }
             }
+            updateDeviceRowState()
+            adapter.notifyDataSetChanged()
         }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -832,14 +779,29 @@ private class InlineScopeAppPicker(
         }
         clear.setOnClickListener { search.text.clear() }
         view.addView(pickerRoot)
+        updateDeviceRowState()
         refresh()
     }
 
-    fun update(entries: List<AppCatalogEntry>) {
-        if (entries === all) return
+    fun update(entries: List<AppCatalogEntry>, state: LauncherCatalogState) {
+        if (entries === all && state == catalogState) return
         all = entries
+        catalogState = state
         icons.invalidate()
         refresh()
+    }
+
+    private fun updateDeviceRowState() {
+        val deviceSelected = selectedPackages.isEmpty()
+        deviceRow.isActivated = deviceSelected
+        deviceRow.isSelected = deviceSelected
+        deviceRow.compoundDrawableTintList = null
+        deviceRow.setCompoundDrawablesRelative(
+            context.floatingIcon(R.drawable.ic_music, 18, accent),
+            null,
+            context.selectionCheckIcon(deviceSelected, sizeDp = 20),
+            null
+        )
     }
 
     private fun refresh() {
@@ -848,7 +810,13 @@ private class InlineScopeAppPicker(
         val hasQuery = query.isNotEmpty()
         clear.visibility = if (hasQuery) View.VISIBLE else View.GONE
         val endPadding = searchEndPadding + if (hasQuery) clear.layoutParams.width else 0
-        if (search.paddingEnd != endPadding) search.setPaddingRelative(search.paddingStart, search.paddingTop, endPadding, search.paddingBottom)
+        if (search.paddingEnd != endPadding) {
+            search.setPaddingRelative(search.paddingStart, search.paddingTop, endPadding, search.paddingBottom)
+        }
+        empty.setText(
+            if (all.isEmpty() && catalogState != LauncherCatalogState.READY) R.string.app_catalog_loading
+            else R.string.route_search_empty
+        )
         empty.visibility = if (matches.isEmpty()) View.VISIBLE else View.GONE
         list.visibility = if (matches.isEmpty()) View.GONE else View.VISIBLE
         adapter.notifyDataSetChanged()

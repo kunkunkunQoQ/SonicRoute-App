@@ -2,168 +2,184 @@
     style="@style/SonicRoute.Column">
 
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-        <TextView
-            android:id="@+id/floating_media_title"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:fontFamily="sans-serif-medium"
-            android:labelFor="@id/floating_media_slider"
-            android:singleLine="true"
-            android:text="@string/system_volume_title"
-            android:textColor="@color/sonic_secondary"
-            android:textSize="12.5sp" />
-        <TextView
-            android:id="@+id/floating_media_percent"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:fontFamily="sans-serif-medium"
-            android:gravity="end"
-            android:importantForAccessibility="no"
-            android:minEms="3"
-            android:textColor="@color/sonic_ink"
-            android:textSize="13sp" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-        <ImageButton
-            android:id="@+id/floating_media_mute"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/floating_audio_mute"
-            android:padding="7dp"
-            android:scaleType="centerInside"
-            android:tint="?attr/sonicAccentColor" />
-        <SeekBar
-            android:id="@+id/floating_media_slider"
-            android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_weight="1"
-            android:max="100"
-            android:paddingStart="6dp"
-            android:paddingEnd="4dp"
-            android:saveEnabled="false" />
-    </LinearLayout>
-
-    <TextView
-        android:id="@+id/floating_media_detail"
-        style="@style/SonicRoute.RowDetail"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:accessibilityLiveRegion="polite"
-        android:visibility="gone" />
-
-    <LinearLayout
-        android:id="@+id/floating_copy_section"
         style="@style/SonicRoute.Column"
-        android:layout_marginTop="6dp"
-        android:visibility="gone">
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginBottom="6dp"
-            android:background="@color/sonic_line" />
+        android:background="@drawable/section_surface"
+        android:paddingHorizontal="10dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="4dp">
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
             <TextView
-                android:id="@+id/floating_copy_title"
+                android:id="@+id/floating_media_title"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
-                android:labelFor="@id/floating_copy_slider"
+                android:labelFor="@id/floating_media_slider"
                 android:singleLine="true"
-                android:text="@string/home_quick_copy_volume"
+                android:text="@string/system_volume_title"
                 android:textColor="@color/sonic_secondary"
-                android:textSize="12.5sp" />
+                android:textSize="12sp" />
             <TextView
-                android:id="@+id/floating_copy_percent"
+                android:id="@+id/floating_media_percent"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:fontFamily="sans-serif-medium"
+                android:fontFeatureSettings="tnum"
                 android:gravity="end"
                 android:importantForAccessibility="no"
                 android:minEms="3"
-                android:textColor="@color/sonic_ink"
-                android:textSize="13sp" />
+                android:textColor="?attr/sonicAccentColor"
+                android:textSize="13.5sp" />
         </LinearLayout>
+
         <LinearLayout
-            android:id="@+id/floating_copy_line"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="4dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
             <ImageButton
-                android:id="@+id/floating_copy_mute"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/home_quick_copy_volume"
+                android:id="@+id/floating_media_mute"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/floating_ghost_button"
+                android:contentDescription="@string/floating_audio_mute"
                 android:padding="7dp"
                 android:scaleType="centerInside"
                 android:tint="?attr/sonicAccentColor" />
             <SeekBar
-                android:id="@+id/floating_copy_slider"
+                android:id="@+id/floating_media_slider"
+                style="@style/SonicRoute.Slider"
                 android:layout_width="0dp"
                 android:layout_height="36dp"
                 android:layout_weight="1"
+                android:layout_marginStart="4dp"
                 android:max="100"
-                android:paddingStart="6dp"
-                android:paddingEnd="4dp"
                 android:saveEnabled="false" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/floating_media_detail"
+            style="@style/SonicRoute.RowDetail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:paddingBottom="4dp"
+            android:accessibilityLiveRegion="polite"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/floating_copy_section"
+            style="@style/SonicRoute.Column"
+            android:layout_marginTop="6dp"
+            android:visibility="gone">
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginBottom="6dp"
+                android:background="@color/sonic_line" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <TextView
+                    android:id="@+id/floating_copy_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:labelFor="@id/floating_copy_slider"
+                    android:singleLine="true"
+                    android:text="@string/home_quick_copy_volume"
+                    android:textColor="@color/sonic_secondary"
+                    android:textSize="12sp" />
+                <TextView
+                    android:id="@+id/floating_copy_percent"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="end"
+                    android:importantForAccessibility="no"
+                    android:minEms="3"
+                    android:textColor="?attr/sonicAccentColor"
+                    android:textSize="13.5sp" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/floating_copy_line"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <ImageButton
+                    android:id="@+id/floating_copy_mute"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/floating_ghost_button"
+                    android:contentDescription="@string/home_quick_copy_volume"
+                    android:padding="7dp"
+                    android:scaleType="centerInside"
+                    android:tint="?attr/sonicAccentColor" />
+                <SeekBar
+                    android:id="@+id/floating_copy_slider"
+                    style="@style/SonicRoute.Slider"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="4dp"
+                    android:max="100"
+                    android:saveEnabled="false" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <include layout="@layout/capture_send_volume_row" />
     </LinearLayout>
 
-    <include layout="@layout/capture_send_volume_row" />
-
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="6dp"
-        android:layout_marginBottom="6dp"
-        android:background="@color/sonic_line" />
-
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:accessibilityHeading="true"
-        android:fontFamily="sans-serif-medium"
-        android:text="@string/home_quick_title"
-        android:textColor="@color/sonic_secondary"
-        android:textSize="12.5sp" />
-
-    <TextView
-        android:id="@+id/floating_quick_apps_empty"
-        style="@style/SonicRoute.RowDetail"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="@string/home_quick_empty_hint"
-        android:visibility="gone" />
-
     <LinearLayout
-        android:id="@+id/floating_quick_apps_list"
         style="@style/SonicRoute.Column"
-        android:layout_marginTop="2dp"
-        android:divider="@drawable/home_quick_divider"
-        android:showDividers="middle" />
+        android:layout_marginTop="8dp"
+        android:background="@drawable/section_surface"
+        android:paddingHorizontal="8dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="4dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="4dp"
+            android:accessibilityHeading="true"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/home_quick_title"
+            android:textColor="@color/sonic_secondary"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/floating_quick_apps_empty"
+            style="@style/SonicRoute.RowDetail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="4dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="4dp"
+            android:text="@string/home_quick_empty_hint"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/floating_quick_apps_list"
+            style="@style/SonicRoute.Column"
+            android:layout_marginTop="2dp"
+            android:divider="@drawable/home_quick_divider"
+            android:showDividers="middle" />
+    </LinearLayout>
 </LinearLayout>

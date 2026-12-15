@@ -50,8 +50,23 @@ internal fun buildGitHubExternalIntent(url: String): Intent {
     }
 }
 
-internal fun openGitHubExternalUrl(activity: Activity, url: String): Boolean {
-    val intent = runCatching { buildGitHubExternalIntent(url) }.getOrElse {
+internal fun buildSupportExternalIntent(url: String): Intent {
+    require(SonicRouteRepository.isSafeSupportUrl(url)) {
+        "Refusing to open non-Afdian or non-HTTPS support URL"
+    }
+    return Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addCategory(Intent.CATEGORY_BROWSABLE)
+    }
+}
+
+internal fun openGitHubExternalUrl(activity: Activity, url: String): Boolean =
+    openValidatedExternalIntent(activity) { buildGitHubExternalIntent(url) }
+
+internal fun openSupportExternalUrl(activity: Activity, url: String): Boolean =
+    openValidatedExternalIntent(activity) { buildSupportExternalIntent(url) }
+
+private fun openValidatedExternalIntent(activity: Activity, build: () -> Intent): Boolean {
+    val intent = runCatching(build).getOrElse {
         Toast.makeText(activity, R.string.about_link_unavailable, Toast.LENGTH_SHORT).show()
         return false
     }
@@ -83,6 +98,7 @@ internal class AboutSection(
     private val statusView = activity.findViewById<TextView>(R.id.about_update_status)
     private val viewUpdateButton = activity.findViewById<Button>(R.id.about_view_update)
     private val githubButton = activity.findViewById<Button>(R.id.about_github)
+    private val supportButton = activity.findViewById<Button>(R.id.about_support)
 
     private val restoredState = savedInstanceState?.takeIf { it.getString(KEY_PROCESS_EPOCH) == processEpoch }
     private var lastPresentedCheckId = restoredState?.getLong(KEY_PRESENTED_CHECK_ID, 0L) ?: 0L
@@ -107,6 +123,9 @@ internal class AboutSection(
         }
         githubButton.setOnClickListener {
             openExternal(SonicRouteRepository.GITHUB_URL)
+        }
+        supportButton.setOnClickListener {
+            openSupportExternal(SonicRouteRepository.SUPPORT_URL)
         }
         activity.findViewById<Switch>(R.id.about_compatibility_report).bindCompatibilityReport(runtime)
         activity.findViewById<Button>(R.id.about_export_compatibility).setOnClickListener {
@@ -170,6 +189,7 @@ internal class AboutSection(
         val version = resolveInstalledVersionName(activity)
         applyLabelWithDetail(versionView, R.string.about_version_label, version)
         applyLabelWithDetail(githubButton, R.string.about_github, SonicRouteRepository.DISPLAY_REPO)
+        applyLabelWithDetail(supportButton, R.string.about_support, activity.getString(R.string.about_support_platform))
         lastRenderedState?.let(::renderStateViews)
     }
 
@@ -201,8 +221,9 @@ internal class AboutSection(
     private fun renderStateViews(state: AppUpdateState) {
         checkButton.isEnabled = !state.checking
         checkButton.setText(if (state.checking) R.string.about_checking_update else R.string.about_check_update)
+        val leading = activity.getDrawable(R.drawable.ic_update)
         val trailing = if (state.checking) null else activity.getDrawable(R.drawable.ic_next)
-        checkButton.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, trailing, null)
+        checkButton.setCompoundDrawablesRelativeWithIntrinsicBounds(leading, null, trailing, null)
         checkButton.setPaddingRelative(
             checkButton.paddingStart,
             checkButton.paddingTop,
@@ -309,6 +330,15 @@ internal class AboutSection(
             return
         }
         openGitHubExternalUrl(activity, url)
+    }
+
+    private fun openSupportExternal(url: String) {
+        val interceptor = externalLinkInterceptorForTesting
+        if (interceptor != null) {
+            interceptor(buildSupportExternalIntent(url))
+            return
+        }
+        openSupportExternalUrl(activity, url)
     }
 
     private fun applyLabelWithDetail(view: TextView, labelRes: Int, value: String) {

@@ -30,6 +30,11 @@
     <string name="focus_mix_summary">试听音和电脑传来的声音会与其他音频混合播放。</string>
     <string name="manage_media_access">管理通知使用权</string>
     <string name="access_method">权限方式</string>
+    <string name="access_method_app_hint">App 连接电脑无需提升权限</string>
+    <string name="settings_boot_start">开机自启动</string>
+    <string name="settings_boot_start_hint">开机解锁后自动启动所需服务（如自动连接电脑或独立悬浮球）；部分系统还需在系统设置中开启自启动权限。</string>
+    <string name="pc_auto_connect">自动连接电脑</string>
+    <string name="pc_auto_connect_hint">打开应用或开机自启时自动开启接收连接，让已配对电脑自动连入。</string>
     <string name="pc_named_device">%1$s（%2$s）</string>
     <string name="rule_runtime_hint">SonicRoute 运行时自动执行规则。</string>
     <string name="screen_peer">选择接收画面的电脑</string>

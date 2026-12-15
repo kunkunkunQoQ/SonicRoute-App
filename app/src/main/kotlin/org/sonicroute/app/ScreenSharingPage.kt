@@ -1,11 +1,8 @@
 package org.sonicroute.app
 
-import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -13,13 +10,21 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.sonicroute.core.NotificationPeer
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
-import org.sonicroute.core.NotificationPeer
 
-internal fun chooseProjectionPeer(page: Activity, runtime: SonicRouteRuntime, snap: SonicRouteRuntimeSnapshot, names: PairedComputerNames,
-    title: Int, guide: Int, selected: (String, String) -> Unit, allowed: List<NotificationPeer>? = null,
-    alwaysChoose: Boolean = false): AlertDialog? {
+internal fun chooseProjectionPeer(
+    page: Activity,
+    runtime: SonicRouteRuntime,
+    snap: SonicRouteRuntimeSnapshot,
+    names: PairedComputerNames,
+    title: Int,
+    guide: Int,
+    selected: (String, String) -> Unit,
+    allowed: List<NotificationPeer>? = null,
+    alwaysChoose: Boolean = false
+): AlertDialog? {
     val peers = snap.lan.connectedPeers.distinctBy { it.fingerprintSha256 }.filter { peer ->
         allowed == null || allowed.any { it.fingerprint == peer.fingerprintSha256 && runtime.captureSessionForPeer(it.fingerprint) == it.session }
     }
@@ -55,29 +60,42 @@ internal fun chooseProjectionPeer(page: Activity, runtime: SonicRouteRuntime, sn
     return dialog
 }
 
-internal fun renderSharingAction(button: Button, status: TextView, available: Boolean, detail: String?,
-    startLabel: Int, stopLabel: Int, icon: Int) {
+internal fun renderSharingAction(
+    button: Button,
+    status: TextView,
+    available: Boolean,
+    detail: String?,
+    startLabel: Int,
+    stopLabel: Int,
+    icon: Int
+) {
     val active = detail != null
     button.visibility = if (available || active) View.VISIBLE else View.GONE
     if (button.isActivated != active) {
         button.isActivated = active
         button.setText(if (active) stopLabel else startLabel)
-        button.setCompoundDrawablesRelativeWithIntrinsicBounds(if (active) R.drawable.ic_clear else icon, 0,
-            if (active) 0 else R.drawable.ic_next, 0)
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            if (active) R.drawable.ic_clear else icon, 0,
+            if (active) 0 else R.drawable.ic_next, 0
+        )
     }
     status.visibility = if (active) View.VISIBLE else View.GONE
     if (active && status.text != detail) status.text = detail
 }
 
-internal class ScreenSharingPage(private val page: Activity, private val runtime: SonicRouteRuntime, saved: Bundle?,
-                                private val peerNames: PairedComputerNames) {
+internal class ScreenSharingPage(
+    private val page: Activity,
+    private val runtime: SonicRouteRuntime,
+    saved: Bundle?,
+    private val peerNames: PairedComputerNames
+) {
     private var peer = saved?.getString("screenPeer")
     private var session = saved?.getString("screenSession")
     private var reviewId = saved?.getString("screenReview")
     private var picker: AlertDialog? = null
     private val button = page.findViewById<Button>(R.id.share_screen)
     private val status = page.findViewById<TextView>(R.id.share_screen_status)
-    private val startLabel = if (Build.VERSION.SDK_INT >= 34) R.string.share_screen else R.string.screen_full_action
+    private val startLabel = R.string.screen_full_action
 
     init {
         button.setText(startLabel)
@@ -87,29 +105,43 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
                 runtime.stopSharingScreen()
                 return@setOnClickListener
             }
-            if (session != null || current.playbackSharing != null) return@setOnClickListener
-            val guide = if (Build.VERSION.SDK_INT >= 34) R.string.screen_guide else R.string.screen_full_guide
-            picker = chooseProjectionPeer(page, runtime, current, peerNames, R.string.screen_peer, guide, { pin, sid -> requestProjection(pin, sid) })
+            if (session != null) return@setOnClickListener
+            val reusablePeer = current.reusableProjectionPeer
+            if (reusablePeer != null) {
+                val sid = runtime.captureSessionForPeer(reusablePeer)
+                if (sid != null) {
+                    requestProjection(reusablePeer, sid)
+                    return@setOnClickListener
+                }
+            }
+            picker = chooseProjectionPeer(
+                page, runtime, current, peerNames,
+                R.string.screen_peer, R.string.screen_full_guide,
+                { pin, sid -> requestProjection(pin, sid) }
+            )
         }
     }
 
     val pending get() = session != null
+
     fun requestProjection(pin: String, sid: String, review: String? = null) {
         if (pending) return
         picker = null
         reviewId = review
         if (!currentTarget(pin, sid)) { clear(); failed(); return }
+        if (runtime.canReuseScreenProjection(sid, pin)) {
+            val (w, h) = page.projectionDisplaySize()
+            val reused = runtime.reuseScreen(sid, pin, w, h, page.resources.displayMetrics.densityDpi)
+            clear()
+            if (!reused) failed()
+            return
+        }
         peer = pin
         session = sid
-        if (page.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) launchProjection()
-        else page.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), RECORD)
-    }
-
-    fun permissionResult(code: Int, granted: Boolean) {
-        if (code != RECORD) return
-        if (!granted) Toast.makeText(page, R.string.capture_permission, Toast.LENGTH_LONG).show()
         launchProjection()
     }
+
+    fun permissionResult(code: Int, granted: Boolean) = Unit
 
     private fun launchProjection() {
         val pin = peer
@@ -128,11 +160,15 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
         val sharing = snap.screenSharing
         val detail = sharing?.let {
             val target = peerNames.label(snap.lan, sharing.peer)
-            val content = page.getString(if (sharing.fullDisplayOnly) R.string.screen_scope_full else R.string.screen_scope_selection)
+            val content = page.getString(R.string.screen_scope_full)
             page.getString(if (sharing.connected) R.string.screen_sending else R.string.screen_waiting, target, content)
         }
-        renderSharingAction(button, status, snap.lan.connectedPeers.isNotEmpty() && snap.playbackSharing == null, detail,
-            startLabel, R.string.screen_stop, R.drawable.ic_screen)
+        val available = snap.lan.connectedPeers.isNotEmpty() &&
+            (snap.reusableProjectionPeer == null || snap.lan.connectedPeers.any { it.fingerprintSha256 == snap.reusableProjectionPeer })
+        renderSharingAction(
+            button, status, available, detail,
+            startLabel, R.string.screen_stop, R.drawable.ic_screen
+        )
     }
 
     fun dismissPicker() { picker?.dismiss(); picker = null }
@@ -154,13 +190,18 @@ internal class ScreenSharingPage(private val page: Activity, private val runtime
         bundle.putString("screenSession", session)
         bundle.putString("screenReview", reviewId)
     }
+
     private fun currentTarget(pin: String, sid: String) = runtime.captureSessionForPeer(pin) == sid &&
         reviewId?.let { runtime.canCompleteSharingReview(it, sid, pin, "screen") } != false
+
     private fun clear() {
         val finished = reviewId
-        peer = null; session = null; reviewId = null
+        peer = null
+        session = null
+        reviewId = null
         runtime.finishSharingReview(finished)
     }
+
     private fun failed() { Toast.makeText(page, R.string.screen_failed, Toast.LENGTH_LONG).show() }
-    private companion object { const val PROJECT = 1403; const val RECORD = 1405 }
+    private companion object { const val PROJECT = 1403 }
 }

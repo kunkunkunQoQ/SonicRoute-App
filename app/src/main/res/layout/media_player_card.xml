@@ -1,7 +1,7 @@
 <org.sonicroute.app.MediaPlayerBody xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/media_player_card" android:layout_width="match_parent" android:layout_height="wrap_content"
     android:layout_marginTop="10dp" android:orientation="horizontal" android:gravity="center_vertical"
-    android:minHeight="64dp" android:paddingHorizontal="10dp" android:paddingVertical="6dp"
+    android:minHeight="62dp" android:paddingHorizontal="12dp" android:paddingVertical="8dp"
     android:background="@drawable/section_surface">
 
     <LinearLayout android:id="@+id/media_player_metadata" android:layout_width="0dp"
@@ -13,11 +13,11 @@
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_weight="1" android:layout_marginStart="@dimen/media_player_icon_gap" android:orientation="vertical">
             <TextView android:id="@+id/media_player_title" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:textSize="17sp" android:fontFamily="sans-serif-medium"
+                android:layout_height="wrap_content" android:textSize="15sp" android:fontFamily="sans-serif-medium"
                 android:textColor="@color/sonic_ink" android:accessibilityHeading="true"
                 android:maxLines="2" android:ellipsize="end" />
             <TextView android:id="@+id/media_player_artist" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:textSize="13sp" android:textColor="@color/sonic_secondary"
+                android:layout_height="wrap_content" android:textSize="12.5sp" android:textColor="@color/sonic_secondary"
                 android:maxLines="2" android:ellipsize="end" />
         </LinearLayout>
     </LinearLayout>

@@ -2,6 +2,8 @@ package org.sonicroute.app
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.View
 import android.view.ViewGroup
@@ -20,9 +22,12 @@ internal class AccessSegment(context: Context, attrs: AttributeSet) : RadioButto
 
 /** Fit four, two, or one segments per line using their translated labels at the current font scale. */
 internal class AccessSegments(context: Context, attrs: AttributeSet) : ViewGroup(context, attrs) {
+    private val pill = SlidingPillPainter(this, radiusDp = 7.5f)
     private var columns = 1
     private val cellWidths = IntArray(4)
     private val rowHeights = IntArray(4)
+
+    fun selectIndex(index: Int, animate: Boolean = true) = pill.selectIndex(index, animate)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -66,6 +71,17 @@ internal class AccessSegments(context: Context, attrs: AttributeSet) : ViewGroup
             x += width
             if (c == columns - 1) { x = 0; y += height }
         }
+        pill.syncAfterLayout()
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        pill.draw(canvas)
+        super.dispatchDraw(canvas)
+    }
+
+    override fun onDetachedFromWindow() {
+        pill.cancel()
+        super.onDetachedFromWindow()
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
@@ -79,6 +95,7 @@ internal class HomeAccessMode(
     private val activity: Activity,
     private val select: (Backend) -> Unit
 ) {
+    private val track = activity.findViewById<AccessSegments>(R.id.backend_list)
     private val modes = mapOf(
         Backend.STANDARD to activity.findViewById<AccessSegment>(R.id.backend_standard),
         Backend.SHIZUKU_SHELL to activity.findViewById<AccessSegment>(R.id.backend_shizuku_shell),
@@ -103,21 +120,25 @@ internal class HomeAccessMode(
         state = snapshot
         if (preferred == savedMode && previous != null && previous.active == snapshot.active && previous.backends == snapshot.backends) return
         preferred = savedMode
+        var selectedIdx = -1
         for ((mode, segment) in modes) {
             val chosen = mode == savedMode
+            if (chosen) selectedIdx = track.indexOfChild(segment)
             segment.isChecked = chosen
             segment.isActivated = chosen
             segment.isSelected = chosen
+            segment.setTypeface(null, if (chosen) Typeface.BOLD else Typeface.NORMAL)
             segment.setTextColor(when {
-                chosen -> activity.themeColor(android.R.attr.colorAccent)
-                canSelect(mode, snapshot) -> activity.getColor(R.color.sonic_ink)
-                else -> activity.getColor(R.color.sonic_secondary)
+                chosen -> activity.getColor(R.color.sonic_ink)
+                canSelect(mode, snapshot) -> activity.getColor(R.color.sonic_secondary)
+                else -> activity.getColor(R.color.sonic_disabled)
             })
             val name = segment.text.toString()
             val description = if (mode == snapshot.active) name else detail(mode, snapshot)
             segment.contentDescription = if (name in description) description
                 else activity.getString(R.string.home_access_detail, name, description)
         }
+        track.selectIndex(selectedIdx, animate = previous != null)
         showStatus()
     }
 

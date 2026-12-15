@@ -64,15 +64,15 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
                 instrument.onMain { page.findViewById<View>(R.id.panel_settings).isShown }
             }
 
-            // 1. Dynamic version readout (must match PackageInfo versionName == "1.2")
+            // 1. Dynamic version readout (must match PackageInfo versionName == "1.3")
             stage = "version-display"
             val installedVersion = instrument.onMain { resolveInstalledVersionName(page) }
-            check(installedVersion == "1.2") { "Expected dynamic versionName 1.2, got $installedVersion" }
+            check(installedVersion == "1.3") { "Expected dynamic versionName 1.3, got $installedVersion" }
             val versionText = instrument.onMain { page.findViewById<TextView>(R.id.about_version).text.toString() }
             check(versionText.contains(installedVersion)) { "Version view missing $installedVersion: $versionText" }
             gallery?.saveActivity("about-settings", page) { page.findViewById(R.id.about_section) }
 
-            // 2. GitHub external intent jump (no WebView, unified repository URL)
+            // 2. GitHub & Support external intent jumps (no WebView, unified allowlisted URLs)
             stage = "github-intent"
             synchronized(capturedIntents) { capturedIntents.clear() }
             instrument.onMain { check(page.findViewById<Button>(R.id.about_github).performClick()) }
@@ -81,6 +81,15 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
             check(ghIntent.action == Intent.ACTION_VIEW) { "Unexpected action: ${ghIntent.action}" }
             check(ghIntent.hasCategory(Intent.CATEGORY_BROWSABLE)) { "Missing CATEGORY_BROWSABLE" }
             check(ghIntent.dataString == SonicRouteRepository.GITHUB_URL) { "Unexpected URL: ${ghIntent.dataString}" }
+
+            stage = "support-intent"
+            synchronized(capturedIntents) { capturedIntents.clear() }
+            instrument.onMain { check(page.findViewById<Button>(R.id.about_support).performClick()) }
+            val supportIntent = synchronized(capturedIntents) { capturedIntents.singleOrNull() }
+            check(supportIntent != null) { "Support click did not trigger external intent" }
+            check(supportIntent.action == Intent.ACTION_VIEW) { "Unexpected action: ${supportIntent.action}" }
+            check(supportIntent.hasCategory(Intent.CATEGORY_BROWSABLE)) { "Missing CATEGORY_BROWSABLE" }
+            check(supportIntent.dataString == SonicRouteRepository.SUPPORT_URL) { "Unexpected URL: ${supportIntent.dataString}" }
 
             // 3. Loading state + duplicate request guard + Update Available dialog + Download intent
             stage = "loading-and-update-available"
@@ -101,14 +110,14 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
                     ]
                   },
                   {
-                    "tag_name": "v1.3",
-                    "name": "SonicRoute 安卓版 1.3",
+                    "tag_name": "v1.4",
+                    "name": "SonicRoute 安卓版 1.4",
                     "draft": false,
                     "prerelease": false,
-                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3",
+                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.4",
                     "body": "## 新特性\n- 测试更新说明",
                     "assets": [
-                      {"name": "SonicRoute-Android-v1.3.apk", "state": "uploaded", "size": 3600000, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.3/SonicRoute-Android-v1.3.apk"}
+                      {"name": "SonicRoute-Android-v1.4.apk", "state": "uploaded", "size": 3600000, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.4/SonicRoute-Android-v1.4.apk"}
                     ]
                   }
                 ]
@@ -136,7 +145,7 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
             }
             val dialogVersions = requireNotNull(find(appId("update_dialog_versions"))?.text?.toString())
             val dialogNotes = requireNotNull(find(appId("update_dialog_notes"))?.text?.toString())
-            check(dialogVersions.contains("1.2") && dialogVersions.contains("1.3")) { "Bad dialog versions: $dialogVersions" }
+            check(dialogVersions.contains("1.3") && dialogVersions.contains("1.4")) { "Bad dialog versions: $dialogVersions" }
             check(dialogNotes.contains("测试更新说明")) { "Missing release notes: $dialogNotes" }
             gallery?.save("about-update-dialog")
 
@@ -147,14 +156,14 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
                 synchronized(capturedIntents) { capturedIntents.isNotEmpty() }
             }
             val dlIntent = synchronized(capturedIntents) { capturedIntents.single() }
-            check(dlIntent.dataString == "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3") {
+            check(dlIntent.dataString == "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.4") {
                 "Unexpected download page URL: ${dlIntent.dataString}"
             }
             await("inline_update_status_missing") {
                 instrument.onMain {
                     val status = page.findViewById<TextView>(R.id.about_update_status)
                     val reopen = page.findViewById<Button>(R.id.about_view_update)
-                    status.visibility == View.VISIBLE && status.text.contains("1.3") && reopen.visibility == View.VISIBLE
+                    status.visibility == View.VISIBLE && status.text.contains("1.4") && reopen.visibility == View.VISIBLE
                 }
             }
 
@@ -163,32 +172,32 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
             val upToDateJson = """
                 [
                   {
-                    "tag_name": "v1.4-beta.1",
-                    "name": "SonicRoute android 1.4 beta",
+                    "tag_name": "v1.5-beta.1",
+                    "name": "SonicRoute android 1.5 beta",
                     "draft": false,
                     "prerelease": true,
-                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.4-beta.1",
+                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.5-beta.1",
                     "body": "Beta",
                     "assets": [
-                      {"name": "SonicRoute-Android-v1.4-beta.1.apk", "state": "uploaded", "size": 1000, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.4-beta.1/SonicRoute-Android-v1.4-beta.1.apk"}
+                      {"name": "SonicRoute-Android-v1.5-beta.1.apk", "state": "uploaded", "size": 1000, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.5-beta.1/SonicRoute-Android-v1.5-beta.1.apk"}
                     ]
                   },
                   {
-                    "tag_name": "v1.1",
-                    "name": "SonicRoute android 1.1",
+                    "tag_name": "v1.2",
+                    "name": "SonicRoute android 1.2",
                     "draft": false,
                     "prerelease": false,
-                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.1",
+                    "html_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.2",
                     "body": "Previous",
                     "assets": [
-                      {"name": "SonicRoute-Android-v1.1.apk", "state": "uploaded", "size": 3809902, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.1/SonicRoute-Android-v1.1.apk"}
+                      {"name": "SonicRoute-Android-v1.2.apk", "state": "uploaded", "size": 4080406, "browser_download_url": "https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.2/SonicRoute-Android-v1.2.apk"}
                     ]
                   }
                 ]
             """.trimIndent().toByteArray(Charsets.UTF_8)
             runtime.appUpdates.setTransportForTesting { _, _, _ -> HttpUpdateResponse(200, emptyMap(), upToDateJson) }
             instrument.onMain { check(page.findViewById<Button>(R.id.about_check_update).performClick()) }
-            val expectedUpToDate = instrument.onMain { page.getString(R.string.about_update_up_to_date, "1.2") }
+            val expectedUpToDate = instrument.onMain { page.getString(R.string.about_update_up_to_date, "1.3") }
             await("up_to_date_status_missing") {
                 instrument.onMain {
                     page.findViewById<TextView>(R.id.about_update_status).text.toString() == expectedUpToDate &&
@@ -223,11 +232,11 @@ internal class AboutUpdatesInterop(private val instrument: Instrumentation, priv
                 HttpUpdateResponse(
                     200,
                     emptyMap(),
-                    """[{"tag_name":"v1.3","name":"SonicRoute android 1.3","draft":false,"prerelease":false,"html_url":"https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3","body":"","assets":[{"name":"SHA256SUMS.txt","state":"uploaded","size":94,"browser_download_url":"https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.3/SHA256SUMS.txt"}]}]""".toByteArray()
+                    """[{"tag_name":"v1.4","name":"SonicRoute android 1.4","draft":false,"prerelease":false,"html_url":"https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.4","body":"","assets":[{"name":"SHA256SUMS.txt","state":"uploaded","size":94,"browser_download_url":"https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.4/SHA256SUMS.txt"}]}]""".toByteArray()
                 )
             }
 
-            receipt.putString("about_updates", "version=1.2, github intent, duplicate-request guard, update dialog, up-to-date and 4 error states passed")
+            receipt.putString("about_updates", "version=1.3, github & support intents, duplicate-request guard, update dialog, up-to-date and 4 error states passed")
             code = Activity.RESULT_OK
         } catch (e: Exception) {
             val problem = e.cause ?: e

@@ -5,10 +5,14 @@
         android:paddingTop="8dp" android:focusableInTouchMode="true">
         <LinearLayout android:id="@+id/route_app_picker" style="@style/SonicRoute.Column">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:gravity="center_vertical" android:orientation="horizontal">
+                android:gravity="center_vertical" android:orientation="horizontal"
+                android:paddingStart="12dp" android:paddingEnd="2dp"
+                android:background="@drawable/app_search_field">
                 <EditText android:id="@+id/route_app_search" android:layout_width="0dp" android:layout_weight="1"
                     android:layout_height="wrap_content" android:minHeight="@dimen/touch_min_height"
-                    android:hint="@string/route_search_hint" android:textSize="15sp" android:maxLength="160"
+                    android:hint="@string/route_search_hint" android:textSize="14.5sp" android:maxLength="160"
+                    android:background="@null" android:drawableStart="@drawable/ic_search" android:drawablePadding="8dp"
+                    android:textColor="@color/sonic_ink" android:textColorHint="@color/sonic_secondary"
                     android:inputType="textFilter|textNoSuggestions" android:imeOptions="actionSearch"
                     android:singleLine="true" android:importantForAutofill="no" />
                 <ImageButton android:id="@+id/route_search_clear" android:layout_width="@dimen/touch_min_height"
@@ -16,7 +20,8 @@
                     android:background="@drawable/row_surface" android:tint="@color/row_icon"
                     android:contentDescription="@string/route_search_clear" android:visibility="gone" />
             </LinearLayout>
-            <LinearLayout android:id="@+id/route_app_results" style="@style/SonicRoute.Column" />
+            <LinearLayout android:id="@+id/route_app_results" style="@style/SonicRoute.Column"
+                android:layout_marginTop="4dp" />
             <TextView android:id="@+id/route_search_empty" style="@style/SonicRoute.Body"
                 android:text="@string/route_search_empty" android:visibility="gone" android:accessibilityLiveRegion="polite" />
             <Button android:id="@+id/route_browse_apps" style="@style/SonicRoute.BackendButton"
@@ -42,11 +47,13 @@
                 android:labelFor="@id/route_copy_volume" android:text="@string/home_quick_copy_volume" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="horizontal" android:gravity="center_vertical">
-                <SeekBar android:id="@+id/route_copy_volume" android:layout_width="0dp" android:layout_weight="1"
+                <SeekBar android:id="@+id/route_copy_volume" style="@style/SonicRoute.Slider"
+                    android:layout_width="0dp" android:layout_weight="1"
                     android:layout_height="@dimen/touch_min_height" android:max="100" android:saveEnabled="false" />
                 <TextView android:id="@+id/route_copy_volume_value" android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" android:layout_marginStart="4dp" android:minEms="4"
-                    android:gravity="end" android:textColor="@color/sonic_ink" android:textSize="14sp"
+                    android:layout_height="wrap_content" android:layout_marginStart="6dp" android:minEms="4"
+                    android:gravity="end" android:fontFeatureSettings="tnum"
+                    android:textColor="?attr/sonicAccentColor" android:textSize="13.5sp"
                     android:fontFamily="sans-serif-medium" android:importantForAccessibility="no" />
             </LinearLayout>
         </LinearLayout>

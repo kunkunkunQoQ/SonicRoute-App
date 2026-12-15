@@ -12,6 +12,7 @@ object SonicRouteRepository {
     const val GITHUB_URL = "https://github.com/$OWNER/$ANDROID_REPO"
     const val RELEASES_URL = "$GITHUB_URL/releases"
     const val RELEASES_API_URL = "https://api.github.com/repos/$OWNER/$ANDROID_REPO/releases?per_page=20"
+    const val SUPPORT_URL = "https://afdian.com/a/koukou021"
 
     fun isSafeHttpsUrl(url: String): Boolean {
         val host = extractHttpsHost(url) ?: return false
@@ -21,6 +22,11 @@ object SonicRouteRepository {
     fun isSafeGitHubPageUrl(url: String): Boolean {
         val host = extractHttpsHost(url) ?: return false
         return host == "github.com" || host == "www.github.com"
+    }
+
+    fun isSafeSupportUrl(url: String): Boolean {
+        val host = extractHttpsHost(url) ?: return false
+        return host == "afdian.com" || host == "www.afdian.com"
     }
 
     fun isSafeGitHubApiUrl(url: String): Boolean {

@@ -125,23 +125,28 @@ internal class ComputerSharingRequests(private val context: Context, private val
     val view = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var requests: List<LocalSharingRequest>? = null
     private var reviewing: String? = null
-    private var busy = false
+    private var busySignature: String? = null
     private var lastLan: org.sonicroute.platform.LanServerState? = null
 
     fun render(snap: SonicRouteRuntimeSnapshot) {
-        val blocked = snap.screenSharing != null || snap.playbackSharing != null || snap.lan.pendingPairing != null ||
-            snap.lan.approvedNearbyPairing != null || snap.lan.aliasBinding != null || snap.reviewingSharingRequest != null
+        val globalBlocked = snap.lan.pendingPairing != null || snap.lan.approvedNearbyPairing != null ||
+            snap.lan.aliasBinding != null || snap.reviewingSharingRequest != null
+        val sig = "$globalBlocked|${snap.reusableProjectionPeer}|${snap.screenSharing != null}|${snap.playbackSharing != null}"
         val incoming = snap.sharingRequests
         if (incoming.isEmpty() && requests.isNullOrEmpty()) return
-        if (incoming === requests && reviewing == snap.reviewingSharingRequest && busy == blocked &&
+        if (incoming === requests && reviewing == snap.reviewingSharingRequest && busySignature == sig &&
             lastLan?.trustedPeers === snap.lan.trustedPeers && lastLan?.connectedPeers === snap.lan.connectedPeers) return
         requests = incoming
         reviewing = snap.reviewingSharingRequest
-        busy = blocked
+        busySignature = sig
         lastLan = snap.lan
         view.removeAllViews()
         for (request in incoming) {
             val current = reviewing == request.localId
+            val blocked = globalBlocked ||
+                (snap.reusableProjectionPeer != null && snap.reusableProjectionPeer != request.peer) ||
+                (request.kind == "screen" && snap.screenSharing != null) ||
+                (request.kind == "audio" && snap.playbackSharing != null)
             view.addView(TextView(context, null, 0, R.style.SonicRoute_Body).apply {
                 text = context.getString(if (request.kind == "screen") R.string.screen_request_from else R.string.audio_request_from,
                     names.label(snap.lan, request.peer))

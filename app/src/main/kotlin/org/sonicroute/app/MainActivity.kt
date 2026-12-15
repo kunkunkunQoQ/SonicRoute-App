@@ -182,6 +182,9 @@ class MainActivity : Activity() {
         findViewById<Switch>(R.id.media_share).setOnCheckedChangeListener { _, enabled ->
             if (runtime.publishedMediaEnabled != enabled) runtime.setPublishedMediaEnabled(enabled)
         }
+        findViewById<Switch>(R.id.settings_boot_start).setOnCheckedChangeListener { _, enabled ->
+            if (runtime.bootStartEnabled != enabled) runtime.setBootStartEnabled(enabled)
+        }
         findViewById<Button>(R.id.settings_media_access).setOnClickListener { mediaPage.openSettings() }
 
         btnBtPermission.setOnClickListener {
@@ -334,8 +337,6 @@ class MainActivity : Activity() {
         if (hasFocus && started && ::capturePage.isInitialized) {
             handleNotification()
             handleFloatingNavigation()
-            val snapshot = runtime.currentSnapshot()
-            if (activePage == R.id.nav_pc && snapshot.playbackSharing?.needsAudioScope == true) capturePage.render(snapshot)
         }
     }
 
@@ -408,6 +409,7 @@ class MainActivity : Activity() {
             syncingTab = true
             try { navigation.check(tab) } finally { syncingTab = false }
         }
+        (navigation as? SlidingNavigationBar)?.syncChecked(tab, animate = started)
         val previous = activePage
         if (started && previous != id && pendingOffsetPage != previous)
             offsets.putInt(previous.toString(), findViewById<ScrollView>(R.id.content_scroll).scrollY)
@@ -527,6 +529,7 @@ class MainActivity : Activity() {
                     else -> getString(R.string.owned_focus_tracks, focusLabel(snap.audio.localPlayback.focus), focusLabel(snap.audio.playback.focus))
                 }
                 findViewById<Switch>(R.id.media_share).isChecked = snap.publishedMediaEnabled
+                findViewById<Switch>(R.id.settings_boot_start).isChecked = snap.bootStartEnabled
                 findViewById<Button>(R.id.settings_media_access).apply {
                     visibility = if (snap.publishedMediaEnabled) View.VISIBLE else View.GONE
                     setText(if (snap.media.accessGranted && !snap.media.unavailable) R.string.manage_media_access else R.string.media_grant)
@@ -539,12 +542,12 @@ class MainActivity : Activity() {
         if (!started || !hasWindowFocus() || notificationIntent != null || notificationPicker != null ||
             screenPage.pending || capturePage.pending ||
             snap.lan.pendingPairing != null || snap.lan.aliasBinding != null ||
-            snap.screenSharing != null || snap.playbackSharing != null || !runtime.takeSharingRequest(request)) return false
+            !runtime.takeSharingRequest(request)) return false
         if (activePage != R.id.nav_pc) openPage(R.id.nav_pc)
         Toast.makeText(this, getString(if (request.kind == "screen") R.string.screen_request_from else R.string.audio_request_from,
             request.name), Toast.LENGTH_LONG).show()
         if (request.kind == "screen") screenPage.requestProjection(request.peer, request.session, request.localId)
-        else capturePage.request(request.peer, request.session, request.localId)
+        else capturePage.request(request.peer, request.session, request.localId, request.targets)
         syncConsentWindow()
         return true
     }
@@ -582,12 +585,16 @@ class MainActivity : Activity() {
                             Toast.makeText(this, R.string.pc_listen_changed, Toast.LENGTH_SHORT).show()
                     }
                     "audio", "screen" -> {
-                        if (capturePage.pending || screenPage.pending || snap.screenSharing != null || snap.playbackSharing != null ||
+                        val isScreen = destination.startsWith("screen:")
+                        if (capturePage.pending || screenPage.pending ||
+                            (isScreen && snap.screenSharing != null) ||
+                            (!isScreen && snap.playbackSharing != null) ||
                             snap.sharingRequests.isNotEmpty() || snap.lan.pendingPairing != null || snap.lan.approvedNearbyPairing != null ||
                             snap.lan.aliasBinding != null) return
                         val peer = snap.lan.connectedPeers.singleOrNull { runtime.captureSessionForPeer(it.fingerprintSha256) == key }
-                        if (peer == null) Toast.makeText(this, R.string.pc_listen_changed, Toast.LENGTH_SHORT).show()
-                        else if (destination.startsWith("screen:")) screenPage.requestProjection(peer.fingerprintSha256, key)
+                        if (peer == null || (snap.reusableProjectionPeer != null && snap.reusableProjectionPeer != peer.fingerprintSha256)) {
+                            Toast.makeText(this, R.string.pc_listen_changed, Toast.LENGTH_SHORT).show()
+                        } else if (isScreen) screenPage.requestProjection(peer.fingerprintSha256, key)
                         else capturePage.request(peer.fingerprintSha256, key)
                         syncConsentWindow()
                     }
@@ -638,7 +645,7 @@ class MainActivity : Activity() {
             !SonicRouteConnectionService.isCurrentShortcut(this, shortcut)) return
         val snapshot = runtime.currentSnapshot()
         val (title, guide) = when (shortcut.action) {
-            ConnectionAction.SCREEN -> R.string.screen_peer to if (Build.VERSION.SDK_INT >= 34) R.string.screen_guide else R.string.screen_full_guide
+            ConnectionAction.SCREEN -> R.string.screen_peer to R.string.screen_full_guide
             ConnectionAction.PHONE_AUDIO -> R.string.capture_peer to R.string.capture_description
             ConnectionAction.LISTEN -> R.string.pc_listen_choose to R.string.notification_choose_computer
             else -> return

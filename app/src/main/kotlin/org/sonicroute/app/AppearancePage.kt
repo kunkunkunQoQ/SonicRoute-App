@@ -22,9 +22,10 @@ import org.sonicroute.platform.AppTheme
 private data class AccentOption(val value: AppAccent, val label: Int, val sample: Int, val overlay: Int)
 
 private val accents = listOf(
-    AccentOption(AppAccent.VIOLET, R.string.accent_violet, R.color.sonic_accent, 0),
-    AccentOption(AppAccent.BLUE, R.string.accent_blue, R.color.sonic_blue_accent, R.style.SonicPaletteBlue),
+    AccentOption(AppAccent.BLUE, R.string.accent_blue, R.color.sonic_accent, 0),
+    AccentOption(AppAccent.CYAN, R.string.accent_cyan, R.color.sonic_cyan_accent, R.style.SonicPaletteCyan),
     AccentOption(AppAccent.TEAL, R.string.accent_teal, R.color.sonic_teal_accent, R.style.SonicPaletteTeal),
+    AccentOption(AppAccent.VIOLET, R.string.accent_violet, R.color.sonic_violet_accent, R.style.SonicPaletteViolet),
     AccentOption(AppAccent.CLAY, R.string.accent_clay, R.color.sonic_clay_accent, R.style.SonicPaletteClay)
 )
 
@@ -116,6 +117,7 @@ internal class AppearancePage(private val activity: Activity, private val langua
         val size = activity.resources.getDimensionPixelSize(R.dimen.accent_sample)
         setSize(size, size)
         setColor(activity.getColor(option.sample))
+        setStroke((activity.resources.displayMetrics.density).toInt().coerceAtLeast(1), activity.getColor(R.color.sonic_line))
     }
 
     private fun chooseAccent() {

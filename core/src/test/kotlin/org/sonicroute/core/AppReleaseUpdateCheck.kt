@@ -20,6 +20,11 @@ private fun checkRepositoryUrls() {
     check(!SonicRouteRepository.isSafeGitHubPageUrl("javascript:alert(1)"))
     check(SonicRouteRepository.isSafeHttpsUrl("https://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.1/SonicRoute-Android-v1.1.apk"))
     check(!SonicRouteRepository.isSafeHttpsUrl("http://github.com/kunkunkunQoQ/SonicRoute-App/releases/download/v1.1/SonicRoute-Android-v1.1.apk"))
+    check(SonicRouteRepository.SUPPORT_URL == "https://afdian.com/a/koukou021")
+    check(SonicRouteRepository.isSafeSupportUrl(SonicRouteRepository.SUPPORT_URL))
+    check(!SonicRouteRepository.isSafeSupportUrl("http://afdian.com/a/koukou021"))
+    check(!SonicRouteRepository.isSafeSupportUrl("https://evil.example/afdian.com/a/koukou021"))
+    check(!SonicRouteRepository.isSafeSupportUrl("https://afdian.com@evil.example/a/koukou021"))
 }
 
 private fun checkVersionParsingAndComparison() {

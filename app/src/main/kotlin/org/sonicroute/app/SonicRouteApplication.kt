@@ -98,12 +98,6 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
         } else window?.applyOptions()
     }
 
-    internal val isHandlingInlineScope: Boolean get() = window?.isHandlingInlineScope == true
-
-    internal fun notifyFloatingAudioShareStarted() {
-        window?.expectAudioScopeFromFloating()
-    }
-
     internal fun setConsentInProgress(owner: Any, value: Boolean) {
         val wasSuppressed = consentOwners.isNotEmpty()
         if (value) consentOwners.add(owner) else consentOwners.remove(owner)
@@ -188,6 +182,6 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
         private const val EXTRA_TICKET = "window_ticket"
         fun isWindowAction(intent: Intent) = intent.action == ACTION_SETTINGS || intent.action == ACTION_NAVIGATE
         private fun isTranslucentConsent(destination: String) =
-            destination.startsWith("audio:") || destination.startsWith("screen:")
+            destination.startsWith("audio:") || destination.startsWith("screen:") || destination.startsWith("sharing:")
     }
 }

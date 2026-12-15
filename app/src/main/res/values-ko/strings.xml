@@ -3,6 +3,8 @@
     <string name="about_check_update">업데이트 확인</string>
     <string name="about_checking_update">업데이트 확인 중…</string>
     <string name="about_github">GitHub</string>
+    <string name="about_support">후원하기</string>
+    <string name="about_support_platform">Afdian</string>
     <string name="about_link_unavailable">이 링크를 열 수 있는 앱이 없습니다.</string>
     <string name="about_update_apk">APK 패키지: %1$s</string>
     <string name="about_update_available_inline">업데이트 가능 · v%1$s</string>
@@ -23,9 +25,15 @@
     <string name="about_view_update">업데이트 세부정보 보기</string>
     <string name="accent_blue">오션 블루</string>
     <string name="accent_clay">테라코타</string>
+    <string name="accent_cyan">시안</string>
     <string name="accent_teal">청록</string>
     <string name="accent_violet">바이올렛</string>
     <string name="access_method">권한 방식</string>
+    <string name="access_method_app_hint">App PC 연결은 권한 상승 불필요</string>
+    <string name="settings_boot_start">부팅 시 자동 시작</string>
+    <string name="settings_boot_start_hint">기기 부팅 후 필요한 서비스(PC 자동 연결, 플로팅 볼 등)를 자동으로 시작합니다. 일부 기기에서는 시스템 자동 시작 허용이 필요합니다.</string>
+    <string name="pc_auto_connect">PC 자동 연결</string>
+    <string name="pc_auto_connect_hint">앱 실행 또는 부팅 시 연결 수신을 자동으로 켜 페어링된 PC가 자동 재연결되도록 합니다.</string>
     <string name="action_bt_settings">블루투스 설정</string>
     <string name="action_grant_bt">근처 기기 허용</string>
     <string name="action_lan_start">수신 시작</string>

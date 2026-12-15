@@ -3,6 +3,8 @@
     <string name="about_check_update">Vérifier les mises à jour</string>
     <string name="about_checking_update">Vérification des mises à jour…</string>
     <string name="about_github">GitHub</string>
+    <string name="about_support">Soutenir</string>
+    <string name="about_support_platform">Afdian</string>
     <string name="about_link_unavailable">Aucune application disponible pour ouvrir ce lien.</string>
     <string name="about_update_apk">Paquet APK : %1$s</string>
     <string name="about_update_available_inline">Mise à jour disponible · v%1$s</string>
@@ -23,9 +25,15 @@
     <string name="about_view_update">Voir les détails de la mise à jour</string>
     <string name="accent_blue">Bleu océan</string>
     <string name="accent_clay">Terre cuite</string>
+    <string name="accent_cyan">Cyan</string>
     <string name="accent_teal">Sarcelle</string>
     <string name="accent_violet">Violet</string>
     <string name="access_method">Méthode d’autorisation</string>
+    <string name="access_method_app_hint">Connexion PC via l’app sans élévation</string>
+    <string name="settings_boot_start">Démarrer au démarrage</string>
+    <string name="settings_boot_start_hint">Lance automatiquement les services nécessaires après le démarrage (connexion PC automatique ou bulle flottante). Certains systèmes exigent d’autoriser le démarrage automatique.</string>
+    <string name="pc_auto_connect">Connexion automatique au PC</string>
+    <string name="pc_auto_connect_hint">Active automatiquement la réception PC au lancement ou au démarrage pour reconnecter les ordinateurs appairés.</string>
     <string name="action_bt_settings">Paramètres Bluetooth</string>
     <string name="action_grant_bt">Autoriser les appareils à proximité</string>
     <string name="action_lan_start">Démarrer le récepteur</string>

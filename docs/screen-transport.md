@@ -1,16 +1,16 @@
 # 手机画面共享
 
-手机在「电脑」页点投屏。只有一台在线电脑时直接打开 Android 系统选择框，多台时先指定接收电脑。Android 14 及以上可按系统提供的选项共享单个应用或整个屏幕，Android 10 至 13 共享整屏。授权绑定所选电脑当前的 mTLS 会话。新版 Windows Full 自动打开既有 Native 视频窗口，也可在设备行点「投屏」发起同一个流程。系统保护的窗口遵循 Android 录制策略。[Android 画面共享](https://developer.android.com/media/grow/media-projection)
+手机在「电脑」页或悬浮面板点投屏，或由电脑端直接发起投屏请求。只有一台在线电脑时直接打开 Android 系统授权确认框，多台时先指定接收电脑。Android 14 及以上使用 `MediaProjectionConfig.createConfigForDefaultDisplay()` 默认投送整个默认屏幕，跳过系统投送范围选择器，仅保留系统强制授权确认（API 29–33 或不支持该配置的 OEM ROM 自动降级为标准 `createScreenCaptureIntent()`）。授权绑定所选电脑当前的 mTLS 会话，投屏仅申请投影授权，不再额外弹窗索要录音权限。新版 Windows Full 自动打开既有 Native 视频窗口，也可在设备行或快捷入口发起同一个流程。系统保护的窗口遵循 Android 录制策略。[Android 画面共享](https://developer.android.com/media/grow/media-projection)
 
-手机在同意后启用 mediaProjection 前台服务。60 秒内未打开查看器会释放本次授权。系统撤销、LAN 停用、对端撤销、会话结束或任一端停止共享都会释放投影。重新连接需要新的系统授权。声音共享与画面共享一次只使用一个投影。Windows 在首帧实际呈现后显示窗口；20 秒仍未呈现则结束本次打开。
+手机在同意后由统一的 `SharedProjectionSession` 启用 `mediaProjection` 前台服务。投屏与声音共享共享同一底层投影会话：在授权有效且系统允许的情况下，两者可并行运行或在投屏、全部音频、指定应用音频之间切换而无需重复系统授权。`VirtualDisplay` 仅在真正启动画面编码时按需创建（纯音频共享绝不创建 `VirtualDisplay`）；由于 Android 14+ 禁止对同一 `MediaProjection` 多次调用 `createVirtualDisplay()`，停止投屏但投影仍需复用（例如音频仍在共享或处于 60 秒空闲复用窗内）时，会解绑编码器 `Surface` 并停泊既有 `VirtualDisplay`，再次开启投屏时直接 `resize` + `setSurface` 复用；若个别 ROM 拒绝复用，则自动标记降级并回退到重新授权。未打开查看器或双端均停止后 60 秒内自动释放投影；系统 `onStop()` 撤销、手机端显式停止、LAN 停用、对端撤销或会话结束时立即彻底释放。重新连接需要新的系统授权。Windows 在首帧实际呈现后显示窗口；20 秒仍未呈现则结束本次打开。
 
 ## 协议
 
-现有 SRAP 会话发布 `display.mirror`，范围为 `one_projection`，可用时 `limits` 包括字符串 `codec=h264`、`maxUnit=1048576` 和授权代号 `grant`。其他会话收到 `needs_authorization`。每次操作检查配对状态、具体会话、公钥、后端代次和本次授权。授权与 DATA 不带画面输入能力。
+现有 SRAP 会话发布 `display.mirror`，范围为 `one_projection`，可用时 `limits` 包括字符串 `codec=h264`、`maxUnit=1048576`、`reusable=1` 和授权代号 `grant`（按当前画面代次生成，不在流活跃期间变更 limits）。其他会话收到 `needs_authorization`。每次操作检查配对状态、具体会话、公钥、后端代次和本次授权。授权与 DATA 不带画面输入能力。
 
 | 操作 | 参数 | 完成回执 |
 | --- | --- | --- |
-| `display.start` | `{codec:"h264"}` | `{streamId,width,height,codec:"h264"}`。手机分配本会话唯一的非零偶数流号，一次授权只打开一次。 |
+| `display.start` | `{codec:"h264"}` | `{streamId,width,height,codec:"h264"}`。手机分配本会话唯一的非零偶数流号；同一有效投影复用重启画面时会颁发新的 `grant` 代次。 |
 | `display.next` | `{streamId,seq}`。从 0 开始逐帧递增，每次只有一个待处理请求。 | 先发一个或多个同一流号的 DATA，再回 `{streamId,seq,size,ptsUs,config,key}`。最后两个字段均为布尔值。 |
 | `stream.stop` | `{streamId}` | `{streamId,stopped}`。停止后不再发送该流的数据。标准 `cancel` 也可按请求或流号结束。 |
 

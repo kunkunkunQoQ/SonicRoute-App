@@ -55,6 +55,13 @@ fun main() {
     expect("a delayed stop or proposed switch cannot affect a new projection on the same session",
         tickets.take(castTickets.getValue(casting[2]), recast, true, false) == null &&
         tickets.take(castTickets.getValue(casting[1]), recast, false, true) == null)
+    val reusableCast = connectionShortcuts(listOf(a), false, idle, true, screen = grant, playback = null, awaitingConsent = false, reusableProjection = true)
+    val reusableAudio = connectionShortcuts(listOf(a), false, idle, true, screen = null, playback = grant, awaitingConsent = false, reusableProjection = true)
+    val reusableBoth = connectionShortcuts(listOf(a), false, idle, true, screen = grant, playback = grant, awaitingConsent = false, reusableProjection = true)
+    expect("reusable projection allows parallel screen and phone audio without replacement prompts",
+        reusableCast[1].action == ConnectionAction.PHONE_AUDIO && reusableCast[1].replaces == null &&
+        reusableAudio[2].action == ConnectionAction.SCREEN && reusableAudio[2].replaces == null &&
+        reusableBoth[1].action == ConnectionAction.STOP_PHONE_AUDIO && reusableBoth[2].action == ConnectionAction.STOP_SCREEN)
     val departed = tickets.publish(first)
     tickets.publish(plan(emptyList()))
     expect("disconnection and service replacement invalidate earlier actions", tickets.take(departed.getValue(start), first, false, true) == null &&

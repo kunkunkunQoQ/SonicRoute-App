@@ -2,10 +2,11 @@
     <style name="Theme.SonicRoute" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:statusBarColor">@color/sonic_background</item>
-        <item name="android:navigationBarColor">@color/sonic_surface</item>
+        <item name="android:statusBarColor">@color/sonic_card</item>
+        <item name="android:navigationBarColor">@color/sonic_card</item>
         <item name="sonicAccentColor">@color/sonic_accent</item>
         <item name="sonicSelectionColor">@color/sonic_selection</item>
+        <item name="sonicAccentBorderColor">@color/sonic_accent_border</item>
         <item name="sonicButtonColor">@color/sonic_button</item>
         <item name="sonicLevelColor">@color/sonic_level</item>
         <item name="sonicRippleColor">@color/sonic_ripple</item>

@@ -20,7 +20,8 @@ data class ConnectionShortcut(val action: ConnectionAction, val targets: List<No
 
 /** Each action states one direction. Replaying a start never interprets it as a stop. */
 fun connectionShortcuts(connected: List<NotificationPeer>, multiplePeers: Boolean, listening: PcListeningState,
-    pcmAvailable: Boolean, screen: NotificationShare?, playback: NotificationShare?, awaitingConsent: Boolean): List<ConnectionShortcut> {
+    pcmAvailable: Boolean, screen: NotificationShare?, playback: NotificationShare?, awaitingConsent: Boolean,
+    reusableProjection: Boolean = false): List<ConnectionShortcut> {
     val peers = connected.sortedBy { it.fingerprint }
     if (peers.isEmpty()) return listOf(ConnectionShortcut(ConnectionAction.OPEN_PC), ConnectionShortcut(ConnectionAction.STOP_LAN))
     val actions = mutableListOf<ConnectionShortcut>()
@@ -34,9 +35,15 @@ fun connectionShortcuts(connected: List<NotificationPeer>, multiplePeers: Boolea
         if (targets.isNotEmpty()) actions += ConnectionShortcut(ConnectionAction.LISTEN, targets, choosePeer = multiplePeers)
     }
     if (playback != null) actions += ConnectionShortcut(ConnectionAction.STOP_PHONE_AUDIO, listOf(playback.target), playback.grant)
-    else if (!awaitingConsent) actions += ConnectionShortcut(ConnectionAction.PHONE_AUDIO, peers, choosePeer = multiplePeers, replaces = screen)
+    else if (!awaitingConsent) {
+        val screenReplace = screen?.takeUnless { reusableProjection && peers.singleOrNull() == it.target }
+        actions += ConnectionShortcut(ConnectionAction.PHONE_AUDIO, peers, choosePeer = multiplePeers, replaces = screenReplace)
+    }
     if (screen != null) actions += ConnectionShortcut(ConnectionAction.STOP_SCREEN, listOf(screen.target), screen.grant)
-    else if (!awaitingConsent) actions += ConnectionShortcut(ConnectionAction.SCREEN, peers, choosePeer = multiplePeers, replaces = playback)
+    else if (!awaitingConsent) {
+        val playbackReplace = playback?.takeUnless { reusableProjection && peers.singleOrNull() == it.target }
+        actions += ConnectionShortcut(ConnectionAction.SCREEN, peers, choosePeer = multiplePeers, replaces = playbackReplace)
+    }
     if (awaitingConsent && actions.size < 3) actions += ConnectionShortcut(ConnectionAction.OPEN_PC)
     return actions
 }

@@ -3,6 +3,8 @@
     <string name="about_check_update">更新を確認</string>
     <string name="about_checking_update">更新を確認中…</string>
     <string name="about_github">GitHub</string>
+    <string name="about_support">支援する</string>
+    <string name="about_support_platform">Afdian</string>
     <string name="about_link_unavailable">このリンクを開けるアプリがありません。</string>
     <string name="about_update_apk">APK パッケージ：%1$s</string>
     <string name="about_update_available_inline">新しいバージョン · v%1$s</string>
@@ -23,9 +25,15 @@
     <string name="about_view_update">更新の詳細を表示</string>
     <string name="accent_blue">オーシャンブルー</string>
     <string name="accent_clay">テラコッタ</string>
+    <string name="accent_cyan">シアン</string>
     <string name="accent_teal">ティール</string>
     <string name="accent_violet">バイオレット</string>
     <string name="access_method">権限方式</string>
+    <string name="access_method_app_hint">AppでのPC接続は権限昇格不要</string>
+    <string name="settings_boot_start">端末起動時に自動起動</string>
+    <string name="settings_boot_start_hint">起動後に必要なサービス（PC自動接続やフローティングボール）を自動開始します。端末によってはシステム設定での自動起動許可が必要です。</string>
+    <string name="pc_auto_connect">PC へ自動接続</string>
+    <string name="pc_auto_connect_hint">アプリ起動時や端末起動時に接続待機を自動で開始し、ペアリング済み PC から自動再接続できるようにします。</string>
     <string name="action_bt_settings">Bluetooth 設定</string>
     <string name="action_grant_bt">付近のデバイスを許可</string>
     <string name="action_lan_start">受信を開始</string>

@@ -386,6 +386,14 @@ class PairingWindowController(
 interface SrapOperationBridge : SrapMediaBridge, SrapCaptureBridge, SrapDisplayBridge {
     fun requestSharing(session: String, peer: String, revision: Long, kind: String, requestId: String): OperationResult<Unit> =
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+    fun requestSharing(
+        session: String,
+        peer: String,
+        revision: Long,
+        kind: String,
+        requestId: String,
+        targets: CaptureTargetSelection?
+    ): OperationResult<Unit> = requestSharing(session, peer, revision, kind, requestId)
     fun cancelSharingRequest(session: String, requestId: String) = Unit
     fun currentPermissionSnapshot(): PermissionSnapshot
     fun listAudioOutputs(): List<AudioOutputSink>
@@ -535,6 +543,20 @@ internal class SrapServerConnection(
     private fun sendMediaChanged() {
         val sid = sessionId ?: return
         if (mediaRequests.isWatching()) sendEvent(sid, "media.changed")
+    }
+
+    fun notifyCaptureTargetsChanged(selection: CaptureTargetSelection) {
+        val sid = sessionId ?: return
+        val live = synchronized(stateLock) { phase == Phase.AUTHENTICATED }
+        if (!live || !receiverActive() || !hasCurrentTrust()) return
+        sendEvent(
+            sid,
+            "audio.capture.targets.changed",
+            mapOf(
+                "mode" to StrictJson.str(if (selection.deviceMedia) CaptureTargetSelection.MODE_DEVICE else CaptureTargetSelection.MODE_APPS),
+                "appKeys" to StrictJson.arr(selection.appKeys.map(StrictJson::str))
+            )
+        )
     }
 
     fun pushCapabilities(snapshot: PermissionSnapshot) { synchronized(capabilityGate) { publishCapabilities(snapshot) } }
@@ -1092,11 +1114,57 @@ internal class SrapServerConnection(
             "sharing.request" -> {
                 val kind = (params["kind"] as? JsonString)?.value
                 val lease = snapshot.acquireLease(Capability.PROMPT_SHARING, "local_confirmation", expectedCapRev)
+                val targetAllowed = snapshot.entry(Capability.PROMPT_SHARING).limits["targets"] == "1"
+                val hasExtraKeys = params.fields.size > 1
+                val parsedTargets: CaptureTargetSelection?
+                val invalidTarget: ProtocolError?
+                if (!hasExtraKeys) {
+                    parsedTargets = null
+                    invalidTarget = null
+                } else if (kind != "audio" || params.has("uid") ||
+                    params.fields.keys.any { it !in setOf("kind", "mode", "appKeys") } ||
+                    !params.has("mode")
+                ) {
+                    parsedTargets = null
+                    invalidTarget = ProtocolError.INVALID_ARGUMENT
+                } else if (!targetAllowed) {
+                    parsedTargets = null
+                    invalidTarget = ProtocolError.UNSUPPORTED
+                } else {
+                    val mode = (params["mode"] as? JsonString)?.value
+                    when (mode) {
+                        CaptureTargetSelection.MODE_DEVICE -> {
+                            val keys = if (params.has("appKeys")) CaptureTargetSelection.parseAppKeys(params["appKeys"], allowEmpty = true) else emptyList()
+                            if (keys != null && keys.isEmpty()) {
+                                parsedTargets = CaptureTargetSelection.DEVICE_MEDIA
+                                invalidTarget = null
+                            } else {
+                                parsedTargets = null
+                                invalidTarget = ProtocolError.INVALID_ARGUMENT
+                            }
+                        }
+                        CaptureTargetSelection.MODE_APPS -> {
+                            val keys = CaptureTargetSelection.parseAppKeys(params["appKeys"], allowEmpty = false)
+                            if (keys != null) {
+                                parsedTargets = CaptureTargetSelection.apps(keys)
+                                invalidTarget = null
+                            } else {
+                                parsedTargets = null
+                                invalidTarget = ProtocolError.INVALID_ARGUMENT
+                            }
+                        }
+                        else -> {
+                            parsedTargets = null
+                            invalidTarget = ProtocolError.INVALID_ARGUMENT
+                        }
+                    }
+                }
                 when {
-                    params.fields.size != 1 || kind == null || kind !in setOf("screen", "audio") || idempotencyKey != null ->
+                    kind == null || kind !in setOf("screen", "audio") || idempotencyKey != null ->
                         errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+                    invalidTarget != null -> errorResponseBody(invalidTarget)
                     lease is OperationResult.Failure -> failureToBody(lease)
-                    else -> when (val result = bridge.requestSharing(sid, peerFingerprint.orEmpty(), expectedCapRev, kind, reqId)) {
+                    else -> when (val result = bridge.requestSharing(sid, peerFingerprint.orEmpty(), expectedCapRev, kind, reqId, parsedTargets)) {
                         is OperationResult.Done -> doneResponseBody(StrictJson.obj("kind" to StrictJson.str(kind),
                             "state" to StrictJson.str("awaiting_local_consent")))
                         is OperationResult.Failure -> failureToBody(result)
@@ -1117,11 +1185,15 @@ internal class SrapServerConnection(
                 handleAudioRouteSet(sid, reqId, snapshot, expectedCapRev, params)
                 null // Sends its own pending/error response
             }
-            "audio.capture.start", "audio.capture.credit" -> try {
+            "audio.capture.start", "audio.capture.credit", "audio.capture.targets.get", "audio.capture.targets.set" -> try {
                 if (idempotencyKey != null) errorResponseBody(ProtocolError.INVALID_ARGUMENT, "capture_replay_not_supported")
                 else {
-                    val captureResult = if (op == "audio.capture.credit") capture.credit(params)
-                        else capture.open(sid, peerFingerprint.orEmpty(), expectedCapRev, params)
+                    val captureResult = when (op) {
+                        "audio.capture.credit" -> capture.credit(params)
+                        "audio.capture.targets.get" -> capture.readTargets(sid, peerFingerprint.orEmpty(), expectedCapRev, params)
+                        "audio.capture.targets.set" -> capture.updateTargets(sid, peerFingerprint.orEmpty(), expectedCapRev, params)
+                        else -> capture.open(sid, peerFingerprint.orEmpty(), expectedCapRev, params)
+                    }
                     when (captureResult) {
                         is OperationResult.Done -> doneResponseBody(captureResult.value)
                         is OperationResult.Failure -> failureToBody(captureResult)

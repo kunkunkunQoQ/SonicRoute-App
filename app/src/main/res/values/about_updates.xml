@@ -8,6 +8,8 @@
     <string name="about_checking_update">Checking for updates…</string>
     <string name="about_view_update">View update details</string>
     <string name="about_github">GitHub</string>
+    <string name="about_support">Support</string>
+    <string name="about_support_platform">Afdian</string>
     <string name="about_update_up_to_date">You’re up to date (v%1$s).</string>
     <string name="about_update_available_inline">Update available · v%1$s</string>
     <string name="about_update_dialog_title">Update available</string>

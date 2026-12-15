@@ -67,8 +67,6 @@ internal class FloatingBallWindow(
     private var pendingKeys = emptySet<String>()
     private var lastTabComputers = false
     private var panelFocusable = false
-    private var expectingScopeFromFloating = false
-    private var promptedScopeGrantId: Long? = null
     private var appearance: Appearance? = null
     private val safe = Rect()
     private var displayHeight = 0
@@ -113,17 +111,6 @@ internal class FloatingBallWindow(
         // Several shared controllers can publish in the same call stack. Draw the latest snapshot once.
         subscription = runtime.observeFloatingWindow { if (!closed && !main.hasCallbacks(update)) main.post(update) }
         render(runtime.currentSnapshot())
-    }
-
-    val isHandlingInlineScope: Boolean
-        get() = !closed && unlocked && !suppressed &&
-            (expectingScopeFromFloating || (panel != null && runtime.currentSnapshot().playbackSharing?.needsAudioScope == true))
-
-    fun expectAudioScopeFromFloating() {
-        if (closed) return
-        expectingScopeFromFloating = true
-        promptedScopeGrantId = null
-        main.post(update)
     }
 
     fun setSuppressed(value: Boolean) {
@@ -177,17 +164,6 @@ internal class FloatingBallWindow(
         button?.showStatus(state, pendingCount, panel != null)
         if (prefs.requestAlerts && alert) remind()
         else if (before > 0 && pendingCount == 0) wakeButton()
-
-        val playback = snap.playbackSharing
-        if (playback == null || playback.ready) {
-            expectingScopeFromFloating = false
-            promptedScopeGrantId = null
-        } else if (playback.needsAudioScope && playback.grantId != promptedScopeGrantId &&
-            (!snap.lifecycle.uiAttached || expectingScopeFromFloating)) {
-            promptedScopeGrantId = playback.grantId
-            if (panel == null) expand(computers = true)
-            else if (panel?.computers == false) panel?.showTab(computers = true)
-        }
         panel?.render(snap)
     }
 

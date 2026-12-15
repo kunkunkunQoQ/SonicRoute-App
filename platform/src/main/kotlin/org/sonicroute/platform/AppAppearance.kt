@@ -8,7 +8,7 @@ import android.os.LocaleList
 import java.util.Locale
 
 enum class AppTheme { SYSTEM, LIGHT, DARK }
-enum class AppAccent { VIOLET, BLUE, TEAL, CLAY }
+enum class AppAccent { BLUE, CYAN, TEAL, VIOLET, CLAY }
 enum class AppLanguage(val tag: String) {
     SYSTEM(""),
     CHINESE("zh-CN"),
@@ -31,12 +31,10 @@ object AppAppearance {
     fun setTheme(context: Context, value: AppTheme) { prefs(context).edit().putString("theme", value.name).apply() }
     fun accent(context: Context): AppAccent {
         val saved = prefs(context).getString("accent", null)
-        return AppAccent.entries.firstOrNull { it.name == saved } ?: AppAccent.VIOLET
+        return AppAccent.entries.firstOrNull { it.name == saved } ?: AppAccent.BLUE
     }
     fun setAccent(context: Context, value: AppAccent) {
-        val edit = prefs(context).edit()
-        if (value == AppAccent.VIOLET) edit.remove("accent") else edit.putString("accent", value.name)
-        edit.apply()
+        prefs(context).edit().putString("accent", value.name).apply()
     }
     fun language(context: Context): AppLanguage {
         val tag = if (Build.VERSION.SDK_INT >= 33) context.getSystemService(LocaleManager::class.java).applicationLocales.toLanguageTags()

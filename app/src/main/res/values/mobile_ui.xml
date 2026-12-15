@@ -30,6 +30,11 @@
     <string name="focus_mix_summary">Test tones and audio from your computer mix with other audio.</string>
     <string name="manage_media_access">Manage notification access</string>
     <string name="access_method">Permission method</string>
+    <string name="access_method_app_hint">App PC link needs no elevation</string>
+    <string name="settings_boot_start">Start on boot</string>
+    <string name="settings_boot_start_hint">Automatically start needed SonicRoute services after boot (such as auto-connect to PC or the floating ball). Some ROMs also require allowing auto-start in system settings.</string>
+    <string name="pc_auto_connect">Auto-connect to PC</string>
+    <string name="pc_auto_connect_hint">Automatically enable the PC receiver on app launch or boot so paired computers can reconnect.</string>
     <string name="pc_named_device">%1$s (%2$s)</string>
     <string name="rule_runtime_hint">Rules run while SonicRoute is running.</string>
     <string name="screen_peer">Which computer may receive your screen?</string>

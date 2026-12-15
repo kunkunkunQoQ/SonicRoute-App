@@ -194,3 +194,23 @@ class ConnectionLifecycleMachine(persistedWasActiveBeforeKill: Boolean = false) 
         }
     }
 }
+
+/**
+ * Pure policy deciding when to automatically start the PC LAN receiver or boot services.
+ * Auto-start never opens unauthenticated pairing and never runs without a trusted peer.
+ */
+object AutoConnectPolicy {
+    fun shouldAutoStartLan(
+        autoConnectEnabled: Boolean,
+        lanEnabled: Boolean,
+        hasTrustedPeers: Boolean,
+        manuallyStoppedInSession: Boolean
+    ): Boolean = autoConnectEnabled && !lanEnabled && hasTrustedPeers && !manuallyStoppedInSession
+
+    fun shouldStartOnBoot(
+        bootStartEnabled: Boolean,
+        autoConnectEnabled: Boolean,
+        hasTrustedPeers: Boolean,
+        wantsStandaloneWindow: Boolean
+    ): Boolean = bootStartEnabled && (wantsStandaloneWindow || (autoConnectEnabled && hasTrustedPeers))
+}

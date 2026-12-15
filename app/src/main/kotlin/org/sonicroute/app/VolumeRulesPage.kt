@@ -119,6 +119,7 @@ internal class VolumeRulesPage(private val activity: Activity, private val runti
         val label = TextView(activity)
         val gain = SeekBar(activity).apply {
             id = View.generateViewId()
+            applyPcSliderStyle()
             label.labelFor = id
             max = 100
             progress = draft?.percent ?: existing?.percent ?: runtime.currentSnapshot().audio.volume.percent

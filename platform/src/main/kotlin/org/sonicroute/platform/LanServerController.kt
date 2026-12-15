@@ -15,6 +15,7 @@ import org.sonicroute.core.LanListenerAddress
 import org.sonicroute.core.LanHandover
 import org.sonicroute.core.AudioOutputSink
 import org.sonicroute.core.AudioSinkNormalizer
+import org.sonicroute.core.CaptureTargetSelection
 import org.sonicroute.core.OperationResult
 import org.sonicroute.core.PairingWindowController
 import org.sonicroute.core.PendingPairingRequest
@@ -80,9 +81,10 @@ class LanServerController(
         { OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val readSharedMediaPackageState: (String) -> OperationResult<Boolean> =
         { OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
+    private val onSessionEnded: (String) -> Unit = {},
     private val sharedCapture: SharedPlaybackCapture? = null,
     private val sharedScreen: SharedScreenProjection? = null,
-    private val requestLocalSharing: (String, String, String, String) -> OperationResult<AutoCloseable> = { _, _, _, _ ->
+    private val requestLocalSharing: (String, String, String, String, CaptureTargetSelection?) -> OperationResult<AutoCloseable> = { _, _, _, _, _ ->
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val cancelLocalSharing: (String, String) -> Unit = { _, _ -> },
     private val onSessionLimitsChanged: () -> Unit = {},
@@ -148,7 +150,16 @@ class LanServerController(
 
     private val operationBridge = object : SrapOperationBridge {
         override fun requestSharing(session: String, peer: String, revision: Long, kind: String, requestId: String): OperationResult<Unit> =
-            when (val admission = openAudioResource(session, revision) { requestLocalSharing(session, peer, kind, requestId) }) {
+            requestSharing(session, peer, revision, kind, requestId, null)
+        override fun requestSharing(
+            session: String,
+            peer: String,
+            revision: Long,
+            kind: String,
+            requestId: String,
+            targets: CaptureTargetSelection?
+        ): OperationResult<Unit> =
+            when (val admission = openAudioResource(session, revision) { requestLocalSharing(session, peer, kind, requestId, targets) }) {
                 is OperationResult.Done -> OperationResult.Done(Unit)
                 is OperationResult.Pending -> admission
                 is OperationResult.Failure -> admission
@@ -163,11 +174,38 @@ class LanServerController(
         override fun grantsCapture(session: String, peer: String) = sharedCapture?.granted(session, peer) == true
         override fun openCapture(session: String, revision: Long, peer: String, app: String) =
             openAudioResource(session, revision) {
-                sharedCapture?.open(session, peer, app) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+                sharedCapture?.open(session, peer, CaptureTargetSelection.apps(listOf(app)))
+                    ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
             }
         override fun openDeviceCapture(session: String, revision: Long, peer: String) =
             openAudioResource(session, revision) {
-                sharedCapture?.open(session, peer, null) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+                sharedCapture?.open(session, peer, CaptureTargetSelection.DEVICE_MEDIA)
+                    ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+            }
+        override fun openAppsCapture(session: String, revision: Long, peer: String, appKeys: List<String>) =
+            openAudioResource(session, revision) {
+                sharedCapture?.open(session, peer, CaptureTargetSelection.apps(appKeys))
+                    ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+            }
+        override fun readCaptureTargets(session: String, peer: String): OperationResult<CaptureTargetSelection> =
+            onAudioThread<OperationResult<CaptureTargetSelection>>(audioTimeout()) {
+                when {
+                    closed || !enabled -> OperationResult.Failure(ProtocolError.STALE_SESSION, "listener_inactive")
+                    tlsServer?.hasTrustedSession(session) != true -> OperationResult.Failure(ProtocolError.STALE_SESSION, "session_not_current")
+                    else -> sharedCapture?.readTargets(session, peer) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+                }
+            }
+        override fun updateCaptureTargets(
+            session: String,
+            revision: Long,
+            peer: String,
+            mode: String,
+            action: String,
+            appKeys: List<String>
+        ): OperationResult<CaptureTargetSelection> =
+            runAudioCommand(session, revision) {
+                sharedCapture?.updateTargets(session, peer, mode, action, appKeys)
+                    ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
             }
         override fun readMedia(sessionId: String, revision: Long) =
             runAudioCommand(sessionId, revision, readSharedMedia)
@@ -277,7 +315,7 @@ class LanServerController(
         }
 
         override fun cleanupSessionResources(sessionId: String) {
-            main.post { releasePlayback(sessionId); sharedCapture?.endSession(sessionId); sharedScreen?.endSession(sessionId) }
+            main.post { releasePlayback(sessionId); onSessionEnded(sessionId) }
         }
     }
 
@@ -520,6 +558,16 @@ class LanServerController(
         worker.execute {
             mediaChangeQueued.set(false)
             if (!closed && server === tlsServer) server.notifyMediaChanged()
+        }
+    }
+
+    fun onCaptureTargetsChanged(sessionId: String, selection: CaptureTargetSelection) {
+        val server = tlsServer ?: return
+        if (closed) return
+        worker.execute {
+            if (!closed && server === tlsServer) {
+                runCatching { server.notifyCaptureTargetsChanged(sessionId, selection) }
+            }
         }
     }
 

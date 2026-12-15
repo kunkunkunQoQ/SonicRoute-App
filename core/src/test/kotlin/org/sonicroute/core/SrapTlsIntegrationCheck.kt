@@ -550,7 +550,109 @@ fun main(args: Array<String>) {
         check(bridge.activeStreams.isEmpty())
     }
 
-    println("PASS SRAP v1.0 TLS 1.3/1.2 pairing, mTLS, dispatch, capability sync, revocation & cleanup checks")
+    checkDynamicCaptureAndReuseMtls(androidId, winId)
+    println("PASS SRAP v1.0 TLS 1.3/1.2 pairing, mTLS, dispatch, capability sync, dynamic targets, reuse, revocation & cleanup checks")
+}
+
+private fun checkDynamicCaptureAndReuseMtls(androidId: SrapServerIdentity, winId: SrapServerIdentity) {
+    val bridge = TestOperationBridge()
+    val registry = InMemoryTrustedPeerRegistry().apply {
+        savePeer(TrustedPeer(winId.fingerprintSha256Upper, "WinPC", "", System.currentTimeMillis()))
+    }
+    var targets = CaptureTargetSelection.DEVICE_MEDIA
+    var lastRequestedTargets: CaptureTargetSelection? = null
+    val dynamicBridge = object : SrapOperationBridge by bridge {
+        override fun requestSharing(
+            session: String,
+            peer: String,
+            revision: Long,
+            kind: String,
+            requestId: String,
+            targets: CaptureTargetSelection?
+        ): OperationResult<Unit> {
+            lastRequestedTargets = targets
+            return bridge.requestSharing(session, peer, revision, kind, requestId)
+        }
+        override fun grantsCapture(session: String, peer: String) = peer == winId.fingerprintSha256Upper
+        override fun readCaptureTargets(session: String, peer: String) = OperationResult.Done(targets)
+        override fun updateCaptureTargets(
+            session: String,
+            revision: Long,
+            peer: String,
+            mode: String,
+            action: String,
+            appKeys: List<String>
+        ): OperationResult<CaptureTargetSelection> {
+            targets = when (mode) {
+                CaptureTargetSelection.MODE_DEVICE -> CaptureTargetSelection.DEVICE_MEDIA
+                CaptureTargetSelection.MODE_APPS -> when (action) {
+                    CaptureTargetSelection.ACTION_REPLACE -> CaptureTargetSelection.apps(appKeys)
+                    CaptureTargetSelection.ACTION_ADD -> CaptureTargetSelection.apps((targets.appKeys + appKeys).distinct())
+                    CaptureTargetSelection.ACTION_REMOVE -> {
+                        val rem = targets.appKeys.filterNot { it in appKeys }
+                        if (rem.isEmpty()) return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT, "empty_targets")
+                        CaptureTargetSelection.apps(rem)
+                    }
+                    else -> return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT)
+                }
+                else -> return OperationResult.Failure(ProtocolError.INVALID_ARGUMENT)
+            }
+            return OperationResult.Done(targets)
+        }
+    }
+    bridge.setDynamicCaptureCapabilities()
+    SrapTlsServer(androidId, "1.2-test", registry, PairingWindowController(), dynamicBridge, InetAddress.getLoopbackAddress(), 0).use { srv ->
+        val port = srv.start()
+        openTlsClient(port, winId, androidId.fingerprintSha256Upper).use { sock ->
+            sock.startHandshake()
+            sendHello(sock)
+            check(readControl(sock).type == "hello")
+            val capsEnv = readControl(sock)
+            val sid = capsEnv.session!!
+            val rev = SrapCodec.parseCapabilitiesBody(capsEnv.body).capabilityRevision
+
+            // sharing.request with multi-app target hints works and uid stays rejected
+            val promptOk = sendRequest(sock, sid, "sharing.request", rev, StrictJson.obj(
+                "kind" to StrictJson.str("audio"),
+                "mode" to StrictJson.str("apps"),
+                "appKeys" to StrictJson.arr(listOf(StrictJson.str("example.music"), StrictJson.str("example.video")))
+            ))
+            check((promptOk.body["status"] as JsonString).value == "done")
+            check(lastRequestedTargets == CaptureTargetSelection.apps(listOf("example.music", "example.video")))
+
+            val promptUidBad = sendRequest(sock, sid, "sharing.request", rev, StrictJson.obj(
+                "kind" to StrictJson.str("audio"),
+                "uid" to StrictJson.num(10258)
+            ))
+            check((promptUidBad.body["error"] as JsonString).value == "invalid_argument")
+
+            // audio.capture.targets.get / .set over mTLS
+            val got = sendRequest(sock, sid, "audio.capture.targets.get", rev, StrictJson.obj())
+            check((got.body["result"] as JsonObject)["mode"] == JsonString("device_media"))
+
+            val setApps = sendRequest(sock, sid, "audio.capture.targets.set", rev, StrictJson.obj(
+                "mode" to StrictJson.str("apps"),
+                "action" to StrictJson.str("replace"),
+                "appKeys" to StrictJson.arr(listOf(StrictJson.str("example.music")))
+            ))
+            check(((setApps.body["result"] as JsonObject)["appKeys"] as JsonArray).items == listOf(JsonString("example.music")))
+
+            val addApp = sendRequest(sock, sid, "audio.capture.targets.set", rev, StrictJson.obj(
+                "mode" to StrictJson.str("apps"),
+                "action" to StrictJson.str("add"),
+                "appKeys" to StrictJson.arr(listOf(StrictJson.str("example.video")))
+            ))
+            check(((addApp.body["result"] as JsonObject)["appKeys"] as JsonArray).items ==
+                listOf(JsonString("example.music"), JsonString("example.video")))
+
+            // Push target change event over mTLS
+            srv.notifyCaptureTargetsChanged(sid, targets)
+            val pushed = readControl(sock)
+            check(pushed.type == "event" && (pushed.body["name"] as JsonString).value == "audio.capture.targets.changed")
+            check((pushed.body["appKeys"] as JsonArray).items == listOf(JsonString("example.music"), JsonString("example.video")))
+        }
+    }
+    println("PASS mTLS dynamic capture targets, sharing.request hints and audio.capture.targets.changed event checks")
 }
 
 private fun checkListenerPortRecovery(identity: SrapServerIdentity) {
@@ -695,6 +797,35 @@ internal class TestOperationBridge : SrapOperationBridge {
             permState.snapshot().generation,
             Capability.PLAY_AUDIO,
             CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "owned_track")
+        )
+    }
+
+    fun setDynamicCaptureCapabilities() {
+        val gen = permState.snapshot().generation
+        permState.setCapability(
+            gen,
+            Capability.PROMPT_SHARING,
+            CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "local_confirmation", limits = mapOf("targets" to "1"))
+        )
+        permState.setCapability(
+            gen,
+            Capability.CAPTURE_DEVICE,
+            CapabilityEntry(
+                CapabilityStatus.AVAILABLE,
+                scope = CaptureTargetSelection.MODE_DEVICE,
+                limits = mapOf(
+                    "pcm" to SrapPcmInput.FORMAT,
+                    "mode" to "playback_capture",
+                    "grant" to "1",
+                    "targets" to CaptureTargetSelection.DYNAMIC_TARGETS_LIMIT,
+                    "reusable" to "1"
+                )
+            )
+        )
+        permState.setCapability(
+            gen,
+            Capability.CAPTURE_APP,
+            CapabilityEntry(CapabilityStatus.NEEDS_AUTHORIZATION, reason = "local_playback_capture_consent")
         )
     }
 

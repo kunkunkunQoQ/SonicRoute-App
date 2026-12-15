@@ -1,7 +1,17 @@
 <ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="?attr/sonicRippleColor">
     <item><selector>
-        <item android:state_activated="true"><shape><solid android:color="?attr/sonicSelectionColor" /><corners android:radius="12dp" /></shape></item>
-        <item><shape><solid android:color="@android:color/transparent" /><corners android:radius="12dp" /></shape></item>
+        <item android:state_activated="true"><shape>
+            <solid android:color="?attr/sonicSelectionColor" />
+            <stroke android:width="1dp" android:color="?attr/sonicAccentBorderColor" />
+            <corners android:radius="8dp" />
+        </shape></item>
+        <item><shape>
+            <solid android:color="@android:color/transparent" />
+            <corners android:radius="8dp" />
+        </shape></item>
     </selector></item>
-    <item android:id="@android:id/mask"><shape><solid android:color="@android:color/white" /><corners android:radius="12dp" /></shape></item>
+    <item android:id="@android:id/mask"><shape>
+        <solid android:color="@android:color/white" />
+        <corners android:radius="8dp" />
+    </shape></item>
 </ripple>

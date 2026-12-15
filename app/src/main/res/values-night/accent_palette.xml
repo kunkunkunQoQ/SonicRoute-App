@@ -1,22 +1,33 @@
 <resources>
-    <color name="sonic_blue_accent">#95CAFF</color>
-    <color name="sonic_blue_selection">#25394D</color>
-    <color name="sonic_blue_button">#245F95</color>
-    <color name="sonic_blue_level">#24394B</color>
-    <color name="sonic_blue_ripple">#3095CAFF</color>
-    <color name="sonic_blue_level_secondary">#D4E9FC</color>
+    <color name="sonic_cyan_accent">#00D8F0</color>
+    <color name="sonic_cyan_selection">#213D44</color>
+    <color name="sonic_cyan_border">#8A00D8F0</color>
+    <color name="sonic_cyan_button">#0E7490</color>
+    <color name="sonic_cyan_level">#2B2B2B</color>
+    <color name="sonic_cyan_ripple">#3300D8F0</color>
+    <color name="sonic_cyan_level_secondary">#9CA3AF</color>
 
-    <color name="sonic_teal_accent">#82D5C5</color>
-    <color name="sonic_teal_selection">#213C38</color>
-    <color name="sonic_teal_button">#226558</color>
-    <color name="sonic_teal_level">#1C3532</color>
-    <color name="sonic_teal_ripple">#3082D5C5</color>
-    <color name="sonic_teal_level_secondary">#CDE9E3</color>
+    <color name="sonic_teal_accent">#2DD4BF</color>
+    <color name="sonic_teal_selection">#223B38</color>
+    <color name="sonic_teal_border">#852DD4BF</color>
+    <color name="sonic_teal_button">#0F766E</color>
+    <color name="sonic_teal_level">#2B2B2B</color>
+    <color name="sonic_teal_ripple">#332DD4BF</color>
+    <color name="sonic_teal_level_secondary">#9CA3AF</color>
 
-    <color name="sonic_clay_accent">#FFB298</color>
-    <color name="sonic_clay_selection">#49342D</color>
-    <color name="sonic_clay_button">#905038</color>
-    <color name="sonic_clay_level">#432E27</color>
-    <color name="sonic_clay_ripple">#30FFB298</color>
-    <color name="sonic_clay_level_secondary">#F5DCD2</color>
+    <color name="sonic_violet_accent">#B584FF</color>
+    <color name="sonic_violet_selection">#362D45</color>
+    <color name="sonic_violet_border">#85B584FF</color>
+    <color name="sonic_violet_button">#7C3AED</color>
+    <color name="sonic_violet_level">#2B2B2B</color>
+    <color name="sonic_violet_ripple">#33B584FF</color>
+    <color name="sonic_violet_level_secondary">#9CA3AF</color>
+
+    <color name="sonic_clay_accent">#FB923C</color>
+    <color name="sonic_clay_selection">#423125</color>
+    <color name="sonic_clay_border">#85FB923C</color>
+    <color name="sonic_clay_button">#C2410C</color>
+    <color name="sonic_clay_level">#2B2B2B</color>
+    <color name="sonic_clay_ripple">#33FB923C</color>
+    <color name="sonic_clay_level_secondary">#9CA3AF</color>
 </resources>

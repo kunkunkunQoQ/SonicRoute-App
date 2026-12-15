@@ -1,5 +1,15 @@
 <ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="?attr/sonicRippleColor">
-    <item android:left="6dp" android:top="6dp" android:right="6dp" android:bottom="6dp">
-        <shape android:shape="oval"><solid android:color="?attr/sonicSelectionColor" /></shape>
+    <item android:left="5dp" android:top="5dp" android:right="5dp" android:bottom="5dp">
+        <shape>
+            <solid android:color="?attr/sonicSelectionColor" />
+            <stroke android:width="1dp" android:color="?attr/sonicAccentBorderColor" />
+            <corners android:radius="10dp" />
+        </shape>
+    </item>
+    <item android:id="@android:id/mask" android:left="5dp" android:top="5dp" android:right="5dp" android:bottom="5dp">
+        <shape>
+            <solid android:color="@android:color/white" />
+            <corners android:radius="10dp" />
+        </shape>
     </item>
 </ripple>

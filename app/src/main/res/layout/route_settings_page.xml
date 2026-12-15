@@ -7,8 +7,11 @@
         <Button
             android:id="@+id/appearance_theme"
             style="@style/SonicRoute.BackendButton"
+            android:drawableStart="@drawable/ic_theme"
             android:drawableEnd="@drawable/ic_next"
             android:saveEnabled="false" />
+
+        <View style="@style/SonicRoute.Divider" />
 
         <Button
             android:id="@+id/appearance_accent"
@@ -17,15 +20,21 @@
             android:drawableTint="@null"
             android:saveEnabled="false" />
 
+        <View style="@style/SonicRoute.Divider" />
+
         <Button
             android:id="@+id/appearance_language"
             style="@style/SonicRoute.BackendButton"
+            android:drawableStart="@drawable/ic_language"
             android:drawableEnd="@drawable/ic_next"
             android:saveEnabled="false" />
+
+        <View style="@style/SonicRoute.Divider" />
 
         <Button
             android:id="@+id/open_rules"
             style="@style/SonicRoute.BackendButton"
+            android:drawableStart="@drawable/ic_rules"
             android:drawableEnd="@drawable/ic_next"
             android:text="@string/volume_automation" />
     </LinearLayout>
@@ -34,33 +43,54 @@
         <Switch
             android:id="@+id/owned_audio_focus"
             style="@style/SonicRoute.Switch"
-            android:layout_marginHorizontal="10dp"
+            android:layout_marginHorizontal="12dp"
             android:saveEnabled="false"
             android:text="@string/owned_audio_focus" />
 
         <TextView
             android:id="@+id/owned_focus_status"
             style="@style/SonicRoute.Body"
-            android:layout_marginHorizontal="10dp"
-            android:layout_marginBottom="6dp" />
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="8dp" />
+
+        <View style="@style/SonicRoute.Divider" />
 
         <Switch
             android:id="@+id/media_share"
             style="@style/SonicRoute.Switch"
-            android:layout_marginHorizontal="10dp"
+            android:layout_marginHorizontal="12dp"
             android:saveEnabled="false"
             android:text="@string/media_share" />
 
         <Button
             android:id="@+id/settings_media_access"
             style="@style/SonicRoute.ActionButton"
+            android:layout_marginStart="12dp"
+            android:layout_marginBottom="4dp"
             android:text="@string/media_grant" />
     </LinearLayout>
 
     <LinearLayout style="@style/SonicRoute.ListGroup" android:layout_marginTop="10dp">
+        <Switch
+            android:id="@+id/settings_boot_start"
+            style="@style/SonicRoute.Switch"
+            android:layout_marginHorizontal="12dp"
+            android:saveEnabled="false"
+            android:text="@string/settings_boot_start" />
+
+        <TextView
+            android:id="@+id/settings_boot_start_hint"
+            style="@style/SonicRoute.Body"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/settings_boot_start_hint" />
+
+        <View style="@style/SonicRoute.Divider" />
+
         <Button
             android:id="@+id/floating_ball_settings_toggle"
             style="@style/SonicRoute.BackendButton"
+            android:drawableStart="@drawable/ic_floating_ball"
             android:drawableEnd="@drawable/ic_next"
             android:text="@string/floating_ball_title" />
 
@@ -82,11 +112,17 @@
             android:layout_height="wrap_content"
             android:minHeight="48dp"
             android:gravity="start|center_vertical"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="8dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="10dp"
+            android:paddingVertical="9dp"
+            android:drawableStart="@drawable/ic_info"
+            android:drawablePadding="12dp"
+            android:drawableTint="@color/row_icon"
             android:fontFamily="sans-serif-medium"
-            android:textSize="15sp"
+            android:textSize="14.5sp"
             android:textColor="@color/sonic_ink" />
+
+        <View style="@style/SonicRoute.Divider" />
 
         <FrameLayout
             android:layout_width="match_parent"
@@ -95,6 +131,7 @@
             <Button
                 android:id="@+id/about_check_update"
                 style="@style/SonicRoute.BackendButton"
+                android:drawableStart="@drawable/ic_update"
                 android:drawableEnd="@drawable/ic_next"
                 android:saveEnabled="false"
                 android:text="@string/about_check_update" />
@@ -113,7 +150,7 @@
         <TextView
             android:id="@+id/about_update_status"
             style="@style/SonicRoute.Body"
-            android:layout_marginHorizontal="10dp"
+            android:layout_marginHorizontal="12dp"
             android:layout_marginBottom="4dp"
             android:accessibilityLiveRegion="polite"
             android:visibility="gone" />
@@ -121,26 +158,46 @@
         <Button
             android:id="@+id/about_view_update"
             style="@style/SonicRoute.ActionButton"
+            android:layout_marginStart="12dp"
+            android:layout_marginBottom="4dp"
             android:text="@string/about_view_update"
             android:visibility="gone" />
+
+        <View style="@style/SonicRoute.Divider" />
 
         <Button
             android:id="@+id/about_github"
             style="@style/SonicRoute.BackendButton"
+            android:drawableStart="@drawable/ic_code"
             android:drawableEnd="@drawable/ic_next"
             android:saveEnabled="false"
             android:text="@string/about_github" />
 
+        <View style="@style/SonicRoute.Divider" />
+
+        <Button
+            android:id="@+id/about_support"
+            style="@style/SonicRoute.BackendButton"
+            android:drawableStart="@drawable/ic_support"
+            android:drawableEnd="@drawable/ic_next"
+            android:saveEnabled="false"
+            android:text="@string/about_support" />
+
+        <View style="@style/SonicRoute.Divider" />
+
         <Switch
             android:id="@+id/about_compatibility_report"
             style="@style/SonicRoute.Switch"
-            android:layout_marginHorizontal="10dp"
+            android:layout_marginHorizontal="12dp"
             android:saveEnabled="false"
             android:text="@string/about_compatibility_report" />
+
+        <View style="@style/SonicRoute.Divider" />
 
         <Button
             android:id="@+id/about_export_compatibility"
             style="@style/SonicRoute.BackendButton"
+            android:drawableStart="@drawable/ic_export"
             android:drawableEnd="@drawable/ic_next"
             android:text="@string/about_export_compatibility" />
     </LinearLayout>

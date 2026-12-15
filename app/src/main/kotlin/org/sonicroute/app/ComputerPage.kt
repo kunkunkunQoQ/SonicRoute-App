@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewStub
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import org.sonicroute.core.LanServicePhase
@@ -79,6 +80,12 @@ internal class ComputerPage(
         button(R.id.btn_lan_pair).setOnClickListener { pair() }
         button(R.id.pc_pair_new).setOnClickListener { pair() }
         button(R.id.pc_receiver_option).setOnClickListener { toggleReceiver() }
+        activity.findViewById<Switch>(R.id.pc_auto_connect).setOnCheckedChangeListener { _, enabled ->
+            if (runtime.autoConnectLanEnabled != enabled) {
+                if (enabled && runtime.currentSnapshot().lan.trustedPeers.isNotEmpty()) requestNotification()
+                runtime.setAutoConnectLanEnabled(enabled)
+            }
+        }
         button(R.id.pc_close_pairing).setOnClickListener { runtime.closePairingWindow() }
         button(R.id.pc_wifi_settings).setOnClickListener {
             runCatching { activity.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }.onFailure {
@@ -147,6 +154,9 @@ internal class ComputerPage(
         show(R.id.btn_lan_pair, pairAction)
         show(R.id.pc_wifi_settings, wifiAction)
         show(R.id.pc_reconnect_help, reconnectHelp)
+        activity.findViewById<Switch>(R.id.pc_auto_connect).let { sw ->
+            if (sw.isChecked != snap.autoConnectLanEnabled) sw.isChecked = snap.autoConnectLanEnabled
+        }
     }
 
     private fun pair() {

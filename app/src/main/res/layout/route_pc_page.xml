@@ -18,7 +18,7 @@
         android:id="@+id/pc_connection_summary"
         style="@style/SonicRoute.Column"
         android:background="@drawable/notice_panel"
-        android:padding="16dp">
+        android:padding="14dp">
 
         <TextView
             android:id="@+id/lan_status"
@@ -36,7 +36,7 @@
             android:id="@+id/pc_connection_actions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp">
+            android:layout_marginTop="8dp">
 
             <Button
                 android:id="@+id/btn_lan_pair"
@@ -67,6 +67,25 @@
                 android:text="@string/action_pair_close"
                 android:visibility="gone" />
         </org.sonicroute.app.ActionStrip>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="2dp"
+            android:background="@color/sonic_line"
+            android:importantForAccessibility="no" />
+
+        <Switch
+            android:id="@+id/pc_auto_connect"
+            style="@style/SonicRoute.Switch"
+            android:saveEnabled="false"
+            android:text="@string/pc_auto_connect" />
+
+        <TextView
+            android:id="@+id/pc_auto_connect_hint"
+            style="@style/SonicRoute.Body"
+            android:text="@string/pc_auto_connect_hint" />
     </LinearLayout>
 
     <LinearLayout
@@ -86,8 +105,11 @@
             android:id="@+id/share_screen_status"
             style="@style/SonicRoute.Body"
             android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="6dp"
             android:accessibilityLiveRegion="polite"
             android:visibility="gone" />
+
+        <View style="@style/SonicRoute.Divider" />
 
         <Button
             android:id="@+id/capture_playback"
@@ -100,10 +122,22 @@
             android:id="@+id/capture_playback_status"
             style="@style/SonicRoute.Body"
             android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="4dp"
             android:accessibilityLiveRegion="polite"
             android:visibility="gone" />
 
+        <Button
+            android:id="@+id/capture_playback_targets"
+            style="@style/SonicRoute.ActionButton"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="6dp"
+            android:drawableEnd="@drawable/ic_next"
+            android:text="@string/capture_scope_action"
+            android:visibility="gone" />
+
         <include layout="@layout/capture_send_volume_row" />
+
+        <View style="@style/SonicRoute.Divider" />
 
         <Button
             android:id="@+id/listen_pc_audio"
@@ -116,43 +150,61 @@
             android:id="@+id/listen_pc_audio_status"
             style="@style/SonicRoute.Body"
             android:layout_marginHorizontal="12dp"
+            android:layout_marginBottom="6dp"
             android:accessibilityLiveRegion="polite"
             android:visibility="gone" />
     </LinearLayout>
 
-    <Button
-        android:id="@+id/pc_details_toggle"
-        style="@style/SonicRoute.BackendButton"
-        android:layout_marginTop="12dp"
-        android:drawableStart="@drawable/ic_pc"
-        android:drawableEnd="@drawable/ic_next"
-        android:text="@string/pc_connection_options" />
-
     <LinearLayout
-        android:id="@+id/pc_management"
-        style="@style/SonicRoute.Column"
-        android:visibility="gone">
+        style="@style/SonicRoute.ListGroup"
+        android:layout_marginTop="10dp">
 
         <Button
-            android:id="@+id/pc_pair_new"
-            style="@style/SonicRoute.ActionButton"
-            android:drawableStart="@drawable/ic_plus"
-            android:text="@string/pc_pair_new" />
+            android:id="@+id/pc_details_toggle"
+            style="@style/SonicRoute.BackendButton"
+            android:drawableStart="@drawable/ic_pc"
+            android:drawableEnd="@drawable/ic_next"
+            android:text="@string/pc_connection_options" />
 
         <LinearLayout
-            android:id="@+id/lan_peers_container"
-            style="@style/SonicRoute.Column" />
+            android:id="@+id/pc_management"
+            style="@style/SonicRoute.Column"
+            android:paddingHorizontal="6dp"
+            android:paddingBottom="4dp"
+            android:visibility="gone">
 
-        <Button
-            android:id="@+id/pc_diagnostics_toggle"
-            style="@style/SonicRoute.BackendButton"
-            android:drawableEnd="@drawable/ic_next"
-            android:text="@string/pc_details" />
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginHorizontal="4dp"
+                android:layout_marginBottom="6dp"
+                android:background="@color/sonic_line"
+                android:importantForAccessibility="no" />
 
-        <TextView
-            android:id="@+id/pc_details"
-            style="@style/SonicRoute.Body"
-            android:textIsSelectable="true"
-            android:visibility="gone" />
+            <Button
+                android:id="@+id/pc_pair_new"
+                style="@style/SonicRoute.ActionButton"
+                android:layout_marginStart="6dp"
+                android:drawableStart="@drawable/ic_plus"
+                android:text="@string/pc_pair_new" />
+
+            <LinearLayout
+                android:id="@+id/lan_peers_container"
+                style="@style/SonicRoute.Column" />
+
+            <Button
+                android:id="@+id/pc_diagnostics_toggle"
+                style="@style/SonicRoute.BackendButton"
+                android:drawableEnd="@drawable/ic_next"
+                android:text="@string/pc_details" />
+
+            <TextView
+                android:id="@+id/pc_details"
+                style="@style/SonicRoute.Body"
+                android:layout_marginHorizontal="10dp"
+                android:layout_marginBottom="6dp"
+                android:textIsSelectable="true"
+                android:visibility="gone" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

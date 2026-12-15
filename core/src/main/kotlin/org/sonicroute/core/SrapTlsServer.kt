@@ -150,6 +150,10 @@ class SrapTlsServer(
         for (conn in activeConnections) conn.mediaChanged()
     }
 
+    fun notifyCaptureTargetsChanged(sessionId: String, selection: CaptureTargetSelection) {
+        activeConnections.firstOrNull { it.sessionId == sessionId }?.notifyCaptureTargetsChanged(selection)
+    }
+
     fun revokePeer(fingerprintSha256: String): Boolean {
         val removed = peers.removePeer(fingerprintSha256)
         pairingWindow.clearReceiptForPeer(fingerprintSha256)

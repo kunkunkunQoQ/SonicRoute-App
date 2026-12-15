@@ -6,7 +6,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 internal class PageColumn(context: Context, attrs: AttributeSet) : LinearLayout(context, attrs) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -51,3 +53,16 @@ internal class ActionStrip(context: Context, attrs: AttributeSet? = null) : View
 }
 
 internal fun Context.rowButton(style: Int = R.style.SonicRoute_BackendButton) = Button(this, null, 0, style)
+
+internal fun SeekBar.applyPcSliderStyle() {
+    val dp = resources.displayMetrics.density
+    progressDrawable = context.getDrawable(R.drawable.slider_track)
+    thumb = context.getDrawable(R.drawable.slider_thumb)
+    thumbOffset = (10f * dp).roundToInt()
+    splitTrack = false
+    progressTintList = null
+    progressBackgroundTintList = null
+    thumbTintList = null
+    val padH = (10f * dp).roundToInt()
+    setPadding(padH, paddingTop, padH, paddingBottom)
+}

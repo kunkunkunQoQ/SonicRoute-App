@@ -438,19 +438,10 @@ class LanInteropRunner : Instrumentation() {
                 }
                 if (now && captureRequested && fallbackGrant == null) {
                     val capture = ui { runtime.currentSnapshot().playbackSharing }
-                    if (capture?.peer == pin && capture.needsAudioScope) {
-                        stage = "explicit-audio-scope"
-                        if (!scopeNotice) { scopeNotice = true; status("capture", "scope_waiting_for_app_ui") }
-                        val resumed = pages.current
-                        if (resumed != null && uiAutomation.rootInActiveWindow?.packageName == targetContext.packageName) {
-                            CaptureDialogInterop(this).chooseApprovedSource(resumed, runtime, pin, captureSource, capture.grantId, run)
-                            fallbackGrant = capture.grantId
-                            status("capture", "explicit_fixture_app_selected")
-                        }
-                    } else if (capture?.peer == pin && capture.ready) {
+                    if (capture?.peer == pin && capture.ready) {
                         if (capture.app != captureSource) {
-                            ui { if (runtime.currentSnapshot().playbackSharing?.grantId == capture.grantId) runtime.stopSharingPlayback() }
-                            error("projection_selected_other_source")
+                            val switched = ui { runtime.updatePlaybackTargets(org.sonicroute.core.CaptureTargetSelection.apps(listOf(captureSource))) }
+                            check(switched) { "projection_target_switch_failed" }
                         }
                         fallbackGrant = capture.grantId
                         status("capture", "verified_fixture_app_selected")

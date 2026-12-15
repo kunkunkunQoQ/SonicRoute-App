@@ -1,0 +1,53 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false">
+        <layer-list>
+            <item>
+                <shape android:shape="oval">
+                    <size android:width="20dp" android:height="20dp" />
+                    <solid android:color="@color/sonic_surface" />
+                    <stroke android:width="1dp" android:color="@color/sonic_line" />
+                </shape>
+            </item>
+            <item android:gravity="center">
+                <shape android:shape="oval">
+                    <size android:width="12dp" android:height="12dp" />
+                    <solid android:color="@color/sonic_disabled" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+    <item android:state_pressed="true">
+        <layer-list>
+            <item>
+                <shape android:shape="oval">
+                    <size android:width="20dp" android:height="20dp" />
+                    <solid android:color="@color/sonic_surface" />
+                    <stroke android:width="1.5dp" android:color="?attr/sonicAccentColor" />
+                </shape>
+            </item>
+            <item android:gravity="center">
+                <shape android:shape="oval">
+                    <size android:width="13dp" android:height="13dp" />
+                    <solid android:color="?attr/sonicAccentColor" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+    <item>
+        <layer-list>
+            <item>
+                <shape android:shape="oval">
+                    <size android:width="20dp" android:height="20dp" />
+                    <solid android:color="@color/sonic_surface" />
+                    <stroke android:width="1dp" android:color="@color/sonic_line" />
+                </shape>
+            </item>
+            <item android:gravity="center">
+                <shape android:shape="oval">
+                    <size android:width="12dp" android:height="12dp" />
+                    <solid android:color="?attr/sonicAccentColor" />
+                </shape>
+            </item>
+        </layer-list>
+    </item>
+</selector>

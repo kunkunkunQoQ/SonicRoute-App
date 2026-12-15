@@ -39,20 +39,21 @@ Windows 与已配对手机建立双向认证连接后，通过 `audio.listen.off
 
 系统音量沿用 SRAP 的 `volume.device`。设备声明 `limits.indexWrite="1"` 时，`volume.set {scope:"system_media",streamIndex:N}` 可写真实系统档位，成功回应带有平台重新读取的 `streamIndex/minIndex/maxIndex/percent`。`percent` 与 `streamIndex` 必须且只能提供一个，未扩展的对端继续使用百分比。可选 `isMuted` 表示系统对 STREAM_MUSIC 的实际静音状态。
 
-用户在手机端发起声音共享，选定已连接的电脑，并同意当次录音和系统投影授权。Android 14 及以上由 Android 显示共享选择器。普通应用取得的 MediaProjection 公共回调提供内容尺寸、可见性及停止事件，不能据此识别所选应用的包名或 UID。SonicRoute 识别到明确的单应用或整机范围后才公布相应能力。如果当前系统和权限不能核实范围，手机会要求用户明确选择声音来源。在该状态下，电脑看不到可启动的声音能力。Android 10 至 13 的系统投影仅提供整个显示屏。[Android 画面共享](https://developer.android.com/media/grow/media-projection) · [MediaProjection.Callback](https://developer.android.com/reference/android/media/projection/MediaProjection.Callback)
+用户在手机端或电脑端发起声音共享（或复用同一受信会话中已有效的投影授权）。Android 14 及以上通过 `MediaProjectionConfig.createConfigForDefaultDisplay()` 请求投影授权（API 29–33 及不支持该配置的 ROM 自动降级到默认 `createScreenCaptureIntent()`），跳过系统投送范围选择器，仅保留系统强制的授权确认（及尚未授予时的 `RECORD_AUDIO` 权限）。纯音频共享不创建 `VirtualDisplay` 或画面采集链路。授权统一由 `SharedProjectionSession` 绑定当前 `(session, peer)` 管理：在授权有效且系统允许时，投屏、全部音频与指定应用音频之间可并行或无缝切换，无需重复弹窗授权；授权随显式停止、系统 `onStop()`、断线、撤销对端或无活动 60 秒空闲窗结束而释放。[Android 画面共享](https://developer.android.com/media/grow/media-projection) · [MediaProjection.Callback](https://developer.android.com/reference/android/media/projection/MediaProjection.Callback)
 
-| 手机已确认的声音来源 | 绑定会话获得的能力和作用域 | `audio.capture.start` 的来源字段 |
+| 声音来源模式 | 绑定会话公布的能力与限制 | `audio.capture.start` 来源字段 |
 | --- | --- | --- |
-| 单个可核验的应用 | `audio.capture.app`，`other_app:<package>` | `appKey` 为确切包名 |
-| 所有允许录制的媒体声音 | `audio.capture.device`，`device_media` | `scope` 为 `device_media` |
-| 范围未知、已取消或授权已撤回 | 两项均不可用 | 启动请求失败 |
+| 整机媒体或动态指定应用（1–32 个） | `audio.capture.device`（`scope=device_media`，`limits.targets=dynamic_multi_v1`，`limits.reusable=1`）；`audio.capture.app` 保持 `needs_authorization` 以兼容旧版 Windows `v2.02` | `scope:"device_media"`、`appKey:"<pkg>"` 或 `appKeys:["<pkg>",...]`（三选一） |
+| 历史单包授权兼容路径 | `audio.capture.app`（`other_app:<package>`） | `appKey` 为确切包名 |
+| 未授权、已取消或授权已撤回 | 两项均不可用 | 启动请求失败 |
 
-逐包授权保存包名、唯一 UID、签名和更新时间，打开录音前复核，用 `addMatchingUid` 限定来源。整机媒体授权排除 SonicRoute 自身 UID。两条路径都受同一 Android 用户、音轨用途及来源应用捕获策略限制，手机继续播放。受保护的来源可能只产生静音数据。Windows 的本地输出选择、音量与电平属于接收端。[Android 播放捕获](https://developer.android.com/media/platform/av-capture)
+指定应用音频通过 `AudioPlaybackCaptureConfiguration.Builder.addMatchingUid()` 实现（支持 1–32 个同用户、非自身、非 Shell 的已安装应用，每次打开与切换均重新校验包名、UID 与签名）；整机媒体模式排除 SonicRoute 自身与 Shell UID（遵循 Android API 不混用 `addMatchingUid` 与 `excludeUid` 的约束）。运行中可通过电脑端动态切换、添加或移除目标应用，手机端原地原子热切换 `AudioRecord`，保持流号、PCM 包序号、采样帧位置及发送音量连续，不中断 SRAP 音频流；如目标应用被卸载，动态收窄列表并在清空时干净停止。两条路径都受同一 Android 用户、音轨用途及来源应用捕获策略限制，手机继续播放，受保护来源可能只产生静音数据。[Android 播放捕获](https://developer.android.com/media/platform/av-capture)
 
-本次授权的声音来源确定后，手机「电脑」页显示「发送音量」。每次新授权从 100% 开始。滑块在 0–100% 内调节手机送出的双声道 PCM，0% 输出静音。手机在媒体包成功写入连接后确认显示值。结束共享后该设置随授权释放，旧操作无法更改下一次共享。源应用、手机系统和电脑的播放音量各自保留。SRAP 数据包格式与已有接收端兼容。
+授权生效后，手机「电脑」页显示「发送音量」以及可选的运行时目标调整入口（不在授权后强制弹窗）。发送音量每次新授权从 100% 开始，在 0–100% 内调节手机送出的双声道 PCM，0% 输出静音，并随授权释放重置。源应用、手机系统和电脑的播放音量各自保留。SRAP 数据包格式与已有接收端兼容。
 
-手机将一项授权绑定到选定电脑的公钥和当前 mTLS 会话。其他电脑及同一电脑的新连接均需本机重新授权。可用项带 `limits.pcm=s16le-48000-stereo-v1`、`limits.mode=playback_capture` 和随授权更换的 `limits.grant`。手机主动请求 Windows 接收时还带 `limits.autoplay=pc_output_v1`。Windows 只为带有效授权代号的这次请求自动启动一次。缺少该标记的已授权源继续支持手动打开。新电脑仍可接收旧手机明确授权的应用声音。只支持逐包能力的旧电脑可使用新手机的逐包授权，遇到仅整机授权时没有可启动的逐包来源。电脑收到两项同时可用的矛盾声明时拒绝启动。[声音授权黄金样本](protocol-fixtures/srap-capture-v1.txt)
+手机将投影与录音授权严格绑定到选定电脑的公钥和当前 mTLS 会话，其他电脑及同一电脑的新连接均需重新授权。可用项带 `limits.pcm=s16le-48000-stereo-v1`、`limits.mode=playback_capture`、`limits.grant=<id>`、`limits.targets=dynamic_multi_v1`、`limits.reusable=1`；手机主动发起时另带 `limits.autoplay=pc_output_v1`。`sharing.prompt` 另声明 `limits.targets=1`，允许电脑端通过 `sharing.request {kind:"audio", mode?:"device_media"|"apps", appKeys?:[...]}` 直接携带初始采集目标（拒绝原始 `uid` 参数）；若当前会话已有可复用投影且具备录音权限，手机零弹窗直接就绪。[声音授权黄金样本](protocol-fixtures/srap-capture-v1.txt)
 
-* 两种启动请求均要求 `encoding=s16le-48000-stereo-v1` 和 `keepPhoneAudio=true`，并且只能带表中对应的一项来源字段。手机创建并启动 AudioRecord 后回复 `{streamId,encoding,credit:4}`，流号采用 Android 分配的偶数。
-* Windows 建立对应 DATA 接收器后发送 `audio.capture.credit {streamId,consumedPackets:0}` 开始取音。每个数据包复用同一 PCM 固定向量。每个方向的序号和帧位置独立从零开始。Windows 回报已经写入本机 PCM 源的累计包数，手机回复两字段的实值。DATA 与额度回复可交错，序号严格递增，待消费数据最多四包。
-* 授权后 90 秒内等待接收方启动，已开流后八秒没有消费进展时中止。Windows 使用 `stream.stop` 或 `cancel{streamId}`，手机撤回发送 `stream.canceled`。断开连接、撤销投影或结束共享会释放 AudioRecord、投影和对应的前台服务类型。[Android 投影生命周期](https://developer.android.com/media/grow/media-projection)
+* `audio.capture.start` 要求 `encoding=s16le-48000-stereo-v1` 和 `keepPhoneAudio=true`，来源字段仅允许 `scope:"device_media"`、`appKey` 或 `appKeys` 之一。手机创建并启动 `AudioRecord` 后回复 `{streamId,encoding,credit:4}`，流号采用 Android 分配的偶数。
+* 动态目标控制：`audio.capture.targets.get {}` 返回 `{mode:"device_media"|"apps", appKeys:[...], streamId?}`；`audio.capture.targets.set {mode, action?:"replace"|"add"|"remove", appKeys?:[...]}` 在授权有效期内热更新目标并返回实值；手机端变更或卸载剔除目标时推送事件 `audio.capture.targets.changed {mode, appKeys, streamId?}`。
+* Windows 建立对应 DATA 接收器后发送 `audio.capture.credit {streamId,consumedPackets:0}` 开始取音。每个数据包复用同一 PCM 固定向量，序号严格递增，待消费数据最多四包。
+* 授权后 90 秒内等待接收方启动，已开流后 8 秒没有消费进展时中止。Windows 使用 `stream.stop` 或 `cancel{streamId}`，手机撤回发送 `stream.canceled`。断开连接、撤销投影、失去录音权限或结束共享会释放 `AudioRecord`、投影和对应的前台服务类型。[Android 投影生命周期](https://developer.android.com/media/grow/media-projection)

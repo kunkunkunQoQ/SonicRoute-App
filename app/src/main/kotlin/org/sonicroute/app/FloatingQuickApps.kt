@@ -702,7 +702,7 @@ internal class FloatingQuickApps(
 
         private fun compactActionButton() = context.rowButton(R.style.SonicRoute_ActionButton).apply {
             textSize = 12f
-            val h = context.floatingDp(36)
+            val h = context.floatingDp(38)
             minHeight = h
             minimumHeight = h
             minWidth = 0

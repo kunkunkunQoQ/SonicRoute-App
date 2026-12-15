@@ -3,6 +3,8 @@
     <string name="about_check_update">Buscar actualizaciones</string>
     <string name="about_checking_update">Buscando actualizaciones…</string>
     <string name="about_github">GitHub</string>
+    <string name="about_support">Apoyar</string>
+    <string name="about_support_platform">Afdian</string>
     <string name="about_link_unavailable">No hay ninguna aplicación disponible para abrir este enlace.</string>
     <string name="about_update_apk">Paquete APK: %1$s</string>
     <string name="about_update_available_inline">Actualización disponible · v%1$s</string>
@@ -23,9 +25,15 @@
     <string name="about_view_update">Ver detalles de la actualización</string>
     <string name="accent_blue">Azul océano</string>
     <string name="accent_clay">Terracota</string>
+    <string name="accent_cyan">Cian</string>
     <string name="accent_teal">Verde azulado</string>
     <string name="accent_violet">Violeta</string>
     <string name="access_method">Método de permisos</string>
+    <string name="access_method_app_hint">Conexión PC por app sin elevar permisos</string>
+    <string name="settings_boot_start">Iniciar al encender</string>
+    <string name="settings_boot_start_hint">Inicia automáticamente los servicios necesarios tras el arranque (conexión automática al PC o botón flotante). Algunos sistemas requieren permitir el inicio automático.</string>
+    <string name="pc_auto_connect">Conectar automáticamente al PC</string>
+    <string name="pc_auto_connect_hint">Activa automáticamente la recepción de PC al abrir la app o al encender para reconectar equipos emparejados.</string>
     <string name="action_bt_settings">Ajustes de Bluetooth</string>
     <string name="action_grant_bt">Permitir dispositivos cercanos</string>
     <string name="action_lan_start">Iniciar receptor</string>

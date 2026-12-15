@@ -2,12 +2,14 @@ package org.sonicroute.platform
 
 import android.os.Handler
 import android.os.SystemClock
+import org.sonicroute.core.CaptureTargetSelection
 import org.sonicroute.core.OperationResult
 import org.sonicroute.core.ProtocolError
 import java.util.UUID
 
 class LocalSharingRequest internal constructor(
     val session: String, val peer: String, val kind: String, val name: String,
+    val targets: CaptureTargetSelection? = null,
     val localId: String = UUID.randomUUID().toString()
 )
 
@@ -28,7 +30,14 @@ internal class LocalSharingRequests(private val main: Handler, private val chang
 
     // The handle rolls back only this call's new wire ID if the worker lost its deadline.
     // A retry of an already admitted ID owns no rollback; it must not withdraw the original.
-    fun offer(session: String, peer: String, kind: String, name: String, wireId: String): OperationResult<AutoCloseable> {
+    fun offer(
+        session: String,
+        peer: String,
+        kind: String,
+        name: String,
+        wireId: String,
+        targets: CaptureTargetSelection? = null
+    ): OperationResult<AutoCloseable> {
         val now = SystemClock.elapsedRealtime()
         expireDue()
         retired.entries.removeAll { now >= it.value }
@@ -40,12 +49,22 @@ internal class LocalSharingRequests(private val main: Handler, private val chang
         if (equivalent != null) {
             if (equivalent.wireIds.size >= MAX_WIRE_IDS) return OperationResult.Failure(ProtocolError.BUSY)
             equivalent.wireIds += wireId
+            if (targets != null && reviewing != equivalent.request.localId && equivalent.request.targets != targets) {
+                val updatedRequest = LocalSharingRequest(session, peer, kind, name, targets, equivalent.request.localId)
+                val idx = entries.indexOf(equivalent)
+                if (idx >= 0) {
+                    val replacement = Entry(updatedRequest, equivalent.expires).apply { wireIds.addAll(equivalent.wireIds) }
+                    entries[idx] = replacement
+                    updated()
+                    return OperationResult.Done(AutoCloseable { withdraw(replacement, wireId) })
+                }
+            }
             return OperationResult.Done(AutoCloseable { withdraw(equivalent, wireId) })
         }
         lastPrompts.entries.removeAll { now - it.value >= 4_000L }
         val source = peer to kind
         if (entries.size >= MAX_PENDING || source in lastPrompts) return OperationResult.Failure(ProtocolError.BUSY)
-        val entry = Entry(LocalSharingRequest(session, peer, kind, name), now + DEADLINE_MS).apply { wireIds += wireId }
+        val entry = Entry(LocalSharingRequest(session, peer, kind, name, targets), now + DEADLINE_MS).apply { wireIds += wireId }
         entries += entry
         lastPrompts[source] = now
         updated()

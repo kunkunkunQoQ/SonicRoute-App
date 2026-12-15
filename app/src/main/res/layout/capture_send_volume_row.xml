@@ -7,8 +7,11 @@
             android:layout_width="0dp" android:layout_weight="1" android:labelFor="@id/capture_volume_slider"
             android:text="@string/capture_send_volume" />
         <TextView android:id="@+id/capture_volume_value" style="@style/SonicRoute.Body"
-            android:layout_width="wrap_content" android:layout_marginStart="8dp" />
+            android:layout_width="wrap_content" android:layout_marginStart="8dp"
+            android:fontFeatureSettings="tnum" android:fontFamily="sans-serif-medium"
+            android:textColor="?attr/sonicAccentColor" />
     </LinearLayout>
-    <SeekBar android:id="@+id/capture_volume_slider" android:layout_width="match_parent"
-        android:layout_height="@dimen/touch_min_height" android:max="100" android:saveEnabled="false" />
+    <SeekBar android:id="@+id/capture_volume_slider" style="@style/SonicRoute.Slider"
+        android:layout_width="match_parent" android:layout_height="@dimen/touch_min_height"
+        android:max="100" android:saveEnabled="false" />
 </LinearLayout>

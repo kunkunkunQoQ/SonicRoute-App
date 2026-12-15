@@ -3,6 +3,8 @@
     <string name="about_check_update">Nach Updates suchen</string>
     <string name="about_checking_update">Suche nach Updates…</string>
     <string name="about_github">GitHub</string>
+    <string name="about_support">Unterstützen</string>
+    <string name="about_support_platform">Afdian</string>
     <string name="about_link_unavailable">Keine App zum Öffnen dieses Links verfügbar.</string>
     <string name="about_update_apk">APK-Paket: %1$s</string>
     <string name="about_update_available_inline">Update verfügbar · v%1$s</string>
@@ -23,9 +25,15 @@
     <string name="about_view_update">Update-Details ansehen</string>
     <string name="accent_blue">Ozeanblau</string>
     <string name="accent_clay">Terrakotta</string>
+    <string name="accent_cyan">Cyan</string>
     <string name="accent_teal">Blaugrün</string>
     <string name="accent_violet">Violett</string>
     <string name="access_method">Berechtigungsmethode</string>
+    <string name="access_method_app_hint">App-PC-Verbindung ohne erhöhte Rechte</string>
+    <string name="settings_boot_start">Beim Systemstart starten</string>
+    <string name="settings_boot_start_hint">Startet benötigte Dienste nach dem Hochfahren automatisch (z. B. PC-Autoverbindung oder schwebende Schaltfläche). Manche Systeme erfordern eine zusätzliche Autostart-Freigabe.</string>
+    <string name="pc_auto_connect">Automatisch mit PC verbinden</string>
+    <string name="pc_auto_connect_hint">Aktiviert den PC-Empfänger beim App- oder Systemstart automatisch für bereits gekoppelte Computer.</string>
     <string name="action_bt_settings">Bluetooth-Einstellungen</string>
     <string name="action_grant_bt">Geräte in der Nähe zulassen</string>
     <string name="action_lan_start">Empfänger starten</string>

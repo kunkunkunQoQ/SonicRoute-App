@@ -1,6 +1,14 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     style="@style/SonicRoute.Column"
-    android:paddingHorizontal="10dp">
+    android:paddingHorizontal="12dp"
+    android:paddingBottom="6dp">
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginBottom="4dp"
+        android:background="@color/sonic_line"
+        android:importantForAccessibility="no" />
 
     <Switch
         android:id="@+id/floating_ball_enabled"
@@ -21,6 +29,7 @@
         android:labelFor="@id/floating_ball_size" />
     <SeekBar
         android:id="@+id/floating_ball_size"
+        style="@style/SonicRoute.Slider"
         android:layout_width="match_parent"
         android:layout_height="@dimen/touch_min_height"
         android:saveEnabled="false" />
@@ -31,9 +40,17 @@
         android:labelFor="@id/floating_ball_opacity" />
     <SeekBar
         android:id="@+id/floating_ball_opacity"
+        style="@style/SonicRoute.Slider"
         android:layout_width="match_parent"
         android:layout_height="@dimen/touch_min_height"
         android:saveEnabled="false" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginVertical="2dp"
+        android:background="@color/sonic_line"
+        android:importantForAccessibility="no" />
 
     <Switch
         android:id="@+id/floating_ball_snap"
@@ -62,5 +79,6 @@
     <Button
         android:id="@+id/floating_ball_reset_position"
         style="@style/SonicRoute.ActionButton"
+        android:layout_marginTop="4dp"
         android:text="@string/floating_ball_reset_position" />
 </LinearLayout>

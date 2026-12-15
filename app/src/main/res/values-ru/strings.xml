@@ -3,6 +3,8 @@
     <string name="about_check_update">Проверить обновления</string>
     <string name="about_checking_update">Проверка обновлений…</string>
     <string name="about_github">GitHub</string>
+    <string name="about_support">Поддержать</string>
+    <string name="about_support_platform">Afdian</string>
     <string name="about_link_unavailable">Нет приложения для открытия этой ссылки.</string>
     <string name="about_update_apk">Пакет APK: %1$s</string>
     <string name="about_update_available_inline">Доступно обновление · v%1$s</string>
@@ -23,9 +25,15 @@
     <string name="about_view_update">Подробнее об обновлении</string>
     <string name="accent_blue">Океанский синий</string>
     <string name="accent_clay">Терракотовый</string>
+    <string name="accent_cyan">Голубой</string>
     <string name="accent_teal">Бирюзовый</string>
     <string name="accent_violet">Фиолетовый</string>
     <string name="access_method">Способ доступа</string>
+    <string name="access_method_app_hint">Связь с ПК через App без повышения прав</string>
+    <string name="settings_boot_start">Автозапуск при загрузке</string>
+    <string name="settings_boot_start_hint">Автоматически запускать нужные службы после загрузки устройства (автоподключение к ПК или плавающую кнопку). В некоторых прошивках также нужно разрешить автозапуск в настройках системы.</string>
+    <string name="pc_auto_connect">Автоподключение к ПК</string>
+    <string name="pc_auto_connect_hint">Автоматически включать приём подключений при открытии приложения или загрузке устройства для сопряжённых ПК.</string>
     <string name="action_bt_settings">Настройки Bluetooth</string>
     <string name="action_grant_bt">Разрешить устройства поблизости</string>
     <string name="action_lan_start">Запустить приёмник</string>

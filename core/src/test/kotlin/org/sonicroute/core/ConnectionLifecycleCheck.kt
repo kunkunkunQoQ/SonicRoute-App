@@ -8,6 +8,7 @@ fun main() {
     checkExplicitStopForbidsAutoRestore()
     checkProcessReclaimSafeDegradation()
     checkLocalOutputForegroundService()
+    checkAutoConnectAndBootPolicies()
     println("PASS ConnectionLifecycle 4-layer separation & power-gating checks")
 }
 
@@ -52,6 +53,22 @@ private fun checkLocalOutputForegroundService() {
     val newId = tickets.publish(listOf(next)).getValue(next)
     check(tickets.take(oldId, listOf(next), true, false) == null)
     check(tickets.take(newId, listOf(next), true, false) == next && tickets.take(newId, listOf(next), true, false) == null)
+}
+
+private fun checkAutoConnectAndBootPolicies() {
+    // Auto-connect is strictly opt-in, requires at least one paired PC, and respects manual stops.
+    check(!AutoConnectPolicy.shouldAutoStartLan(autoConnectEnabled = false, lanEnabled = false, hasTrustedPeers = true, manuallyStoppedInSession = false))
+    check(!AutoConnectPolicy.shouldAutoStartLan(autoConnectEnabled = true, lanEnabled = false, hasTrustedPeers = false, manuallyStoppedInSession = false))
+    check(!AutoConnectPolicy.shouldAutoStartLan(autoConnectEnabled = true, lanEnabled = true, hasTrustedPeers = true, manuallyStoppedInSession = false))
+    check(!AutoConnectPolicy.shouldAutoStartLan(autoConnectEnabled = true, lanEnabled = false, hasTrustedPeers = true, manuallyStoppedInSession = true))
+    check(AutoConnectPolicy.shouldAutoStartLan(autoConnectEnabled = true, lanEnabled = false, hasTrustedPeers = true, manuallyStoppedInSession = false))
+
+    // Boot auto-start runs only when enabled and at least one service (auto-connect w/ paired PC or floating ball) is wanted.
+    check(!AutoConnectPolicy.shouldStartOnBoot(bootStartEnabled = false, autoConnectEnabled = true, hasTrustedPeers = true, wantsStandaloneWindow = true))
+    check(!AutoConnectPolicy.shouldStartOnBoot(bootStartEnabled = true, autoConnectEnabled = false, hasTrustedPeers = true, wantsStandaloneWindow = false))
+    check(!AutoConnectPolicy.shouldStartOnBoot(bootStartEnabled = true, autoConnectEnabled = true, hasTrustedPeers = false, wantsStandaloneWindow = false))
+    check(AutoConnectPolicy.shouldStartOnBoot(bootStartEnabled = true, autoConnectEnabled = true, hasTrustedPeers = true, wantsStandaloneWindow = false))
+    check(AutoConnectPolicy.shouldStartOnBoot(bootStartEnabled = true, autoConnectEnabled = false, hasTrustedPeers = false, wantsStandaloneWindow = true))
 }
 
 private fun checkDefaultOffAndZeroIdleResources() {
