@@ -1,6 +1,6 @@
 # 手机画面共享
 
-手机在「电脑」页或悬浮面板点投屏，或由电脑端直接发起投屏请求。只有一台在线电脑时直接打开 Android 系统授权确认框，多台时先指定接收电脑。Android 14 及以上使用 `MediaProjectionConfig.createConfigForDefaultDisplay()` 默认投送整个默认屏幕，跳过系统投送范围选择器，仅保留系统强制授权确认（API 29–33 或不支持该配置的 OEM ROM 自动降级为标准 `createScreenCaptureIntent()`）。授权绑定所选电脑当前的 mTLS 会话，投屏仅申请投影授权，不再额外弹窗索要录音权限。新版 Windows Full 自动打开既有 Native 视频窗口，也可在设备行或快捷入口发起同一个流程。系统保护的窗口遵循 Android 录制策略。[Android 画面共享](https://developer.android.com/media/grow/media-projection)
+手机在「电脑」页或悬浮面板点投屏，或由电脑端直接发起投屏请求。只有一台在线电脑时直接打开 Android 系统授权确认框，多台时先指定接收电脑。Android 14 及以上使用 `MediaProjectionConfig.createConfigForDefaultDisplay()` 默认投送整个默认屏幕，跳过系统投送范围选择器，仅保留系统强制授权确认（API 29–33 或不支持该配置的 OEM ROM 自动降级为标准 `createScreenCaptureIntent()`）。授权绑定所选电脑当前的 mTLS 会话，投屏仅申请投影授权，不再额外弹窗索要录音权限。Windows 2.10 Full 及后续版本自动打开既有 Native 视频窗口，也可在设备行或快捷入口发起同一个流程；Windows v2.02 正式版仍兼容常规投屏。系统保护的窗口遵循 Android 录制策略。[Android 画面共享](https://developer.android.com/media/grow/media-projection)
 
 手机在同意后由统一的 `SharedProjectionSession` 启用 `mediaProjection` 前台服务。投屏与声音共享共享同一底层投影会话：在授权有效且系统允许的情况下，两者可并行运行或在投屏、全部音频、指定应用音频之间切换而无需重复系统授权。`VirtualDisplay` 仅在真正启动画面编码时按需创建（纯音频共享绝不创建 `VirtualDisplay`）；由于 Android 14+ 禁止对同一 `MediaProjection` 多次调用 `createVirtualDisplay()`，停止投屏但投影仍需复用（例如音频仍在共享或处于 60 秒空闲复用窗内）时，会解绑编码器 `Surface` 并停泊既有 `VirtualDisplay`，再次开启投屏时直接 `resize` + `setSurface` 复用；若个别 ROM 拒绝复用，则自动标记降级并回退到重新授权。未打开查看器或双端均停止后 60 秒内自动释放投影；系统 `onStop()` 撤销、手机端显式停止、LAN 停用、对端撤销或会话结束时立即彻底释放。重新连接需要新的系统授权。Windows 在首帧实际呈现后显示窗口；20 秒仍未呈现则结束本次打开。
 

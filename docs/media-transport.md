@@ -47,6 +47,8 @@ Windows 与已配对手机建立双向认证连接后，通过 `audio.listen.off
 | 历史单包授权兼容路径 | `audio.capture.app`（`other_app:<package>`） | `appKey` 为确切包名 |
 | 未授权、已取消或授权已撤回 | 两项均不可用 | 启动请求失败 |
 
+Windows 2.10 Full 起支持由电脑端动态切换、添加或移出多应用采集目标，并在 `sharing.request` 中携带目标模式或应用列表；Windows v2.02 正式版继续使用 `audio.capture.app` / `audio.capture.device` 的常规兼容共享路径。
+
 指定应用音频通过 `AudioPlaybackCaptureConfiguration.Builder.addMatchingUid()` 实现（支持 1–32 个同用户、非自身、非 Shell 的已安装应用，每次打开与切换均重新校验包名、UID 与签名）；整机媒体模式排除 SonicRoute 自身与 Shell UID（遵循 Android API 不混用 `addMatchingUid` 与 `excludeUid` 的约束）。运行中可通过电脑端动态切换、添加或移除目标应用，手机端原地原子热切换 `AudioRecord`，保持流号、PCM 包序号、采样帧位置及发送音量连续，不中断 SRAP 音频流；如目标应用被卸载，动态收窄列表并在清空时干净停止。两条路径都受同一 Android 用户、音轨用途及来源应用捕获策略限制，手机继续播放，受保护来源可能只产生静音数据。[Android 播放捕获](https://developer.android.com/media/platform/av-capture)
 
 授权生效后，手机「电脑」页显示「发送音量」以及可选的运行时目标调整入口（不在授权后强制弹窗）。发送音量每次新授权从 100% 开始，在 0–100% 内调节手机送出的双声道 PCM，0% 输出静音，并随授权释放重置。源应用、手机系统和电脑的播放音量各自保留。SRAP 数据包格式与已有接收端兼容。
