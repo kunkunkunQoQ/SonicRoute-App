@@ -1,6 +1,6 @@
 # Windows Android 源码审查与对应关系
 
-> 历史审查，记录当时基线和计划。当前版本的功能及验证范围见[双端交接](verified-handoff-20261128.md)。
+> 历史审查，记录 2026-11-28 当时基线和计划。当前版本行为与协议规范见 [../README.md](../README.md) 与 [protocol.md](protocol.md)（本地开发交接见 `HANDOFF.md`）。
 
 审查基线为 Windows Native AOT Full，HEAD `31c2ef4f676ba6c8912673319c62a1dcf99167e5`。Windows 工作树另有本地 UI 修改，审查时以实际所见入口为准。下文的源码链接指向桌面仓库 审查基线提交中的对应文件。WPF 1.36 仅用作旧界面与配置兼容参考。源码显示当前已进入 2.00 后续开发，容器入口文档的 1.37 是较早记录。
 

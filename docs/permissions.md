@@ -1,13 +1,13 @@
 # Android 权限能力矩阵
 
-当前两端实现与实测设备见[双端交接记录](verified-handoff-20261128.md)。下文的阶段 0 表格保存开发初期的目标与限制。
+当前两端实现状态见 [README](../README.md) 与 [GitHub Releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases)（本地开发交接与待实测项见 `HANDOFF.md`，v1.0 早期实测存档见[2026-11-28 历史基线](verified-handoff-20261128.md)）。下文的阶段 0 表格保存开发初期的目标与限制。
 
 ## 共享声音与画面的当前权限
 
 | 动作 | 普通权限 | Shizuku Shell | Shizuku Root | 直接 Root |
 | --- | --- | --- | --- | --- |
-| 手机投屏 | 每次在 Android 系统选择框确认；Android 10–13 提供整屏 | 同普通权限 | 同普通权限 | 同普通权限 |
-| 在电脑播放手机声音 | 首次录音权限，每次 Android 投影同意。Android 14+ 未取得权威 UID 时须在手机明确声音范围 | 同普通权限 | API 36 可对本次投影只读核对系统记录的虚拟显示与目标 UID。接口、身份或系统回读不符则回到明确选择 | 使用普通权限的声音范围选择 |
+| 手机投屏 | 每次经 Android 系统授权确认；Android 14+ 默认用 `createConfigForDefaultDisplay()` 跳过范围选择器并与同一连接内声音共享复用授权，Android 10–13 自动降级提供整屏 | 同普通权限 | 同普通权限 | 同普通权限 |
+| 在电脑播放手机声音 | 首次录音权限，每次 Android 投影同意（同一连接内可与投屏复用投影授权，不创建 `VirtualDisplay`）；搭配 Windows 2.10 Full 可按整机或 1–32 个指定应用动态切换 | 同普通权限 | 同普通权限（API 36 历史只读核对路径保留） | 同普通权限 |
 | 收听电脑 | 双方配对后，在手机点播放即可。手机只向所选电脑的当前认证会话发布本次收听请求 | 同普通权限 | 同普通权限 | 同普通权限 |
 | 电脑发起投屏或手机声音 | 只能请求手机显示本地选择。锁屏、后台、未授权及断开都不会自动开放内容 | 同普通权限 | 同普通权限 | 同普通权限 |
 | 手机把一个应用切到蓝牙耳机、扬声器或有线输出 | 可给 SonicRoute 自有音轨选设备 | 需系统授予音频路由权限并回读所选应用的活动音轨 | 同左 | 同左，已确认的输出可在授权复核通过后持续播放 |
@@ -16,7 +16,7 @@
 | 附加输出的音量与静音 | 需要已确认的本地播放副本 | 播放头确认后可以调节该副本 | 同左 | 同左，沿用正在播放的副本 |
 | 发送到电脑的音量 | 确认本次声音共享范围后可在手机调节 0–100%，沿用当前投影授权 | 同普通权限 | 同普通权限 | 同普通权限 |
 
-Android 15 隔离模拟器上，官方 Shizuku Shell（UID 2000）和 Shizuku Root 都通过了双应用扬声器与 A2DP 分流验收。Android 10 的受测 Shell 缺少音频路由权限，界面会说明原因。另一次直接 Root 测试在 Android 15 上通过 Magisk 单独授权 SonicRoute。选中的应用持续从扬声器输出超过五分钟，对照音轨继续走 A2DP。实体小米的较早测试记录见[双端验收记录](verified-handoff-20261128.md)。
+Android 15 隔离模拟器上，官方 Shizuku Shell（UID 2000）和 Shizuku Root 都通过了双应用扬声器与 A2DP 分流验收。Android 10 的受测 Shell 缺少音频路由权限，界面会说明原因。另一次直接 Root 测试在 Android 15 上通过 Magisk 单独授权 SonicRoute。选中的应用持续从扬声器输出超过五分钟，对照音轨继续走 A2DP。实体小米的 v1.0 早期测试记录见[2026-11-28 历史实测存档](verified-handoff-20261128.md)。
 
 用户同意全部媒体时会排除 SonicRoute 自身 UID；单应用声音按本次安装包的 UID 和签名绑定。平台或播放器禁止捕获的内容仍受 Android 保护。Android 的系统窗口选择和按 UID 的音频过滤有各自独立的接口。[Android 播放捕获](https://developer.android.com/media/platform/av-capture) · [Android 投影](https://developer.android.com/media/grow/media-projection)
 

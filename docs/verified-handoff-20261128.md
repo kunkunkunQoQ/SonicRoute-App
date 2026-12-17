@@ -1,4 +1,6 @@
-# SonicRoute 双端交接 · 2026-11-28
+# SonicRoute 双端交接 · 2026-11-28（v1.0 历史实测存档）
+
+> **历史实测存档**：本文记录 2026-11-28（Android `v1.0` / Windows `v2.00`）阶段的真机与模拟器验证基线，不代表当前版本全部行为（例如下文中 Android 14+ 必弹系统范围选择器与手动二次选音频范围的行为，已在 Android `v1.3` 中由 `MediaProjectionConfig.createConfigForDefaultDisplay()`、统一投影复用与动态多应用采集取代）。当前版本行为见 [../README.md](../README.md)、[screen-transport.md](screen-transport.md) 与 [media-transport.md](media-transport.md)（本地开发交接见 `HANDOFF.md`）。
 
 Windows Full 在「设备 → 连接设备 → Android」同时提供附近的 SonicRoute 手机和无线调试。首次 App 配对在两端核对八位号码并确认。手机随后可直接收听电脑声音，自动重连沿用同一可信档案。设备标题提供投屏、播放手机声音，其他操作在手机工具中。Lite 保留桌面功能。
 

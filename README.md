@@ -108,7 +108,7 @@ App 投屏使用 Android 系统投影做整屏镜像（Android 14+ 跳过投送�
 | --- | --- |
 | 本机音频与权限 | [本机应用输出](docs/native-app-routing.md) · [权限与兼容性](docs/permissions.md) |
 | 电脑互联与协议 | [配对协议](docs/protocol.md) · [声音共享](docs/media-transport.md) · [屏幕共享](docs/screen-transport.md) · [Windows 互联说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md) |
-| 实测与开发 | [真机实测与限制](docs/verified-handoff-20261128.md) · [工程架构](docs/architecture.md) · [构建依赖](docs/dependencies.md) · [开发路线图](docs/roadmap.md) |
+| 实测与开发 | [工程架构](docs/architecture.md) · [构建依赖](docs/dependencies.md) · [v1.0 历史实测基线](docs/verified-handoff-20261128.md) · [立项阶段路线图（历史）](docs/roadmap.md) |
 
 反馈问题请前往 [Issues](https://github.com/kunkunkunQoQ/SonicRoute-App/issues)，附带**手机型号、Android 版本**及问题所在页面（「声音」/「电脑」）；必要时可在「设置 → 关于」导出诊断日志（`SonicRoute-Android-compatibility.txt`）。
 

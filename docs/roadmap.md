@@ -1,4 +1,6 @@
-# 分阶段开发与验收
+# 分阶段开发与验收（历史基线 · 阶段 0–6）
+
+> **历史归档说明**：本文记录 2026-11-28 独立立项初期的阶段 0–6 规划；SonicRoute Android `v1.0`–`v1.3` 均已完成发布。当前版本现状与发版说明请以 [../README.md](../README.md) 与 [GitHub Releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) 为准（本地开发交接见 `HANDOFF.md`）。
 
 每阶段开始前核对 Windows 的当前 HEAD/差异、Android 上一阶段的提交及实测缺口。完成后更新 `HANDOFF.md`，记录实际构建、设备、成功、失败与待测项。Windows 只在该阶段需要共享端口或接入功能时修改。所有阶段均以真实结果启用能力，夹具只用于证明对应边界。
 

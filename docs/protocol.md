@@ -1,8 +1,8 @@
 # SonicRoute Android 连接接口 · SRAP v1.0
 
-SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局域网连接。[黄金样本](protocol-fixtures/srap-v1.txt)覆盖正常帧及边界。[双通道协议](srap-adb-alias-stage2b.md)定义 App 与 ADB 档案绑定和启用条件。画面授权和帧格式见[屏幕共享扩展](screen-transport.md)。
+SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局域网连接。[黄金样本](protocol-fixtures/srap-v1.txt)覆盖正常帧及边界。[双通道协议](srap-adb-alias-stage2b.md)定义 App 与 ADB 档案绑定和启用条件。画面授权和帧格式见[屏幕共享扩展](screen-transport.md)。Android 1.0 / Windows 2.00 起 SRAP 不提供文件传输与剪贴板同步，这两项能力继续通过同一手机的 ADB 通道提供，见 [Windows 互联说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md)。
 
-接口变更须核对旧版本、共享设备档案、能力协商和已有 ADB 行为。双端目前的验收范围记录在[开发交接](verified-handoff-20261128.md)。
+接口变更须核对旧版本、共享设备档案、能力协商和已有 ADB 行为。当前已发布版本与功能范围见 [README](../README.md) 与 [GitHub Releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases)（本地开发交接见 `HANDOFF.md`，v1.0 早期基线存档见[2026-11-28 历史实测](verified-handoff-20261128.md)）。
 
 ## 共同的业务端口
 
