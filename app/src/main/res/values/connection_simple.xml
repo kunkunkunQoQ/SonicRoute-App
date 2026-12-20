@@ -35,4 +35,27 @@
     <string name="pc_projection_keep_alive_1m">1 minute after stop</string>
     <string name="pc_projection_standby_hint">Sharing authorization is ready for reuse during this session (not currently recording). Your PC can switch apps without prompting again.</string>
     <string name="pc_revoke_projection">Revoke sharing authorization</string>
+    <string name="remote_input_accessibility_label">SonicRoute Remote Control</string>
+    <string name="remote_input_accessibility_description">Lets trusted paired computers tap, swipe, scroll, use navigation keys, and enter text only while you are actively sharing your screen with SonicRoute.</string>
+    <string name="pc_remote_input">Allow PC to control screen</string>
+    <string name="pc_remote_input_hint">Turn this on once so trusted computers can operate your phone during active screen sharing. Uses Shizuku/Root native input when available, or Accessibility Service.</string>
+    <string name="pc_remote_input_ready_privileged">Ready · Native input (Shizuku/Root) active during screen sharing.</string>
+    <string name="pc_remote_input_ready_a11y">Ready · Accessibility control active during screen sharing.</string>
+    <string name="pc_remote_input_miui_fallback">Ready via Accessibility · Native input was blocked by MIUI/HyperOS (enable USB debugging Security settings for full keyboard/multi-touch).</string>
+    <string name="pc_remote_input_miui_needed">Native input blocked by MIUI/HyperOS. Enable Accessibility Service below, or turn on USB debugging (Security settings) in Developer options.</string>
+    <string name="pc_remote_input_setup_needed">Enabled · Turn on Accessibility Service (or Shizuku/Root) to let your PC control the screen.</string>
+    <string name="pc_remote_input_active_fmt">%1$s is controlling this screen (%2$s). Tap Stop control anytime.</string>
+    <string name="pc_remote_input_paused">Remote control is paused while the phone is locked.</string>
+    <string name="pc_remote_input_engine_privileged">Native input</string>
+    <string name="pc_remote_input_engine_a11y">Accessibility</string>
+    <string name="pc_remote_input_setup_title">Enable remote screen control</string>
+    <string name="pc_remote_input_guide_api33">1. If Android dims the switch with \"Restricted setting\", tap Open app info, tap the top-right menu (⋮), and choose Allow restricted settings.\n2. Tap Open Accessibility settings and enable \"SonicRoute Remote Control\".\n\nTip: If you already use Shizuku or Root, SonicRoute automatically upgrades to full native input.</string>
+    <string name="pc_remote_input_guide_legacy">Tap Open Accessibility settings and enable \"SonicRoute Remote Control\".\n\nTip: If you already use Shizuku or Root, SonicRoute automatically upgrades to full native input.</string>
+    <string name="pc_remote_input_open_a11y">Open Accessibility settings</string>
+    <string name="pc_remote_input_open_app_info">Open app info</string>
+    <string name="pc_remote_input_stop_now">Stop control</string>
+    <string name="pc_preferences_title">Sharing &amp; control settings</string>
+    <string name="pc_preferences_control_on">PC control on</string>
+    <string name="pc_preferences_control_off">View only</string>
+    <string name="pc_preferences_auto_on">Auto-connect</string>
 </resources>

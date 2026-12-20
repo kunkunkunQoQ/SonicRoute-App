@@ -453,7 +453,11 @@ internal class SrapServerConnection(
     private val onPairingOnly: (Long) -> Unit = {},
     private val onAuthenticated: (sessionId: String, peer: TrustedPeer) -> Unit = { _, _ -> },
     private val onClosed: (sessionId: String?, peerFp: String?) -> Unit = { _, _ -> },
-    private val pcListening: PcAudioListening? = null
+    private val pcListening: PcAudioListening? = null,
+    private val registerMediaTicket: ((MediaAttachTicket) -> Unit)? = null,
+    private val revokeMediaTickets: ((sessionId: String, streamId: Long) -> Unit)? = null,
+    private val consumeMediaTicket: ((token: String, peerFingerprint: String) -> MediaAttachTicket?)? = null,
+    private val onMediaAttached: () -> Unit = {}
 ) : Closeable {
 
     private enum class Phase { AWAITING_HELLO, PAIRING_ONLY, AUTHENTICATED, CLOSED }
@@ -468,9 +472,58 @@ internal class SrapServerConnection(
         receiverActive() && sessionId != null && hasCurrentTrust()
     }, ::sendData) { id, error -> sendEvent(sessionId, "stream.canceled",
         mapOf("streamId" to StrictJson.num(id), "error" to StrictJson.str(error.wireId))) }
-    private val display = SrapDisplay(bridge, {
-        receiverActive() && synchronized(stateLock) { phase == Phase.AUTHENTICATED } && hasCurrentTrust()
-    }, ::allocateEvenStream, ::sendData)
+    private val display = SrapDisplay(
+        bridge = bridge,
+        current = { receiverActive() && synchronized(stateLock) { phase == Phase.AUTHENTICATED } && hasCurrentTrust() },
+        allocate = ::allocateEvenStream,
+        send = ::sendData,
+        sendFrameEvent = { streamId, seq, size, ptsUs, config, key ->
+            sendEvent(
+                session = sessionId,
+                name = "display.frame",
+                extra = mapOf(
+                    "streamId" to StrictJson.num(streamId),
+                    "seq" to StrictJson.num(seq),
+                    "size" to StrictJson.num(size),
+                    "ptsUs" to StrictJson.num(ptsUs),
+                    "config" to StrictJson.bool(config),
+                    "key" to StrictJson.bool(key)
+                )
+            )
+        },
+        onStopped = { stoppedDisplayId, notifyClient ->
+            remoteInput.onDisplayStopped(stoppedDisplayId)
+            if (notifyClient) {
+                sendEvent(
+                    session = sessionId,
+                    name = "stream.canceled",
+                    extra = mapOf(
+                        "streamId" to StrictJson.num(stoppedDisplayId),
+                        "error" to StrictJson.str(ProtocolError.PERMISSION_LOST.wireId)
+                    )
+                )
+            }
+        },
+        registerMediaTicket = registerMediaTicket,
+        revokeMediaTickets = revokeMediaTickets
+    )
+    private val remoteInput: SrapRemoteInput = SrapRemoteInput(
+        bridge = bridge,
+        current = { receiverActive() && synchronized(stateLock) { phase == Phase.AUTHENTICATED } && hasCurrentTrust() },
+        activeDisplayStreamId = { display.activeStreamId() },
+        isStreamIdReserved = { id -> synchronized(stateLock) { ownedStreamLeases.containsKey(id) || pcmInputs.containsKey(id) } },
+        onRevoked = { inputId, reason ->
+            sendEvent(
+                session = sessionId,
+                name = "display.input.state",
+                extra = mapOf(
+                    "streamId" to StrictJson.num(inputId),
+                    "state" to StrictJson.str("revoked"),
+                    "reason" to StrictJson.str(reason)
+                )
+            )
+        }
+    )
     private var eventSeq = 0L
     private var phase = Phase.AWAITING_HELLO
     private var negotiatedMinor = 0
@@ -580,6 +633,36 @@ internal class SrapServerConnection(
         sendEvent(sid, "audio.capture.silenced", mapOf("silenced" to StrictJson.bool(silenced)))
     }
 
+    fun notifyRemoteInputState(streamId: Long, state: String, engine: String?, reason: String? = null) {
+        val sid = sessionId ?: return
+        val live = synchronized(stateLock) { phase == Phase.AUTHENTICATED }
+        if (!live || !receiverActive() || !hasCurrentTrust()) return
+        val extra = linkedMapOf<String, JsonValue>(
+            "streamId" to StrictJson.num(streamId),
+            "state" to StrictJson.str(state)
+        )
+        if (!engine.isNullOrBlank()) extra["engine"] = StrictJson.str(engine)
+        if (!reason.isNullOrBlank()) extra["reason"] = StrictJson.str(reason)
+        sendEvent(sid, "display.input.state", extra)
+    }
+
+    fun notifyDisplayGeometry(displayWidth: Int, displayHeight: Int, rotation: Int) {
+        val sid = sessionId ?: return
+        val live = synchronized(stateLock) { phase == Phase.AUTHENTICATED }
+        if (!live || !receiverActive() || !hasCurrentTrust()) return
+        val streamId = display.activeStreamId() ?: return
+        sendEvent(
+            sid,
+            "display.geometry",
+            mapOf(
+                "streamId" to StrictJson.num(streamId),
+                "displayWidth" to StrictJson.num(displayWidth),
+                "displayHeight" to StrictJson.num(displayHeight),
+                "rotation" to StrictJson.num(rotation)
+            )
+        )
+    }
+
     fun pushCapabilities(snapshot: PermissionSnapshot) { synchronized(capabilityGate) { publishCapabilities(snapshot) } }
 
     private fun publishCapabilities(snapshot: PermissionSnapshot) {
@@ -610,6 +693,7 @@ internal class SrapServerConnection(
         }
         capture.revalidate()
         display.revalidate()
+        remoteInput.revalidate(snapshot)
         mediaRequests.update(snapshot)
         aliases?.revalidate(sid)
         for (streamId in cancelledStreams) {
@@ -649,6 +733,14 @@ internal class SrapServerConnection(
             }
             val current = bridge.currentPermissionSnapshot()
             val authorized = hasCurrentTrust()
+            val handledInput = if (authorized) remoteInput.handleData(frame.streamId, frame.payload, current) else null
+            if (handledInput != null) {
+                if (!handledInput) {
+                    sendSessionError(ProtocolError.INVALID_ARGUMENT, "invalid_input_frame", session = sessionId)
+                    return false
+                }
+                return true
+            }
             val accepted = synchronized(stateLock) {
                 val remaining = remainingPcAudioCredits[frame.streamId]
                 if (authorized && phase == Phase.AUTHENTICATED && remaining != null && remaining > 0) {
@@ -682,7 +774,63 @@ internal class SrapServerConnection(
         }
     }
 
+    private fun handleMediaAttach(env: SrapControlEnvelope): Boolean {
+        val peerFp = peerCertSpkiSha256Upper
+        val consumer = consumeMediaTicket
+        if (peerFp == null || consumer == null) {
+            sendSessionError(ProtocolError.NOT_PAIRED, "media_attach_unauthenticated")
+            return false
+        }
+        val token = try {
+            val proto = SrapCodec.requiredText(env.body, "protocol")
+            val major = SrapCodec.requiredLong(env.body, "major")
+            val tok = SrapCodec.requiredText(env.body, "token")
+            if (proto != SrapCodec.PROTOCOL_NAME || major != SrapCodec.MAJOR.toLong() || tok.length != 64 ||
+                !tok.all { it in '0'..'9' || it in 'a'..'f' }
+            ) {
+                sendSessionError(ProtocolError.INVALID_ARGUMENT, "invalid_media_attach")
+                return false
+            }
+            tok
+        } catch (_: SrapProtocolException) {
+            sendSessionError(ProtocolError.INVALID_ARGUMENT, "invalid_media_attach")
+            return false
+        }
+        val ticket = consumer(token, peerFp)
+        if (ticket == null) {
+            sendControl(
+                SrapControlEnvelope(
+                    type = "media.attached",
+                    id = env.id,
+                    body = errorResponseBody(ProtocolError.STALE_SESSION, "invalid_media_token")
+                )
+            )
+            return false
+        }
+        try {
+            onMediaAttached()
+        } catch (_: IOException) {
+            return false
+        }
+        val acked = sendControl(
+            SrapControlEnvelope(
+                type = "media.attached",
+                id = env.id,
+                body = StrictJson.obj(
+                    "status" to StrictJson.str("done"),
+                    "streamId" to StrictJson.num(ticket.streamId)
+                )
+            )
+        )
+        if (!acked) return false
+        ticket.runStream(output, closeTransport)
+        return false
+    }
+
     private fun handleHello(env: SrapControlEnvelope): Boolean {
+        if (env.type == "media.attach" && env.session == null) {
+            return handleMediaAttach(env)
+        }
         if (env.type != "hello" || env.session != null) {
             sendSessionError(ProtocolError.INVALID_ARGUMENT, "expected_hello_first")
             return false
@@ -1038,7 +1186,7 @@ internal class SrapServerConnection(
         }
 
         val snapshot = bridge.currentPermissionSnapshot()
-        if (expectedCapRev != snapshot.capabilityRevision) {
+        if (op != "display.credit" && op != "display.input.close" && expectedCapRev != snapshot.capabilityRevision) {
             pushCapabilities(snapshot)
             sendResponseError(sid, reqId, ProtocolError.STALE_SESSION, "capability_revision_mismatch")
             return
@@ -1071,7 +1219,7 @@ internal class SrapServerConnection(
             }
             return
         }
-        if (op == "display.start" || op == "display.next") {
+        if (op == "display.start" || op == "display.next" || op == "display.credit" || op == "display.sync") {
             if (idempotencyKey != null) { sendResponseError(sid, reqId, ProtocolError.INVALID_ARGUMENT); return }
             fun reply(result: OperationResult<JsonObject>) {
                 val body = when (result) {
@@ -1082,9 +1230,48 @@ internal class SrapServerConnection(
                 sendControl(SrapControlEnvelope("response", body, id = reqId, session = sid))
             }
             try {
-                if (op == "display.next") display.next(reqId, params, ::reply)
-                else reply(display.open(sid, peerFingerprint.orEmpty(), expectedCapRev, params, reqId))
+                when (op) {
+                    "display.next" -> display.next(reqId, params, ::reply)
+                    "display.credit" -> reply(display.credit(params))
+                    "display.sync" -> reply(display.sync(params))
+                    else -> reply(display.open(sid, peerFingerprint.orEmpty(), expectedCapRev, params, reqId))
+                }
             } catch (_: SrapProtocolException) { sendResponseError(sid, reqId, ProtocolError.INVALID_ARGUMENT) }
+            return
+        }
+        if (op == "display.input.open" || op == "display.input.close" || op == "display.input.prompt") {
+            if (idempotencyKey != null) { sendResponseError(sid, reqId, ProtocolError.INVALID_ARGUMENT); return }
+            val result: OperationResult<JsonObject> = try {
+                when (op) {
+                    "display.input.open" -> remoteInput.open(sid, peerFingerprint.orEmpty(), expectedCapRev, params)
+                    "display.input.close" -> {
+                        if (params.fields.size != 1) OperationResult.Failure(ProtocolError.INVALID_ARGUMENT)
+                        else {
+                            val inputId = SrapCodec.requiredLong(params, "inputStreamId")
+                            OperationResult.Done(
+                                StrictJson.obj(
+                                    "inputStreamId" to StrictJson.num(inputId),
+                                    "stopped" to StrictJson.bool(remoteInput.stop(inputId))
+                                )
+                            )
+                        }
+                    }
+                    else -> {
+                        if (params.fields.isNotEmpty()) OperationResult.Failure(ProtocolError.INVALID_ARGUMENT)
+                        else when (val promptRes = bridge.promptRemoteInput(sid, peerFingerprint.orEmpty(), expectedCapRev)) {
+                            is OperationResult.Done -> OperationResult.Done(StrictJson.obj("state" to StrictJson.str(promptRes.value)))
+                            is OperationResult.Failure -> promptRes
+                            is OperationResult.Pending -> OperationResult.Failure(ProtocolError.IO_FAILURE)
+                        }
+                    }
+                }
+            } catch (_: SrapProtocolException) { OperationResult.Failure(ProtocolError.INVALID_ARGUMENT) }
+            val body = when (result) {
+                is OperationResult.Done -> doneResponseBody(result.value)
+                is OperationResult.Failure -> failureToBody(result)
+                is OperationResult.Pending -> errorResponseBody(ProtocolError.IO_FAILURE)
+            }
+            sendControl(SrapControlEnvelope("response", body, id = reqId, session = sid))
             return
         }
         if (op == "alias.bind.begin") {
@@ -1677,7 +1864,7 @@ internal class SrapServerConnection(
         }
         synchronized(stateLock) { ownedStreamLeases.remove(streamId); pcmInputs.remove(streamId)?.close() }
         endPcAudioStream(sid, streamId, PcListenPhase.STOPPED)
-        val stopped = display.stop(streamId) || capture.stop(streamId) || bridge.stopOwnedPlayback(sid, streamId)
+        val stopped = remoteInput.stop(streamId) || display.stop(streamId) || capture.stop(streamId) || bridge.stopOwnedPlayback(sid, streamId)
         return doneResponseBody(
             StrictJson.obj(
                 "streamId" to StrictJson.num(streamId),
@@ -1822,6 +2009,7 @@ internal class SrapServerConnection(
             synchronized(stateLock) { pendingRequests.remove(cancelReqId) }
         }
         if (cancelStreamId != null) {
+            remoteInput.stop(cancelStreamId)
             display.stop(cancelStreamId)
             capture.stop(cancelStreamId)
             synchronized(stateLock) { ownedStreamLeases.remove(cancelStreamId); pcmInputs.remove(cancelStreamId)?.close() }
@@ -1990,6 +2178,7 @@ internal class SrapServerConnection(
         runCatching { closeTransport() }
         nearby?.close()
         capture.close()
+        remoteInput.close()
         display.close()
         mediaRequests.close()
         if (sid != null) {

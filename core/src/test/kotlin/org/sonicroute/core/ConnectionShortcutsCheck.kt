@@ -67,7 +67,8 @@ fun main() {
     expect("idle kept-alive projection exposes a background-safe revoke action and reject stays service-side",
         standbyProjection.any { it.action == ConnectionAction.REVOKE_PROJECTION && it.runsInService } &&
         ConnectionShortcut(ConnectionAction.REVOKE_PROJECTION).runsInService &&
-        ConnectionShortcut(ConnectionAction.REJECT_SHARING).runsInService)
+        ConnectionShortcut(ConnectionAction.REJECT_SHARING).runsInService &&
+        ConnectionShortcut(ConnectionAction.STOP_REMOTE_INPUT).runsInService)
     val departed = tickets.publish(first)
     tickets.publish(plan(emptyList()))
     expect("disconnection and service replacement invalidate earlier actions", tickets.take(departed.getValue(start), first, false, true) == null &&

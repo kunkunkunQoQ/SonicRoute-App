@@ -8,6 +8,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +20,11 @@ import android.view.Surface
 import android.view.WindowManager
 import org.sonicroute.core.*
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 data class SharedScreenState(
     val peer: String,
@@ -53,10 +59,13 @@ internal fun defaultDisplayGeometry(context: Context): Triple<Int, Int, Int> {
  *
  * Uses lazy VirtualDisplay creation and surface-detach parking so switching between screen
  * mirroring and audio sharing reuses the active MediaProjection without repeated system consent.
+ * Hardware encoder tuning, capability clamping, low-latency keys, on-demand sync frames, and
+ * Wi-Fi ABR mirror the ADB VideoEncoderConfig / VideoEncoderRunner / AdaptiveBitrateController design.
  */
 class SharedScreenProjection internal constructor(
     private val context: Context,
     private val projectionSession: SharedProjectionSession,
+    private val onGeometryChanged: (session: String, geometry: DisplayGeometry) -> Unit = { _, _ -> },
     private val changed: () -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -112,11 +121,19 @@ class SharedScreenProjection internal constructor(
             grantProjectionId = lease.id
             screenGeneration++
         }
+        val codecs = if (hardwareHevcSupported) "h264,h265" else "h264"
         val limits = buildMap {
             put("codec", "h264")
+            put("codecs", codecs)
             put("maxUnit", ScreenFrames.MAX_UNIT.toString())
             put("grant", screenGeneration.toString())
             put("reusable", "1")
+            put("fpsMax", "120")
+            put("maxSide", DEFAULT_HIGH_RES_MAX_SIDE.toString())
+            put("flow", ScreenFrames.FLOW_CREDIT)
+            put("flows", "${ScreenFrames.FLOW_MEDIA_V2},${ScreenFrames.FLOW_CREDIT},${ScreenFrames.FLOW_PULL}")
+            put("sync", "1")
+            put("abr", "1")
             if (autoview) put("autoview", "pc_viewer_v1")
         }
         return CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "one_projection", limits = limits)
@@ -136,8 +153,7 @@ class SharedScreenProjection internal constructor(
     }
 
     private fun activateScreen(lease: SharedProjectionSession.Lease, width: Int, height: Int, dpi: Int): Boolean {
-        val (fitW, fitH) = ScreenFrames.fitSize(width, height)
-        geometry = Triple(fitW, fitH, dpi)
+        geometry = Triple(width, height, dpi)
         grantProjectionId = lease.id
         screenGeneration++
         autoview = true
@@ -149,40 +165,59 @@ class SharedScreenProjection internal constructor(
         return true
     }
 
-    fun open(session: String, peer: String): OperationResult<ScreenFrames> {
+    fun open(session: String, peer: String, options: DisplayOpenOptions = DisplayOpenOptions()): OperationResult<ScreenFrames> {
         val lease = projectionSession.leaseFor(session, peer)
             ?: return OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED)
         if (!projectionSession.canReuseScreen()) {
             return OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED)
         }
         if (activeEncoder != null) return OperationResult.Failure(ProtocolError.BUSY)
-        val measured = geometry ?: defaultDisplayGeometry(context).let { (w, h, dpi) ->
-            val (fitW, fitH) = ScreenFrames.fitSize(w, h)
-            Triple(fitW, fitH, dpi)
+        val physGeom = readDefaultDisplayGeometry(context)
+        val rawGeom = geometry ?: defaultDisplayGeometry(context)
+        val rawW = projectionSession.lastCapturedSize?.first ?: rawGeom.first
+        val rawH = projectionSession.lastCapturedSize?.second ?: rawGeom.second
+        val dpi = rawGeom.third
+        val useLegacyFit = !options.mediaChannelFlow && options.maxSide <= 1280
+        val (targetW, targetH) = if (useLegacyFit) {
+            ScreenFrames.fitSize(rawW, rawH)
+        } else {
+            ScreenFrames.fitSizeForMaxSide(rawW, rawH, options.maxSide)
         }
-        val (width, height) = projectionSession.lastCapturedSize?.let { (w, h) ->
-            ScreenFrames.fitSize(w, h)
-        } ?: (measured.first to measured.second)
-        val dpi = measured.third
+        val requestedCodec = if (options.codec == "h265" && hardwareHevcSupported) "h265" else "h264"
         var encoderRef: ScreenEncoder? = null
-        val frames = ScreenFrames(width, height) {
-            main.post { encoderRef?.let { onEncoderClosed(lease.id, it) } }
-        }
+        val encoder = ScreenEncoder(
+            context = context,
+            projectionSession = projectionSession,
+            projectionId = lease.id,
+            dpi = dpi,
+            requestedCodec = requestedCodec,
+            maxFps = options.maxFps.coerceIn(15, 120),
+            bitRate = options.bitRate.coerceIn(500_000, 25_000_000),
+            maxSide = options.maxSide.coerceIn(480, 2560),
+            useLegacyFit = useLegacyFit,
+            abrEnabled = options.abrEnabled,
+            initialTargetSize = targetW to targetH,
+            onGeometryChanged = { geom -> onGeometryChanged(session, geom) }
+        )
+        encoderRef = encoder
         return try {
-            val encoder = ScreenEncoder(context, projectionSession, lease.id, dpi, frames)
-            encoderRef = encoder
+            val started = encoder.startAndAwaitInitial(
+                displayWidth = physGeom.width,
+                displayHeight = physGeom.height,
+                rotation = physGeom.rotationDegrees,
+                stopCapture = { main.post { encoderRef?.let { onEncoderClosed(lease.id, it) } } }
+            ) ?: throw IllegalStateException("screen_encoder_unavailable")
             activeEncoder = encoder
             activeProjectionId = lease.id
             pending = false
             main.removeCallbacks(pendingExpire)
-            encoder.start()
             projectionSession.updateScreenUsage(lease.id, streaming = true, pending = false)
             changed()
-            OperationResult.Done(frames)
+            OperationResult.Done(started)
         } catch (_: RuntimeException) {
             activeEncoder = null
             activeProjectionId = 0L
-            frames.close()
+            runCatching { encoder.close(forceReleaseDisplay = false) }
             projectionSession.updateScreenUsage(lease.id, streaming = false, pending = false)
             changed()
             OperationResult.Failure(ProtocolError.TARGET_UNAVAILABLE, "screen_encoder_unavailable")
@@ -254,61 +289,214 @@ class SharedScreenProjection internal constructor(
 
     private companion object {
         const val PENDING_TIMEOUT_MS = 90_000L
+        const val DEFAULT_HIGH_RES_MAX_SIDE = 1920
+
+        val hardwareHevcSupported: Boolean by lazy {
+            runCatching {
+                val list = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                list.any { info ->
+                    if (!info.isEncoder) return@any false
+                    if (!info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) }) {
+                        return@any false
+                    }
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        info.isHardwareAccelerated
+                    } else {
+                        val name = info.name.lowercase()
+                        !name.startsWith("omx.google.") && !name.startsWith("c2.android.") && !name.contains(".sw.")
+                    }
+                }
+            }.getOrDefault(false)
+        }
     }
 }
 
 private class ScreenEncoder(
-    context: Context,
+    private val context: Context,
     private val projectionSession: SharedProjectionSession,
     private val projectionId: Long,
     private val dpi: Int,
-    private val frames: ScreenFrames
+    private val requestedCodec: String,
+    private val maxFps: Int,
+    private val bitRate: Int,
+    private val maxSide: Int,
+    private val useLegacyFit: Boolean,
+    private val abrEnabled: Boolean,
+    private val initialTargetSize: Pair<Int, Int>,
+    private val onGeometryChanged: (DisplayGeometry) -> Unit
 ) {
     private val thread = HandlerThread("SonicRoute screen encoder")
     private val displayManager = context.getSystemService(DisplayManager::class.java)
     private val displayHoldLock = Any()
+    private val codecLock = Any()
+    private val syncRequestGate = SyncRequestGate()
+    private val clockTracker = StreamClockTracker()
+    private val abr = AdaptiveBitrateController(enabled = abrEnabled)
+
     private lateinit var handler: Handler
-    private var codec: MediaCodec? = null
+    @Volatile private var frames: ScreenFrames? = null
+    @Volatile private var codec: MediaCodec? = null
     private var surface: Surface? = null
     private var display: VirtualDisplay? = null
     private var size: Pair<Int, Int>? = null
+    @Volatile private var activeCodecName: String = requestedCodec
     private var watchingDefaultDisplay = false
     @Volatile private var closed = false
     private var formatConfig: ByteArray? = null
 
-    fun start() {
+    private data class ResolvedEncoderParams(
+        val effectiveFps: Float,
+        val frameRateInt: Int,
+        val clampedBitRate: Int,
+        val minSupportedBitRate: Int,
+        val maxSupportedBitRate: Int,
+        val iFrameIntervalSec: Int,
+        val repeatAfterUs: Long,
+        val useLowLatency: Boolean,
+        val useRealtimePriority: Boolean,
+        val useZeroBFrames: Boolean,
+        val operatingRateFps: Int
+    ) {
+        val hasEnhancements: Boolean
+            get() = useLowLatency || useRealtimePriority || useZeroBFrames || operatingRateFps > 0
+
+        fun withoutEnhancements() = copy(
+            useLowLatency = false,
+            useRealtimePriority = false,
+            useZeroBFrames = false,
+            operatingRateFps = 0
+        )
+    }
+
+    private data class ConfiguredCodec(
+        val encoder: MediaCodec,
+        val inputSurface: Surface,
+        val width: Int,
+        val height: Int,
+        val codecName: String,
+        val params: ResolvedEncoderParams
+    )
+
+    fun startAndAwaitInitial(
+        displayWidth: Int,
+        displayHeight: Int,
+        rotation: Int,
+        stopCapture: () -> Unit
+    ): ScreenFrames? {
         thread.start()
         handler = Handler(thread.looper)
+        val latch = CountDownLatch(1)
+        var createdFrames: ScreenFrames? = null
         handler.post {
-            if (closed) return@post
-            watchingDefaultDisplay = runCatching {
-                displayManager.registerDisplayListener(displayListener, handler)
-            }.isSuccess
-            val initial = defaultDisplaySize()
-            configure(initial ?: (frames.width to frames.height))
+            try {
+                if (closed) return@post
+                watchingDefaultDisplay = runCatching {
+                    displayManager.registerDisplayListener(displayListener, handler)
+                }.isSuccess
+                val initialRaw = defaultDisplayRawSize() ?: initialTargetSize
+                val initial = fitDisplaySize(initialRaw.first, initialRaw.second)
+                val configured = configureInitial(initial, displayWidth, displayHeight, rotation, stopCapture)
+                createdFrames = configured
+            } finally {
+                latch.countDown()
+            }
         }
+        val completed = runCatching { latch.await(3500L, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        if (!completed || createdFrames == null) {
+            close(forceReleaseDisplay = false)
+            return null
+        }
+        return createdFrames
     }
 
     fun resize(width: Int, height: Int) {
         if (!closed && width > 0 && height > 0 && ::handler.isInitialized) {
-            handler.post { configure(ScreenFrames.fitSize(width, height)) }
+            handler.post { configure(fitDisplaySize(width, height)) }
         }
     }
 
+    fun requestSyncFrame(bypassGate: Boolean = false) {
+        val target = synchronized(codecLock) {
+            if (closed) return
+            val c = codec ?: return
+            if (!bypassGate && !syncRequestGate.tryAcquire(System.nanoTime())) return
+            c
+        }
+        runCatching {
+            target.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+        }
+    }
+
+    fun onPacketWritten(
+        packetBytes: Int,
+        writeDurationNs: Long,
+        ptsUs: Long,
+        isKeyFrame: Boolean,
+        isConfig: Boolean,
+        nowNs: Long
+    ) {
+        if (!abrEnabled || closed) return
+        val writeStartNs = (nowNs - writeDurationNs).coerceAtLeast(0L)
+        val frameAgeUs = clockTracker.updateAndComputeFrameAgeUs(ptsUs, writeStartNs, nowNs, isConfig)
+        abr.onPacketSent(packetBytes, writeDurationNs, frameAgeUs, isKeyFrame, isConfig, nowNs)
+    }
+
+    private fun fitDisplaySize(width: Int, height: Int): Pair<Int, Int> =
+        if (useLegacyFit) ScreenFrames.fitSize(width, height)
+        else ScreenFrames.fitSizeForMaxSide(width, height, maxSide)
+
     @Suppress("DEPRECATION")
-    private fun defaultDisplaySize(): Pair<Int, Int>? {
+    private fun defaultDisplayRawSize(): Pair<Int, Int>? {
         val disp = displayManager.getDisplay(Display.DEFAULT_DISPLAY) ?: return null
         val measured = Point().also(disp::getRealSize)
-        return if (measured.x > 0 && measured.y > 0) ScreenFrames.fitSize(measured.x, measured.y) else null
+        return if (measured.x > 0 && measured.y > 0) measured.x to measured.y else null
     }
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
         override fun onDisplayRemoved(displayId: Int) {
-            if (displayId == Display.DEFAULT_DISPLAY) frames.close()
+            if (displayId == Display.DEFAULT_DISPLAY) frames?.close()
         }
         override fun onDisplayChanged(displayId: Int) {
-            if (displayId == Display.DEFAULT_DISPLAY) defaultDisplaySize()?.let(::configure)
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                val geom = readDefaultDisplayGeometry(context)
+                onGeometryChanged(geom)
+                defaultDisplayRawSize()?.let { (w, h) -> configure(fitDisplaySize(w, h)) }
+            }
+        }
+    }
+
+    private fun configureInitial(
+        target: Pair<Int, Int>,
+        displayWidth: Int,
+        displayHeight: Int,
+        rotation: Int,
+        stopCapture: () -> Unit
+    ): ScreenFrames? {
+        return try {
+            val configured = openBestEncoder(target.first, target.second, allowCodecFallback = true)
+            val created = ScreenFrames(
+                width = configured.width,
+                height = configured.height,
+                displayWidth = displayWidth,
+                displayHeight = displayHeight,
+                rotation = rotation,
+                stopCapture = stopCapture,
+                codec = configured.codecName,
+                maxQueue = 3,
+                onSyncRequest = { requestSyncFrame(bypassGate = false) },
+                onPacketFeedback = ::onPacketWritten
+            )
+            frames = created
+            activateConfiguredEncoder(configured, hadDisplay = false)
+            created
+        } catch (error: Exception) {
+            compatibilityEvents.record(
+                CompatibilityEventLog.Feature.SCREEN,
+                if (error is SecurityException) CompatibilityEventLog.Result.DENIED
+                else CompatibilityEventLog.Result.UNAVAILABLE
+            )
+            null
         }
     }
 
@@ -321,65 +509,274 @@ private class ScreenEncoder(
                 display != null
             }
             releaseCodec()
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, 2_000_000)
-                setInteger(MediaFormat.KEY_FRAME_RATE, 20)
-                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, 20f)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            }
-            val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            codec = encoder
-            encoder.setCallback(callback, handler)
-            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val inputSurface = encoder.createInputSurface()
-            surface = inputSurface
-            encoder.start()
-            synchronized(displayHoldLock) {
-                if (closed) {
-                    releaseCodec()
-                    return
-                }
-                val acquired = projectionSession.acquireVirtualDisplay(projectionId, width, height, dpi, inputSurface)
-                display = acquired.display
-            }
-            size = next
-            compatibilityEvents.record(
-                CompatibilityEventLog.Feature.SCREEN,
-                if (hadDisplay) CompatibilityEventLog.Result.RESIZED else CompatibilityEventLog.Result.STARTED
-            )
+            val configured = openBestEncoder(width, height, allowCodecFallback = false)
+            activateConfiguredEncoder(configured, hadDisplay = hadDisplay)
         } catch (error: Exception) {
             compatibilityEvents.record(
                 CompatibilityEventLog.Feature.SCREEN,
                 if (error is SecurityException) CompatibilityEventLog.Result.DENIED
                 else CompatibilityEventLog.Result.UNAVAILABLE
             )
-            frames.close()
+            frames?.close()
+        }
+    }
+
+    private fun activateConfiguredEncoder(configured: ConfiguredCodec, hadDisplay: Boolean) {
+        synchronized(displayHoldLock) {
+            if (closed) {
+                runCatching { configured.encoder.stop() }
+                runCatching { configured.encoder.release() }
+                runCatching { configured.inputSurface.release() }
+                return
+            }
+            val acquired = projectionSession.acquireVirtualDisplay(
+                projectionId, configured.width, configured.height, dpi, configured.inputSurface
+            )
+            display = acquired.display
+        }
+        synchronized(codecLock) {
+            codec = configured.encoder
+            surface = configured.inputSurface
+            activeCodecName = configured.codecName
+            syncRequestGate.reset()
+        }
+        size = configured.width to configured.height
+        clockTracker.reset()
+        val sessionCodec = configured.encoder
+        abr.resetSession(
+            initialBitRateBps = configured.params.clampedBitRate,
+            minSupportedBps = configured.params.minSupportedBitRate,
+            maxSupportedBps = configured.params.maxSupportedBitRate,
+            effectiveFps = configured.params.effectiveFps,
+            applier = { bps -> applyRuntimeBitrate(sessionCodec, bps) }
+        )
+        configured.encoder.start()
+        // Kick the initial IDR without consuming SyncRequestGate's 250ms cooldown so immediate
+        // recovery requests after consumer attach are never throttled.
+        requestSyncFrame(bypassGate = true)
+        compatibilityEvents.record(
+            CompatibilityEventLog.Feature.SCREEN,
+            if (hadDisplay) CompatibilityEventLog.Result.RESIZED else CompatibilityEventLog.Result.STARTED
+        )
+    }
+
+    private fun openBestEncoder(width: Int, height: Int, allowCodecFallback: Boolean): ConfiguredCodec {
+        val codecOrder = buildList {
+            add(activeCodecName)
+            if (allowCodecFallback && activeCodecName == "h265") add("h264")
+        }
+        val downsizeTargets = buildList {
+            add(width to height)
+            val currentMajor = maxOf(width, height)
+            for (limit in DOWNSIZE_FALLBACKS) {
+                if (limit < currentMajor) {
+                    val candidate = if (useLegacyFit) ScreenFrames.fitSize(width, height)
+                    else ScreenFrames.fitSizeForMaxSide(width, height, limit)
+                    if (candidate !in this) add(candidate)
+                }
+            }
+        }
+        var lastError: Exception? = null
+        for (codecName in codecOrder) {
+            val mime = if (codecName == "h265") MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+            for ((candW, candH) in downsizeTargets) {
+                val fpsSteps = buildList {
+                    add(maxFps.toFloat())
+                    if (maxFps > 60) add(60f)
+                    if (maxFps > 30) add(30f)
+                    if (maxFps > 20) add(20f)
+                }
+                for (targetFps in fpsSteps) {
+                    val targetBitRate = if (targetFps < maxFps && bitRate > 4_000_000) 4_000_000 else bitRate
+                    val attempt = tryConfigureSingle(mime, codecName, candW, candH, targetFps, targetBitRate)
+                    if (attempt.isSuccess) return attempt.getOrThrow()
+                    lastError = attempt.exceptionOrNull() as? Exception
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("screen_encoder_unavailable")
+    }
+
+    private fun tryConfigureSingle(
+        mime: String,
+        codecName: String,
+        width: Int,
+        height: Int,
+        targetFps: Float,
+        targetBitRate: Int
+    ): Result<ConfiguredCodec> {
+        var candidate: MediaCodec? = null
+        var candidateSurface: Surface? = null
+        try {
+            candidate = MediaCodec.createEncoderByType(mime)
+            val caps = runCatching { candidate.codecInfo.getCapabilitiesForType(mime) }.getOrNull()
+            val videoCaps = caps?.videoCapabilities
+            if (videoCaps != null && !runCatching { videoCaps.isSizeSupported(width, height) }.getOrDefault(true)) {
+                runCatching { candidate.release() }
+                return Result.failure(IllegalArgumentException("Unsupported size ${width}x${height} for $mime"))
+            }
+            val resolved = resolveParams(caps, width, height, targetFps, targetBitRate)
+            candidate.setCallback(callback, handler)
+            val configuredParams = try {
+                val fmt = buildMediaFormat(mime, width, height, resolved)
+                candidate.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                candidateSurface = candidate.createInputSurface()
+                resolved
+            } catch (enhancedErr: Exception) {
+                if (!resolved.hasEnhancements) throw enhancedErr
+                runCatching { candidateSurface?.release() }
+                candidateSurface = null
+                val resetOk = runCatching { candidate!!.reset(); true }.getOrDefault(false)
+                if (!resetOk) {
+                    runCatching { candidate?.release() }
+                    candidate = MediaCodec.createEncoderByType(mime)
+                }
+                val retryCodec = candidate!!
+                retryCodec.setCallback(callback, handler)
+                val baseParams = resolved.withoutEnhancements()
+                val baseFmt = buildMediaFormat(mime, width, height, baseParams)
+                retryCodec.configure(baseFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                candidateSurface = retryCodec.createInputSurface()
+                baseParams
+            }
+            return Result.success(
+                ConfiguredCodec(
+                    encoder = candidate!!,
+                    inputSurface = candidateSurface!!,
+                    width = width,
+                    height = height,
+                    codecName = codecName,
+                    params = configuredParams
+                )
+            )
+        } catch (err: Exception) {
+            runCatching { candidate?.stop() }
+            runCatching { candidate?.release() }
+            runCatching { candidateSurface?.release() }
+            return Result.failure(err)
+        }
+    }
+
+    private fun resolveParams(
+        caps: MediaCodecInfo.CodecCapabilities?,
+        width: Int,
+        height: Int,
+        requestedFps: Float,
+        requestedBitRate: Int
+    ): ResolvedEncoderParams {
+        val videoCaps = caps?.videoCapabilities
+        var effectiveFps = requestedFps.coerceIn(15f, 120f)
+        var supportedMaxFps = 0.0
+        var minBitRate = 100_000
+        var maxBitRate = max(requestedBitRate, 25_000_000)
+        if (videoCaps != null) {
+            val rateRange = runCatching { videoCaps.getSupportedFrameRatesFor(width, height) }.getOrNull()
+            if (rateRange != null) {
+                supportedMaxFps = rateRange.upper
+                if (effectiveFps > rateRange.upper) effectiveFps = rateRange.upper.toFloat()
+                if (effectiveFps < rateRange.lower && rateRange.lower <= rateRange.upper) {
+                    effectiveFps = rateRange.lower.toFloat()
+                }
+            } else {
+                val globalRates = videoCaps.supportedFrameRates
+                if (globalRates != null) {
+                    supportedMaxFps = globalRates.upper.toDouble()
+                    if (effectiveFps > globalRates.upper) effectiveFps = globalRates.upper.toFloat()
+                }
+            }
+            videoCaps.bitrateRange?.let { br ->
+                minBitRate = max(1, br.lower)
+                maxBitRate = max(minBitRate, br.upper)
+            }
+        }
+        val frameRateInt = effectiveFps.roundToInt().coerceAtLeast(1).let { rounded ->
+            if (supportedMaxFps >= 1.0 && rounded > supportedMaxFps) floor(supportedMaxFps).toInt().coerceAtLeast(1)
+            else rounded
+        }
+        val clampedBitRate = requestedBitRate.coerceIn(minBitRate, maxBitRate)
+        val iFrameIntervalSec = if (effectiveFps < 24f) 3 else 2
+        val repeatAfterUs = max(100_000L, (1_000_000L / effectiveFps).toLong() * 2L)
+        val lowLatencySupported = caps != null && Build.VERSION.SDK_INT >= 30 &&
+            runCatching { caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) }.getOrDefault(false)
+        val operatingRate = if (Build.VERSION.SDK_INT >= 23 && effectiveFps > 60f) effectiveFps.roundToInt().coerceAtLeast(1) else 0
+        return ResolvedEncoderParams(
+            effectiveFps = effectiveFps,
+            frameRateInt = frameRateInt,
+            clampedBitRate = clampedBitRate,
+            minSupportedBitRate = minBitRate,
+            maxSupportedBitRate = maxBitRate,
+            iFrameIntervalSec = iFrameIntervalSec,
+            repeatAfterUs = repeatAfterUs,
+            useLowLatency = lowLatencySupported,
+            useRealtimePriority = Build.VERSION.SDK_INT >= 23,
+            useZeroBFrames = Build.VERSION.SDK_INT >= 29,
+            operatingRateFps = operatingRate
+        )
+    }
+
+    private fun buildMediaFormat(mime: String, width: Int, height: Int, p: ResolvedEncoderParams): MediaFormat {
+        return MediaFormat.createVideoFormat(mime, width, height).apply {
+            if (mime == MediaFormat.MIMETYPE_VIDEO_HEVC) {
+                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain)
+            }
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            if (Build.VERSION.SDK_INT >= 24) {
+                setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            }
+            setInteger(MediaFormat.KEY_BIT_RATE, p.clampedBitRate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, p.frameRateInt)
+            setFloat(KEY_MAX_FPS_TO_ENCODER, p.effectiveFps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, p.iFrameIntervalSec)
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, p.repeatAfterUs)
+            if (p.useLowLatency) setInteger(KEY_LOW_LATENCY, 1)
+            if (p.useRealtimePriority) setInteger(KEY_PRIORITY, 0)
+            if (p.useZeroBFrames) setInteger(KEY_MAX_B_FRAMES, 0)
+            if (p.operatingRateFps > 0) setInteger(KEY_OPERATING_RATE, p.operatingRateFps)
+        }
+    }
+
+    private fun applyRuntimeBitrate(targetCodec: MediaCodec, bps: Int): Boolean {
+        if (bps <= 0) return false
+        synchronized(codecLock) {
+            if (closed || codec !== targetCodec) return false
+            return runCatching {
+                targetCodec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bps) })
+                true
+            }.getOrDefault(false)
         }
     }
 
     private val callback = object : MediaCodec.Callback() {
         override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
         override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) {
-            if (codec === this@ScreenEncoder.codec) frames.close()
+            if (codec === this@ScreenEncoder.codec) frames?.close()
         }
         override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
             if (closed || codec !== this@ScreenEncoder.codec) return
+            val sink = frames ?: return
+            val isHevc = activeCodecName == "h265"
             try {
-                val items = listOfNotNull(format.getByteBuffer("csd-0"), format.getByteBuffer("csd-1"))
-                    .map { AnnexB.from(it.duplicate(), true) }
+                val items = listOfNotNull(format.getByteBuffer("csd-0"), format.getByteBuffer("csd-1"), format.getByteBuffer("csd-2"))
+                    .map { AnnexB.from(it.duplicate(), config = true, isHevc = isHevc) }
                 if (items.isNotEmpty()) {
                     val bytes = items.reduce(ByteArray::plus)
                     require(bytes.size <= 65536)
                     formatConfig = bytes
-                    frames.offer(ScreenUnit(bytes, 0, config = true, key = false))
+                    sink.offer(ScreenUnit(bytes, 0, config = true, key = false))
                 }
-            } catch (_: RuntimeException) { frames.close() }
+            } catch (_: RuntimeException) { sink.close() }
         }
         override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-            if (closed || codec !== this@ScreenEncoder.codec) return
+            if (closed || codec !== this@ScreenEncoder.codec) {
+                runCatching { codec.releaseOutputBuffer(index, false) }
+                return
+            }
+            val sink = frames ?: run {
+                runCatching { codec.releaseOutputBuffer(index, false) }
+                return
+            }
             try {
-                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) { frames.close(); return }
+                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) { sink.close(); return }
                 if (info.size == 0) return
                 require(info.size in 1..ScreenFrames.MAX_UNIT && info.flags and MediaCodec.BUFFER_FLAG_PARTIAL_FRAME == 0)
                 val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
@@ -387,12 +784,12 @@ private class ScreenEncoder(
                 val buf = requireNotNull(codec.getOutputBuffer(index)).duplicate()
                 buf.position(info.offset)
                 buf.limit(info.offset + info.size)
-                val bytes = AnnexB.from(buf, config)
+                val bytes = AnnexB.from(buf, config = config, isHevc = activeCodecName == "h265")
                 val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                if (frames.offer(ScreenUnit(bytes, info.presentationTimeUs.coerceAtLeast(0L), config, key))) {
-                    codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+                if (sink.offer(ScreenUnit(bytes, info.presentationTimeUs.coerceAtLeast(0L), config, key))) {
+                    requestSyncFrame()
                 }
-            } catch (_: RuntimeException) { frames.close() }
+            } catch (_: RuntimeException) { sink.close() }
             finally { runCatching { codec.releaseOutputBuffer(index, false) } }
         }
     }
@@ -405,7 +802,7 @@ private class ScreenEncoder(
             display = null
             current
         }
-        frames.close()
+        frames?.close()
         if (toReturn != null) {
             projectionSession.releaseOrParkVirtualDisplay(projectionId, toReturn, forceReleaseDisplay)
         }
@@ -421,22 +818,44 @@ private class ScreenEncoder(
     }
 
     private fun releaseCodec() {
-        runCatching { codec?.stop() }
-        runCatching { codec?.release() }
-        runCatching { surface?.release() }
-        codec = null
-        surface = null
-        formatConfig = null
+        val c: MediaCodec?
+        val s: Surface?
+        synchronized(codecLock) {
+            c = codec
+            s = surface
+            codec = null
+            surface = null
+            formatConfig = null
+        }
+        runCatching { c?.stop() }
+        runCatching { c?.release() }
+        runCatching { s?.release() }
+    }
+
+    private companion object {
+        const val KEY_MAX_FPS_TO_ENCODER = "max-fps-to-encoder"
+        const val KEY_LOW_LATENCY = "low-latency"
+        const val KEY_PRIORITY = "priority"
+        const val KEY_MAX_B_FRAMES = "max-bframes"
+        const val KEY_OPERATING_RATE = "operating-rate"
+        val DOWNSIZE_FALLBACKS = intArrayOf(1920, 1600, 1280, 1024, 800)
     }
 }
 
 private object AnnexB {
-    fun from(buffer: ByteBuffer, config: Boolean): ByteArray {
+    fun from(buffer: ByteBuffer, config: Boolean, isHevc: Boolean = false): ByteArray {
         require(buffer.remaining() in 1..if (config) 65536 else ScreenFrames.MAX_UNIT)
         val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
         if (bytes.size >= 4 && bytes[0] == 0.toByte() && bytes[1] == 0.toByte() &&
             (bytes[2] == 1.toByte() || bytes[2] == 0.toByte() && bytes[3] == 1.toByte())) return bytes
-        if (config && bytes[0].toInt() and 31 in 7..8) return byteArrayOf(0, 0, 0, 1) + bytes
+        if (config) {
+            if (isHevc) {
+                val nalType = (bytes[0].toInt() shr 1) and 0x3F
+                if (nalType in 32..34) return byteArrayOf(0, 0, 0, 1) + bytes
+            } else if (bytes[0].toInt() and 31 in 7..8) {
+                return byteArrayOf(0, 0, 0, 1) + bytes
+            }
+        }
         val src = ByteBuffer.wrap(bytes)
         while (src.hasRemaining()) {
             require(src.remaining() >= 5)

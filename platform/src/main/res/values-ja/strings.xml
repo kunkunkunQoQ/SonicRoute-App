@@ -60,4 +60,10 @@
     <string name="notification_reject_sharing">拒否</string>
     <string name="notification_projection_standby">共有許可を保持中（現在は録音なし）</string>
     <string name="notification_revoke_projection">許可を取り消す</string>
+    <string name="notification_remote_input_active">%1$s がこの画面を操作中</string>
+    <string name="notification_remote_input_paused">ロック中はリモート操作を一時停止中</string>
+    <string name="notification_stop_remote_input">操作を停止</string>
+    <string name="notification_input_prompt_title">%1$s が画面操作の有効化をリクエストしています</string>
+    <string name="notification_input_prompt_body">SonicRoute を開いて画面共有中のリモート操作を有効にしてください。</string>
+    <string name="notification_open_remote_input">有効にする</string>
 </resources>

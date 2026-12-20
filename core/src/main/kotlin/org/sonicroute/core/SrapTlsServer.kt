@@ -43,7 +43,7 @@ class SrapTlsServer(
     private val bridge: SrapOperationBridge,
     private val bindAddress: InetAddress? = null,
     private val requestedPort: Int = 0,
-    private val maxConcurrentConnections: Int = 6,
+    private val maxConcurrentConnections: Int = 12,
     private val hotspotPrefix: Int = 0,
     private val onActiveSessionsChanged: (List<TrustedPeer>) -> Unit = {},
     onAliasChanged: (() -> Unit)? = null,
@@ -59,6 +59,7 @@ class SrapTlsServer(
         activeConnections.firstOrNull { it.sessionId == sid }?.stopPcAudio(sid, token, stream)
     })
     private val authenticatedPeers = LinkedHashMap<String, TrustedPeer>()
+    private val mediaTickets = LinkedHashMap<String, MediaAttachTicket>()
     // Includes accepted sockets before JSSE handshake and before the first application frame.
     private val acceptedSockets = LinkedHashMap<SSLSocket, Timer?>()
     private val aliases = onAliasChanged?.let { SrapAliasBinding(identity, appVersion, it, elapsedMs) }
@@ -79,6 +80,51 @@ class SrapTlsServer(
     fun aliasPrompt(): SrapAliasPrompt? = aliases?.prompt()
     fun decideAliasBinding(confirmationId: String, approve: Boolean) = aliases?.decide(confirmationId, approve)
     fun cancelAliasBinding() = aliases?.cancel()
+
+    private fun registerMediaTicket(ticket: MediaAttachTicket) {
+        val now = System.nanoTime()
+        synchronized(mediaTickets) {
+            val it = mediaTickets.values.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                if (now >= entry.expiresAtNs || (entry.sessionId == ticket.sessionId && entry.streamId == ticket.streamId)) {
+                    it.remove()
+                }
+            }
+            if (mediaTickets.size < 16) {
+                mediaTickets[ticket.token] = ticket
+            }
+        }
+    }
+
+    private fun revokeMediaTickets(sessionId: String, streamId: Long? = null) {
+        synchronized(mediaTickets) {
+            val it = mediaTickets.values.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                if (entry.sessionId == sessionId && (streamId == null || entry.streamId == streamId)) {
+                    it.remove()
+                }
+            }
+        }
+    }
+
+    private fun consumeMediaTicket(token: String, peerFingerprint: String): MediaAttachTicket? {
+        val now = System.nanoTime()
+        val candidate = synchronized(mediaTickets) {
+            val found = mediaTickets[token] ?: return null
+            if (now >= found.expiresAtNs) {
+                mediaTickets.remove(token)
+                return null
+            }
+            if (!found.peerFingerprint.equals(peerFingerprint, ignoreCase = true)) {
+                return null
+            }
+            mediaTickets.remove(token) ?: return null
+        }
+        if (!hasTrustedSession(candidate.sessionId)) return null
+        return candidate
+    }
 
     fun hasTrustedSession(sessionId: String): Boolean {
         val peer = synchronized(authenticatedPeers) { authenticatedPeers[sessionId] } ?: return false
@@ -161,6 +207,14 @@ class SrapTlsServer(
 
     fun notifyCaptureSilenced(sessionId: String, silenced: Boolean) {
         activeConnections.firstOrNull { it.sessionId == sessionId }?.notifyCaptureSilenced(silenced)
+    }
+
+    fun notifyRemoteInputState(sessionId: String, streamId: Long, state: String, engine: String?, reason: String? = null) {
+        activeConnections.firstOrNull { it.sessionId == sessionId }?.notifyRemoteInputState(streamId, state, engine, reason)
+    }
+
+    fun notifyDisplayGeometry(sessionId: String, displayWidth: Int, displayHeight: Int, rotation: Int) {
+        activeConnections.firstOrNull { it.sessionId == sessionId }?.notifyDisplayGeometry(displayWidth, displayHeight, rotation)
     }
 
     fun revokePeer(fingerprintSha256: String): Boolean {
@@ -289,9 +343,26 @@ class SrapTlsServer(
                 },
                 onClosed = { sid, _ ->
                     if (sid != null) {
+                        revokeMediaTickets(sid)
                         pcListening.disconnected(sid)
                         synchronized(authenticatedPeers) { authenticatedPeers.remove(sid) }
                         onActiveSessionsChanged(activeAuthenticatedPeers())
+                    }
+                },
+                registerMediaTicket = ::registerMediaTicket,
+                revokeMediaTickets = ::revokeMediaTickets,
+                consumeMediaTicket = ::consumeMediaTicket,
+                onMediaAttached = {
+                    synchronized(this) {
+                        if (!isRunning() || !acceptedSockets.containsKey(socket) || socket.isClosed) {
+                            throw IOException("session_expired")
+                        }
+                        acceptedSockets.put(socket, null)?.cancel()
+                        socket.soTimeout = 0
+                        runCatching {
+                            socket.tcpNoDelay = true
+                            socket.sendBufferSize = MEDIA_SOCKET_SEND_BUFFER_BYTES
+                        }
                     }
                 }
             )
@@ -330,6 +401,7 @@ class SrapTlsServer(
             conn.close()
         }
         activeConnections.clear()
+        synchronized(mediaTickets) { mediaTickets.clear() }
         synchronized(authenticatedPeers) { authenticatedPeers.clear() }
         onActiveSessionsChanged(emptyList())
         connectionPool?.shutdownNow()
@@ -339,6 +411,7 @@ class SrapTlsServer(
 
     companion object {
         private const val HANDSHAKE_TIMEOUT_MS = 10_000
+        private const val MEDIA_SOCKET_SEND_BUFFER_BYTES = 256 * 1024
 
         fun buildServerSslContext(identity: SrapServerIdentity, expectedPeerPin: String? = null): SSLContext {
             val km = singleIdentityKeyManager(identity)

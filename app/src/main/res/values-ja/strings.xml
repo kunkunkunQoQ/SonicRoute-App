@@ -391,4 +391,27 @@
     <string name="pc_projection_keep_alive_1m">停止後 1 分間保持</string>
     <string name="pc_projection_standby_hint">共有許可を保持しています（現在は録音していません）。この接続中は PC 側で再確認なしにアプリを切り替えられます。</string>
     <string name="pc_revoke_projection">共有許可を取り消す</string>
+    <string name="remote_input_accessibility_label">SonicRoute リモート操作</string>
+    <string name="remote_input_accessibility_description">SonicRoute で画面共有している間のみ、信頼済み PC からのタップ、スワイプ、スクロール、ナビゲーション、文字入力を許可します。</string>
+    <string name="pc_remote_input">PC からの画面操作を許可</string>
+    <string name="pc_remote_input_hint">一度オンにすると、画面共有中に信頼済み PC からスマホを直接操作できます。Shizuku/Root 利用時はネイティブ高速入力、それ以外はユーザー補助を使用します。</string>
+    <string name="pc_remote_input_ready_privileged">準備完了 · ネイティブ入力（Shizuku/Root）が画面共有中に自動有効になります。</string>
+    <string name="pc_remote_input_ready_a11y">準備完了 · ユーザー補助操作が画面共有中に自動有効になります。</string>
+    <string name="pc_remote_input_miui_fallback">ユーザー補助へ自動フォールバック · MIUI/HyperOS がネイティブ入力をブロックしました（開発者向けオプションの USB デバッグ（セキュリティ設定）をオンにするとフルキーボードに対応）。</string>
+    <string name="pc_remote_input_miui_needed">MIUI/HyperOS によりネイティブ入力がブロックされました。下のユーザー補助を有効にするか、USB デバッグ（セキュリティ設定）をオンにしてください。</string>
+    <string name="pc_remote_input_setup_needed">オン ·「SonicRoute リモート操作」ユーザー補助（または Shizuku/Root）を有効にしてください。</string>
+    <string name="pc_remote_input_active_fmt">%1$s が画面を操作中（%2$s）。いつでも停止できます。</string>
+    <string name="pc_remote_input_paused">画面ロック中はリモート操作を一時停止しています。</string>
+    <string name="pc_remote_input_engine_privileged">ネイティブ入力</string>
+    <string name="pc_remote_input_engine_a11y">ユーザー補助</string>
+    <string name="pc_remote_input_setup_title">リモート画面操作を有効にする</string>
+    <string name="pc_remote_input_guide_api33">1. Android の「制限付き設定」でスイッチが無効な場合は、「アプリ情報を開く」→ 右上「⋮」→「制限付き設定を許可」をタップしてください。\n2.「ユーザー補助を開く」から「SonicRoute リモート操作」をオンにします。\n\nヒント：Shizuku または Root が有効な場合は自動的にネイティブ高速入力へアップグレードされます。</string>
+    <string name="pc_remote_input_guide_legacy">「ユーザー補助を開く」から「SonicRoute リモート操作」をオンにしてください。\n\nヒント：Shizuku または Root が有効な場合は自動的にネイティブ高速入力へアップグレードされます。</string>
+    <string name="pc_remote_input_open_a11y">ユーザー補助を開く</string>
+    <string name="pc_remote_input_open_app_info">アプリ情報を開く</string>
+    <string name="pc_remote_input_stop_now">操作を停止</string>
+    <string name="pc_preferences_title">共有と操作の設定</string>
+    <string name="pc_preferences_control_on">PC 操作オン</string>
+    <string name="pc_preferences_control_off">表示のみ</string>
+    <string name="pc_preferences_auto_on">自動接続</string>
 </resources>

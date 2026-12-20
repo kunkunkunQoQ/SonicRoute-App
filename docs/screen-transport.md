@@ -6,25 +6,26 @@
 
 ## 协议
 
-现有 SRAP 会话发布 `display.mirror`，范围为 `one_projection`，可用时 `limits` 包括字符串 `codec=h264`、`maxUnit=1048576`、`reusable=1` 和授权代号 `grant`（按当前画面代次生成，不在流活跃期间变更 limits）。其他会话收到 `needs_authorization`。每次操作检查配对状态、具体会话、公钥、后端代次和本次授权。授权与 DATA 不带画面输入能力。
+现有 SRAP 会话发布 `display.mirror`，范围为 `one_projection`，可用时 `limits` 包括字符串 `codec=h264`、`maxUnit=1048576`、`reusable=1`、`fpsMax=60`、`flow=credit_v1` 和授权代号 `grant`（按当前画面代次生成，不在流活跃期间变更 limits）。其他会话收到 `needs_authorization`。每次操作检查配对状态、具体会话、公钥、后端代次和本次授权。
 
 | 操作 | 参数 | 完成回执 |
 | --- | --- | --- |
-| `display.start` | `{codec:"h264"}` | `{streamId,width,height,codec:"h264"}`。手机分配本会话唯一的非零偶数流号；同一有效投影复用重启画面时会颁发新的 `grant` 代次。 |
-| `display.next` | `{streamId,seq}`。从 0 开始逐帧递增，每次只有一个待处理请求。 | 先发一个或多个同一流号的 DATA，再回 `{streamId,seq,size,ptsUs,config,key}`。最后两个字段均为布尔值。 |
-| `stream.stop` | `{streamId}` | `{streamId,stopped}`。停止后不再发送该流的数据。标准 `cancel` 也可按请求或流号结束。 |
+| `display.start` | `{codec:"h264", flow?:"pull_v1"\|"credit_v1", maxFps?:15..60, bitRate?:500000..12000000, credit?:1..8}` | `{streamId,width,height,codec:"h264",flow?,credit?,displayWidth?,displayHeight?,rotation?}`。手机分配本会话唯一的非零偶数流号；旧客户端仅传 `{codec:"h264"}` 时沿用 `display.next` 拉帧模式。 |
+| `display.next` | `{streamId,seq}`（仅 `pull_v1` 模式）。从 0 开始逐帧递增，每次只有一个待处理请求。 | 先发一个或多个同一流号的 DATA，再回 `{streamId,seq,size,ptsUs,config,key}`。最后两个字段均为布尔值。 |
+| `display.credit` | `{streamId,consumedFrames}`（仅 `credit_v1` 模式）。客户端先注册 DATA 监听再发 `consumedFrames=0` 启动推帧，解码后增量补充信用窗口。 | `{streamId,consumedFrames}`。服务端在窗口未满时连续推送偶数流 DATA 块并紧随服务端事件 `display.frame`。 |
+| `stream.stop` | `{streamId}` | `{streamId,stopped}`。停止后不再发送该流的数据，并自动撤销绑定该画面的远程输入流。标准 `cancel` 也可按请求或流号结束。 |
 
 每个访问单元为 H.264 Annex B，DATA 块上限 32 KiB，单元上限 1 MiB。配置单元含 SPS/PPS，上限 64 KiB；其后的第一个画面是关键帧。电脑先注册流号再发送 `display.next`，收到完整单元并解码后才请求下一帧。手机在编码回调交付画面时唤醒发送线程。静止画面的等待可以持续到取消。手机只缓存至多四个待发单元、编码配置和当前发送中的单元。慢速接收方积压时，手机丢弃待发预测帧并请求关键帧恢复。电脑放弃请求下一帧时，手机在约 30 至 60 秒回收停滞的会话。
 
 编码固定画布保持授权时的显示比例，长边至多 1280，短边至多 720，16 像素对齐，目标 20 fps / 2 Mbit/s。Android 根据系统能力把应用窗口、旋转后的内容缩放到画布。重新授权可以按当前方向创建画布。Windows 通过 Media Foundation 解码、D3D11 显示硬件或软件 NV12 输出，窗口缩放保留画面比例。[Android MediaProjection](https://developer.android.com/media/grow/media-projection)
 
-## 独立应用窗口与输入
+## 系统整屏操控（`display.input`）与独立应用窗口
 
-目前随安装包交付的 SRAP 画面范围由 Android 系统捕获窗口决定。MediaProjection 回调提供尺寸、可见性和停止通知，没有提供可用于输入派发的目标应用 UID 与独立显示所有权。服务把 `display.virtual` 和 `display.input` 报告为 `unsupported`。Windows 共享窗口只绑定关闭、绘制和缩放回调。[MediaProjection.Callback](https://developer.android.com/reference/android/media/projection/MediaProjection.Callback)
+App 连接方式的系统投屏支持 **整屏远程操控**（`display.input`，`scope="mirror_display"`），与单应用独立窗口严格区分：
 
-Android 的跨设备独立应用、虚拟键盘和触摸设备方案依赖 OEM 预装特权应用取得 `COMPANION_DEVICE_APP_STREAMING` 角色。普通应用自己创建的私有显示还有 Activity 嵌入与启动限制。Shizuku 或 Root 音频后端的就绪读数不构成该角色、目标窗口或每次输入的 UID 证明。[Android 应用流式传输](https://source.android.com/docs/core/permissions/app-streaming) [独立显示活动启动规则](https://source.android.com/docs/core/display/multi_display/activity-launch)
-
-Windows Full 的已授权 ADB 功能使用工程自己的 `VirtualDisplaySource` 创建独立显示，`OwnedAppMonitor` 监听目标应用任务，既有 Native 应用窗口提供键鼠和触摸。此 helper 的输入接口只指定显示号，任务变化又由异步回调合并，不能复用为具有逐次 UID 约束的 SRAP 输入端口。已完成双端签名绑定的档案在同机 ADB 真实在线时提供「切换到 ADB 以使用独立应用窗口」；切换会结束当前 App 共享，打开独立窗口使用已有 ADB 页面。App 单通道、ADB 身份冲突、ADB 已离线或信任撤销时隐藏入口。
+- **本地强授权与双引擎自适应**：用户在手机「电脑」页开启一次「允许电脑操作屏幕」后，仅在当前已认证 mTLS 会话存在活跃 `display.mirror` 投屏流且与当前 `grant` 匹配时发布 `display.input = available`（`limits` 含 `engine=a11y|privileged`、`grant`、`proto=input_v1`、`keys=nav|full`、`wake=0|1`）。若手机已启用 Shizuku（Shell/Root）或直接 Root 且本机 `INJECT_EVENTS` 探针通过，自动使用原生 `InputManager` 高速多点触控与全键盘引擎；否则（或小米未开启安全设置被拒时）自动回退到零后台事件监听的 `RemoteControlAccessibilityService` 无障碍引擎（支持点击、长按、API 26+ 分段跟手拖动、双指缩放、滚轮、导航键与 `ACTION_SET_TEXT`/剪贴板粘贴文本输入）。
+- **独立二进制输入流（`input_v1`）**：电脑端通过 `display.input.open({displayStreamId, inputStreamId, protocol:"input_v1"})` 绑定独立奇数流号，使用 SRAP `DATA` 帧传输归一化坐标（`0..65535`）的紧凑二进制指令（`TOUCH` / `SCROLL` / `NAV_ACTION` / `KEY_EVENT` / `TEXT_COMMIT` / `PINCH_GESTURE` / `POINTER_RESET`），避免与视频控制帧互相阻塞；手机端通过 500ms 卡键看门狗、锁屏自动暂停、旋转自动释放指针与常驻通知一键 `[停止操控]` 保障安全。未开启操控时支持 `display.input.prompt` 在手机端发出引导横幅。
+- **独立应用虚拟屏边界**：跨应用独立虚拟屏多开（`display.virtual`）在无 ADB 下仍依赖 OEM 特权角色 `COMPANION_DEVICE_APP_STREAMING`，故 `display.virtual` 维持 `unsupported`。已完成双端签名绑定的档案在同机 ADB 真实在线时继续提供「切换到 ADB 以使用独立应用窗口」。[MediaProjection.Callback](https://developer.android.com/reference/android/media/projection/MediaProjection.Callback) · [Android 应用流式传输](https://source.android.com/docs/core/permissions/app-streaming)
 
 ## 可复跑检查
 

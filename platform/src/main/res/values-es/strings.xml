@@ -60,4 +60,10 @@
     <string name="notification_reject_sharing">Rechazar</string>
     <string name="notification_projection_standby">Permiso listo para reutilizar (sin grabar)</string>
     <string name="notification_revoke_projection">Revocar</string>
+    <string name="notification_remote_input_active">%1$s está controlando esta pantalla</string>
+    <string name="notification_remote_input_paused">Control remoto pausado con pantalla bloqueada</string>
+    <string name="notification_stop_remote_input">Detener control</string>
+    <string name="notification_input_prompt_title">%1$s quiere controlar tu pantalla</string>
+    <string name="notification_input_prompt_body">Abre SonicRoute para activar el control remoto durante la transmisión.</string>
+    <string name="notification_open_remote_input">Activar</string>
 </resources>

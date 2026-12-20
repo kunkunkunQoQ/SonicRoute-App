@@ -45,4 +45,10 @@
     <string name="notification_reject_sharing">Decline</string>
     <string name="notification_projection_standby">Sharing permission ready for reuse (not recording)</string>
     <string name="notification_revoke_projection">Revoke access</string>
+    <string name="notification_remote_input_active">%1$s is controlling this screen</string>
+    <string name="notification_remote_input_paused">Remote screen control paused while locked</string>
+    <string name="notification_stop_remote_input">Stop control</string>
+    <string name="notification_input_prompt_title">%1$s wants to control your screen</string>
+    <string name="notification_input_prompt_body">Open SonicRoute to turn on remote screen control during screen sharing.</string>
+    <string name="notification_open_remote_input">Turn on control</string>
 </resources>

@@ -394,4 +394,27 @@
     <string name="pc_projection_keep_alive_1m">1 minuto tras detener</string>
     <string name="pc_projection_standby_hint">La autorización sigue lista durante esta sesión (no se está grabando). El PC puede cambiar de app sin pedirla de nuevo.</string>
     <string name="pc_revoke_projection">Revocar autorización</string>
+    <string name="remote_input_accessibility_label">Control remoto de SonicRoute</string>
+    <string name="remote_input_accessibility_description">Permite a los PC de confianza tocar, deslizar, desplazarse, usar navegación y escribir texto solo mientras compartes pantalla activamente con SonicRoute.</string>
+    <string name="pc_remote_input">Permitir que el PC controle la pantalla</string>
+    <string name="pc_remote_input_hint">Actívalo una vez para controlar el teléfono durante la transmisión de pantalla. Usa Shizuku/Root nativo si está listo o Accesibilidad.</string>
+    <string name="pc_remote_input_ready_privileged">Listo · Entrada nativa (Shizuku/Root) activa durante la transmisión.</string>
+    <string name="pc_remote_input_ready_a11y">Listo · Control de Accesibilidad activo durante la transmisión.</string>
+    <string name="pc_remote_input_miui_fallback">Usando Accesibilidad · MIUI/HyperOS bloqueó la entrada nativa (activa Depuración USB Ajustes de seguridad para teclado completo).</string>
+    <string name="pc_remote_input_miui_needed">MIUI/HyperOS bloqueó la entrada nativa. Activa Accesibilidad abajo o Depuración USB (Ajustes de seguridad).</string>
+    <string name="pc_remote_input_setup_needed">Activado · Activa el servicio de Accesibilidad (o Shizuku/Root) para permitir el control.</string>
+    <string name="pc_remote_input_active_fmt">%1$s está controlando la pantalla (%2$s). Puedes detenerlo en cualquier momento.</string>
+    <string name="pc_remote_input_paused">El control remoto está pausado con el teléfono bloqueado.</string>
+    <string name="pc_remote_input_engine_privileged">Entrada nativa</string>
+    <string name="pc_remote_input_engine_a11y">Accesibilidad</string>
+    <string name="pc_remote_input_setup_title">Activar control remoto de pantalla</string>
+    <string name="pc_remote_input_guide_api33">1. Si Android muestra \"Ajuste restringido\", pulsa Abrir info de la app → menú (⋮) → Permitir ajustes restringidos.\n2. Pulsa Abrir Accesibilidad y activa \"Control remoto de SonicRoute\".\n\nConsejo: Si ya usas Shizuku o Root, SonicRoute usa entrada nativa automáticamente.</string>
+    <string name="pc_remote_input_guide_legacy">Pulsa Abrir Accesibilidad y activa \"Control remoto de SonicRoute\".\n\nConsejo: Si ya usas Shizuku o Root, SonicRoute usa entrada nativa automáticamente.</string>
+    <string name="pc_remote_input_open_a11y">Abrir Accesibilidad</string>
+    <string name="pc_remote_input_open_app_info">Abrir info de la app</string>
+    <string name="pc_remote_input_stop_now">Detener control</string>
+    <string name="pc_preferences_title">Ajustes de uso compartido y control</string>
+    <string name="pc_preferences_control_on">Control PC activado</string>
+    <string name="pc_preferences_control_off">Solo ver</string>
+    <string name="pc_preferences_auto_on">Conexión automática</string>
 </resources>

@@ -60,4 +60,10 @@
     <string name="notification_reject_sharing">거절</string>
     <string name="notification_projection_standby">공유 권한 유지 중 (녹음 안 함)</string>
     <string name="notification_revoke_projection">권한 철회</string>
+    <string name="notification_remote_input_active">%1$s에서 이 화면을 제어 중</string>
+    <string name="notification_remote_input_paused">잠금 화면에서는 원격 제어가 일시 중지됩니다</string>
+    <string name="notification_stop_remote_input">제어 중지</string>
+    <string name="notification_input_prompt_title">%1$s에서 화면 제어 활성화를 요청했습니다</string>
+    <string name="notification_input_prompt_body">SonicRoute를 열어 화면 공유 중 원격 제어를 켜세요.</string>
+    <string name="notification_open_remote_input">켜기</string>
 </resources>

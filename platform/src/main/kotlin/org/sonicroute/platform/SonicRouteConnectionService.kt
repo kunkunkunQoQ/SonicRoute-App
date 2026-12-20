@@ -60,6 +60,7 @@ class SonicRouteConnectionService : Service() {
                     ConnectionAction.STOP_PHONE_AUDIO -> runtime.stopSharingPlayback()
                     ConnectionAction.REVOKE_PROJECTION -> runtime.stopAllSharing()
                     ConnectionAction.REJECT_SHARING -> runtime.dismissSharingRequestById(action.request)
+                    ConnectionAction.STOP_REMOTE_INPUT -> runtime.stopRemoteInputByUser()
                     else -> if (!runtime.isForegroundServiceRunning() && !runtime.isForegroundServiceStarting()) stopSelf(startId)
                 }
                 return if (runtime.standaloneWindow && runtime.isForegroundServiceRunning()) START_STICKY else START_NOT_STICKY
@@ -95,6 +96,7 @@ class SonicRouteConnectionService : Service() {
     override fun onDestroy() {
         main.removeCallbacks(postCopyGain)
         cancelSharingRequestNotification(this)
+        cancelRemoteInputPromptNotification(this)
         (application as? FloatingWindowHost)?.onWindowServiceDestroyed(this)
         if (activeInstance === this) {
             activeInstance = null
@@ -206,6 +208,7 @@ class SonicRouteConnectionService : Service() {
         const val SHARING_REQUEST_CHANNEL_ID = "sonicroute_sharing_requests"
         const val NOTIFICATION_ID = 2001
         const val SHARING_REQUEST_NOTIFICATION_ID = 2002
+        const val INPUT_PROMPT_NOTIFICATION_ID = 2003
         const val ACTION_START_OR_UPDATE = "org.sonicroute.platform.action.START_OR_UPDATE"
         private const val EXTRA_LOCAL_PLAYBACK = "local_playback"
         private const val EXTRA_STANDALONE_WINDOW = "standalone_window"
@@ -310,6 +313,39 @@ class SonicRouteConnectionService : Service() {
                 mgr.notify(NOTIFICATION_ID, buildStatusNotification(context.applicationContext, snap))
                 syncSharingRequestNotification(context.applicationContext, snap)
             }
+        }
+
+        fun showRemoteInputPromptNotification(context: Context, peerName: String) {
+            val mgr = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val words = AppAppearance.forStrings(context)
+            val openIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("sonicroute_open_tab", "pc")
+                putExtra("sonicroute_focus_remote_input", true)
+            } ?: return
+            val openPi = PendingIntent.getActivity(
+                context,
+                215,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = Notification.Builder(context, SHARING_REQUEST_CHANNEL_ID)
+                .setSmallIcon(R.drawable.brand_mark)
+                .setContentTitle(words.getString(R.string.notification_input_prompt_title, peerName))
+                .setContentText(words.getString(R.string.notification_input_prompt_body))
+                .setStyle(Notification.BigTextStyle().bigText(words.getString(R.string.notification_input_prompt_body)))
+                .setCategory(Notification.CATEGORY_STATUS)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setAutoCancel(true)
+                .setTimeoutAfter(30_000L)
+                .setContentIntent(openPi)
+                .addAction(Notification.Action.Builder(null, words.getString(R.string.notification_open_remote_input), openPi).build())
+            runCatching { mgr.notify(INPUT_PROMPT_NOTIFICATION_ID, builder.build()) }
+        }
+
+        fun cancelRemoteInputPromptNotification(context: Context) {
+            val mgr = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            runCatching { mgr.cancel(INPUT_PROMPT_NOTIFICATION_ID) }
         }
 
         private fun cancelSharingRequestNotification(context: Context) {
@@ -461,6 +497,14 @@ class SonicRouteConnectionService : Service() {
                     add(words.getString(if (it.phase == PcListenPhase.PLAYING) R.string.notification_pc_playing
                         else R.string.notification_pc_waiting, name(it.source.peer)))
                 }
+                if (snap.remoteInput.active) {
+                    val peerLabel = name(snap.remoteInput.activePeer!!)
+                    add(words.getString(
+                        if (snap.remoteInput.pausedForLock) R.string.notification_remote_input_paused
+                        else R.string.notification_remote_input_active,
+                        peerLabel
+                    ))
+                }
                 snap.screenSharing?.let { add(words.getString(if (it.connected) R.string.notification_screen_sending
                     else R.string.notification_screen_waiting, name(it.peer))) }
                 snap.playbackSharing?.let { add(words.getString(if (it.recording) R.string.notification_audio_sending
@@ -531,6 +575,7 @@ class SonicRouteConnectionService : Service() {
                             ConnectionAction.OPEN_AUDIO -> R.string.notification_local_title
                             ConnectionAction.REVOKE_PROJECTION -> R.string.notification_revoke_projection
                             ConnectionAction.REJECT_SHARING -> R.string.notification_reject_sharing
+                            ConnectionAction.STOP_REMOTE_INPUT -> R.string.notification_stop_remote_input
                         }
                         val label = if (labelId == R.string.notification_local_copy_unmute)
                             words.getString(labelId, action.localGain!!.toPercent) else words.getString(labelId)

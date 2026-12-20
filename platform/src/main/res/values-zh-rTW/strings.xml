@@ -60,4 +60,10 @@
     <string name="notification_reject_sharing">拒絕</string>
     <string name="notification_projection_standby">已保持共用授權（目前未錄製）</string>
     <string name="notification_revoke_projection">撤銷授權</string>
+    <string name="notification_remote_input_active">%1$s 正在操控螢幕</string>
+    <string name="notification_remote_input_paused">鎖定螢幕期間已暫停遠端操控</string>
+    <string name="notification_stop_remote_input">停止操控</string>
+    <string name="notification_input_prompt_title">%1$s 請求開啟操控手機螢幕</string>
+    <string name="notification_input_prompt_body">點擊進入 SonicRoute 開啟「允許電腦操作螢幕」並完成授權。</string>
+    <string name="notification_open_remote_input">去開啟</string>
 </resources>

@@ -392,4 +392,27 @@
     <string name="pc_projection_keep_alive_1m">停止後保留 1 分鐘</string>
     <string name="pc_projection_standby_hint">已保持共用授權（目前未錄製），本次連線期間電腦切換或重新收聽應用無需再次確認。</string>
     <string name="pc_revoke_projection">撤銷共用授權</string>
+    <string name="remote_input_accessibility_label">SonicRoute 遠端操控</string>
+    <string name="remote_input_accessibility_description">僅在您主動透過 SonicRoute 向已信任電腦投螢幕期間，允許電腦進行點擊、滑動、捲動、系統導覽鍵與文字輸入。</string>
+    <string name="pc_remote_input">允許電腦操作螢幕</string>
+    <string name="pc_remote_input_hint">開啟一次後，已信任電腦在投螢幕期間即可直接操控手機。已啟用 Shizuku/Root 時自動使用原生高速輸入，否則使用無障礙服務。</string>
+    <string name="pc_remote_input_ready_privileged">已就緒 · 原生輸入（Shizuku/Root），投螢幕期間自動可用。</string>
+    <string name="pc_remote_input_ready_a11y">已就緒 · 無障礙操控，投螢幕期間自動可用。</string>
+    <string name="pc_remote_input_miui_fallback">已自動降級為無障礙操控 · 小米系統攔截了原生輸入（開啟開發人員選項中的「USB 偵錯（安全設定）」可解鎖完整鍵盤與高速多點觸控）。</string>
+    <string name="pc_remote_input_miui_needed">小米系統攔截了原生輸入。請在下方開啟無障礙服務，或在開發人員選項開啟「USB 偵錯（安全設定）」。</string>
+    <string name="pc_remote_input_setup_needed">已開啟開關 · 請開啟「SonicRoute 遠端操控」無障礙服務（或啟用 Shizuku/Root）即可使用。</string>
+    <string name="pc_remote_input_active_fmt">%1$s 正在操控螢幕（%2$s），可隨時停止。</string>
+    <string name="pc_remote_input_paused">手機已鎖定螢幕，遠端操控已自動暫停。</string>
+    <string name="pc_remote_input_engine_privileged">原生輸入</string>
+    <string name="pc_remote_input_engine_a11y">無障礙</string>
+    <string name="pc_remote_input_setup_title">開啟遠端操控手機螢幕</string>
+    <string name="pc_remote_input_guide_api33">1. 若 Android 提示「受限設定」導致開關變灰：先點「開啟應用程式資訊」→ 右上角「⋮」→「允許受限設定」。\n2. 再點「開啟無障礙設定」→ 找到並開啟「SonicRoute 遠端操控」。\n\n提示：如已在「聲音」頁啟用 Shizuku 或 Root，投螢幕時會自動升級為高速原生輸入。</string>
+    <string name="pc_remote_input_guide_legacy">點擊「開啟無障礙設定」，找到並開啟「SonicRoute 遠端操控」即可。\n\n提示：如已在「聲音」頁啟用 Shizuku 或 Root，投螢幕時會自動升級為高速原生輸入。</string>
+    <string name="pc_remote_input_open_a11y">開啟無障礙設定</string>
+    <string name="pc_remote_input_open_app_info">開啟應用程式資訊</string>
+    <string name="pc_remote_input_stop_now">停止目前操控</string>
+    <string name="pc_preferences_title">共享與操控設定</string>
+    <string name="pc_preferences_control_on">允許電腦操控</string>
+    <string name="pc_preferences_control_off">投螢幕僅檢視</string>
+    <string name="pc_preferences_auto_on">自動連線</string>
 </resources>

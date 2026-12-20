@@ -393,4 +393,27 @@
     <string name="pc_projection_keep_alive_1m">1 Minute nach Stopp</string>
     <string name="pc_projection_standby_hint">Die Freigabe bleibt für diese Sitzung bereit (derzeit keine Aufnahme). Ihr PC kann Apps ohne erneute Abfrage wechseln.</string>
     <string name="pc_revoke_projection">Freigabe widerrufen</string>
+    <string name="remote_input_accessibility_label">SonicRoute Fernsteuerung</string>
+    <string name="remote_input_accessibility_description">Ermöglicht vertrauenswürdigen PCs Tippen, Wischen, Scrollen, Navigation und Texteingabe ausschließlich während einer aktiven SonicRoute-Bildschirmfreigabe.</string>
+    <string name="pc_remote_input">PC darf Bildschirm steuern</string>
+    <string name="pc_remote_input_hint">Einmal aktivieren, damit vertrauenswürdige PCs das Gerät während der Bildschirmfreigabe steuern können. Nutzt Shizuku/Root nativ oder Bedienungshilfen.</string>
+    <string name="pc_remote_input_ready_privileged">Bereit · Native Eingabe (Shizuku/Root) bei aktiver Bildschirmfreigabe.</string>
+    <string name="pc_remote_input_ready_a11y">Bereit · Steuerung über Bedienungshilfen bei aktiver Bildschirmfreigabe.</string>
+    <string name="pc_remote_input_miui_fallback">Fallback auf Bedienungshilfen · Native Eingabe von MIUI/HyperOS blockiert (USB-Debugging Sicherheitseinstellungen für volle Tastatur aktivieren).</string>
+    <string name="pc_remote_input_miui_needed">Native Eingabe von MIUI/HyperOS blockiert. Bedienungshilfen unten aktivieren oder USB-Debugging (Sicherheitseinstellungen) einschalten.</string>
+    <string name="pc_remote_input_setup_needed">Aktiviert · Bedienungshilfe „SonicRoute Fernsteuerung“ (oder Shizuku/Root) einschalten.</string>
+    <string name="pc_remote_input_active_fmt">%1$s steuert diesen Bildschirm (%2$s). Jederzeit stoppbar.</string>
+    <string name="pc_remote_input_paused">Fernsteuerung ist im Sperrbildschirm pausiert.</string>
+    <string name="pc_remote_input_engine_privileged">Native Eingabe</string>
+    <string name="pc_remote_input_engine_a11y">Bedienungshilfen</string>
+    <string name="pc_remote_input_setup_title">Fernsteuerung aktivieren</string>
+    <string name="pc_remote_input_guide_api33">1. Falls Android den Schalter wegen „Eingeschränkte Einstellungen“ sperrt: App-Info öffnen → Menü (⋮) → Eingeschränkte Einstellungen zulassen.\n2. Bedienungshilfen öffnen und „SonicRoute Fernsteuerung“ aktivieren.\n\nTipp: Mit aktivem Shizuku oder Root nutzt SonicRoute automatisch schnelle native Eingabe.</string>
+    <string name="pc_remote_input_guide_legacy">Bedienungshilfen öffnen und „SonicRoute Fernsteuerung“ aktivieren.\n\nTipp: Mit aktivem Shizuku oder Root nutzt SonicRoute automatisch schnelle native Eingabe.</string>
+    <string name="pc_remote_input_open_a11y">Bedienungshilfen öffnen</string>
+    <string name="pc_remote_input_open_app_info">App-Info öffnen</string>
+    <string name="pc_remote_input_stop_now">Steuerung stoppen</string>
+    <string name="pc_preferences_title">Freigabe- &amp; Steuerungseinstellungen</string>
+    <string name="pc_preferences_control_on">PC-Steuerung an</string>
+    <string name="pc_preferences_control_off">Nur Ansicht</string>
+    <string name="pc_preferences_auto_on">Auto-Verbinden</string>
 </resources>

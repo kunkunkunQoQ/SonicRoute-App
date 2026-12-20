@@ -60,4 +60,10 @@
     <string name="notification_reject_sharing">Отклонить</string>
     <string name="notification_projection_standby">Доступ сохранён (запись не ведётся)</string>
     <string name="notification_revoke_projection">Отозвать</string>
+    <string name="notification_remote_input_active">%1$s управляет этим экраном</string>
+    <string name="notification_remote_input_paused">Управление приостановлено на экране блокировки</string>
+    <string name="notification_stop_remote_input">Остановить</string>
+    <string name="notification_input_prompt_title">%1$s запрашивает управление экраном</string>
+    <string name="notification_input_prompt_body">Откройте SonicRoute, чтобы разрешить управление экраном во время трансляции.</string>
+    <string name="notification_open_remote_input">Включить</string>
 </resources>

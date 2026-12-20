@@ -64,7 +64,8 @@ data class SonicRouteRuntimeSnapshot(
     val bootStartEnabled: Boolean = false,
     val autoConnectLanEnabled: Boolean = false,
     val projectionKeepAliveMode: ProjectionKeepAliveMode = ProjectionKeepAliveMode.SESSION,
-    val sharingAlertEnabled: Boolean = true
+    val sharingAlertEnabled: Boolean = true,
+    val remoteInput: RemoteInputStatus = RemoteInputStatus()
 ) {
     val sharingRequest: LocalSharingRequest? get() = sharingRequests.firstOrNull()
 }
@@ -81,6 +82,7 @@ data class SonicRouteRuntimeSnapshot(
 class SonicRouteRuntime private constructor(context: Context) {
 
     private val appContext = context.applicationContext
+    @Volatile private var initialized = false
     private val compatibilitySettings = appContext.getSharedPreferences("compatibility", Context.MODE_PRIVATE)
     init {
         compatibilityEvents.setEnabled(compatibilitySettings.getBoolean("report_enabled", false))
@@ -154,6 +156,8 @@ class SonicRouteRuntime private constructor(context: Context) {
         private set
     var sharingAlertEnabled: Boolean = sharingSettings.getBoolean(KEY_SHARING_ALERT, true)
         private set
+    var remoteInputEnabled: Boolean = sharingSettings.getBoolean(KEY_REMOTE_INPUT, false)
+        private set
     var bootStartEnabled: Boolean = startupSettings.getBoolean(KEY_BOOT_START, false)
         private set
     var autoConnectLanEnabled: Boolean = startupSettings.getBoolean(KEY_AUTO_CONNECT_LAN, false)
@@ -178,7 +182,24 @@ class SonicRouteRuntime private constructor(context: Context) {
     private val sharedScreen: SharedScreenProjection = SharedScreenProjection(
         context = appContext,
         projectionSession = projectionSession,
+        onGeometryChanged = ::onScreenGeometryChanged,
         changed = ::onProjectionStateChanged
+    )
+    private val remoteInputController: RemoteInputController = RemoteInputController(
+        context = appContext,
+        sharedScreen = sharedScreen,
+        permissionSnapshot = { lastPermissionSnapshot },
+        preferredBackend = { backendPreference.mode },
+        onStateChanged = ::onRemoteInputControllerChanged,
+        onNotifySessionState = { sid, streamId, state, engine, reason ->
+            lanController.onRemoteInputStateChanged(sid, streamId, state, engine, reason)
+        },
+        onPromptRequested = { peer ->
+            val peerName = lastLanState.connectedPeers.firstOrNull { it.fingerprintSha256 == peer }?.displayName
+                ?: peer.take(12)
+            SonicRouteConnectionService.showRemoteInputPromptNotification(appContext, peerName)
+        },
+        initialEnabled = remoteInputEnabled
     )
     private val nativeAppRouting = NativeAppRouting(appContext, ::onNativeAppRoutingChanged) { generation, reading ->
         permissionSession?.directRootLost(generation, reading)
@@ -218,7 +239,13 @@ class SonicRouteRuntime private constructor(context: Context) {
         requestLocalSharing = ::requestLocalSharing,
         cancelLocalSharing = sharingPrompts::withdraw,
         cancelLocalSharingByKind = ::cancelLocalSharingByKind,
-        controlSharedMedia = ::controlSharedMedia
+        controlSharedMedia = ::controlSharedMedia,
+        openRemoteInputSession = { session, peer, displayStreamId, inputStreamId ->
+            remoteInputController.openSession(session, peer, displayStreamId, inputStreamId)
+        },
+        promptRemoteInputUser = { _, peer ->
+            remoteInputController.promptUser(peer)
+        }
     )
 
     private var feasibilityRunner: PrivilegedFeasibilityRunner? = null
@@ -228,6 +255,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         if (bootStartEnabled) syncBootReceiverComponent(true)
         lanController.initIdentityAsync()
         audioController.setAutomationMonitoring(automation.active)
+        initialized = true
     }
 
     fun isForegroundServiceRunning(): Boolean = fgsRunning
@@ -274,14 +302,19 @@ class SonicRouteRuntime private constructor(context: Context) {
                 ?.let { NotificationShare(it, sharing.grantId.toString()) }
         }
         val play = snap.permissions.entry(Capability.PLAY_AUDIO)
-        val lanActions = connectionShortcuts(online, peers.size > 1, snap.lan.pcListening,
-            play.status == CapabilityStatus.AVAILABLE && play.limits["pcm"] == SrapPcmInput.FORMAT,
-            screen, playback, snap.sharingRequest != null || snap.lan.pendingPairing != null ||
-                snap.lan.aliasBinding != null || snap.lan.approvedNearbyPairing != null,
-            reusableProjection = projectionSession.isActive,
-            idleProjection = projectionSession.isActive && screen == null && playback == null).map {
-                    if (it.action == ConnectionAction.OPEN_PC) notificationPcShortcut(snap) else it
-                }
+        val lanActions = buildList {
+            if (snap.remoteInput.active) {
+                add(ConnectionShortcut(ConnectionAction.STOP_REMOTE_INPUT, request = snap.remoteInput.activePeer))
+            }
+            addAll(connectionShortcuts(online, peers.size > 1, snap.lan.pcListening,
+                play.status == CapabilityStatus.AVAILABLE && play.limits["pcm"] == SrapPcmInput.FORMAT,
+                screen, playback, snap.sharingRequest != null || snap.lan.pendingPairing != null ||
+                    snap.lan.aliasBinding != null || snap.lan.approvedNearbyPairing != null,
+                reusableProjection = projectionSession.isActive,
+                idleProjection = projectionSession.isActive && screen == null && playback == null).map {
+                if (it.action == ConnectionAction.OPEN_PC) notificationPcShortcut(snap) else it
+            })
+        }.take(3)
         if (localActions.isEmpty()) return lanActions
         val pending = snap.sharingRequest != null || snap.lan.pendingPairing != null || snap.lan.approvedNearbyPairing != null || snap.lan.aliasBinding != null
         val pc = if (pending) listOf(notificationPcShortcut(snap)) + lanActions.filter { it.action != ConnectionAction.OPEN_PC }
@@ -359,10 +392,48 @@ class SonicRouteRuntime private constructor(context: Context) {
     }
 
     private fun onProjectionStateChanged() {
+        if (!initialized || Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(::onProjectionStateChanged)
+            return
+        }
+        remoteInputController.onMirrorGrantChanged(sharedScreen.capability().limits["grant"])
         onLocalCapabilitiesObserved(lastLocalCapabilities)
         refreshNotificationIfRunning()
         publish()
     }
+
+    private fun onRemoteInputControllerChanged() {
+        if (!initialized || Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(::onRemoteInputControllerChanged)
+            return
+        }
+        onLocalCapabilitiesObserved(lastLocalCapabilities)
+        refreshNotificationIfRunning()
+        publish()
+    }
+
+    private fun onScreenGeometryChanged(session: String, geometry: DisplayGeometry) {
+        remoteInputController.onDisplayGeometryChanged(geometry)
+        lanController.onDisplayGeometryChanged(session, geometry)
+    }
+
+    fun setRemoteInputEnabled(enabled: Boolean) {
+        if (remoteInputEnabled == enabled) return
+        remoteInputEnabled = enabled
+        sharingSettings.edit().putBoolean(KEY_REMOTE_INPUT, enabled).apply()
+        reconcileResources()
+        if (enabled && backendPreference.mode != Backend.STANDARD && hasFocusedAppWindow()) {
+            permissionSession?.enterForeground()
+        }
+        remoteInputController.setEnabledByUser(enabled)
+        if (enabled) SonicRouteConnectionService.cancelRemoteInputPromptNotification(appContext)
+    }
+
+    fun stopRemoteInputByUser() {
+        remoteInputController.stopActiveControlByUser()
+    }
+
+    fun isAccessibilityInputEnabled(): Boolean = RemoteControlAccessibilityService.isEnabledInSettings(appContext)
 
     private fun onCaptureTargetsChanged(session: String, selection: CaptureTargetSelection) {
         lanController.onCaptureTargetsChanged(session, selection)
@@ -530,7 +601,8 @@ class SonicRouteRuntime private constructor(context: Context) {
         bootStartEnabled = bootStartEnabled,
         autoConnectLanEnabled = autoConnectLanEnabled,
         projectionKeepAliveMode = projectionKeepAliveMode,
-        sharingAlertEnabled = sharingAlertEnabled
+        sharingAlertEnabled = sharingAlertEnabled,
+        remoteInput = remoteInputController.status()
     )
 
     // --- 1. UI Lifecycle ---
@@ -1137,6 +1209,7 @@ class SonicRouteRuntime private constructor(context: Context) {
 
             // A selected output and an armed preference each need backend revocation events.
             if (lc.shouldHoldPermissionListeners || floatingAudioVisible && backendPreference.mode != Backend.STANDARD ||
+                (remoteInputEnabled && lc.activeSessionCount > 0 && backendPreference.mode != Backend.STANDARD) ||
                 nativeAppRouting.state.active || nativeRouteRules.active ||
                 permissionSession?.awaitingAuthorization == true) {
                 ensurePermissionSessionStarted()
@@ -1203,12 +1276,9 @@ class SonicRouteRuntime private constructor(context: Context) {
         nativeRouteRules.backendChanged(snapshot)
         nativeAppRouting.backendChanged(snapshot)
         if (genChanged) {
-            val replacingBackend = lastKnownGeneration >= 0
             lastKnownGeneration = snapshot.generation
-            if (replacingBackend) {
-                sharingPrompts.clear()
-                projectionSession.stop()
-            }
+            // MediaProjection and local sharing prompts are standard Android APIs bound to the
+            // trusted peer session, independent of Shizuku/DirectRoot backend generation transitions.
             probeInProgress = false
             feasibilityRunner?.cancelActive()
             lastFeasibilityReport = null
@@ -1218,10 +1288,16 @@ class SonicRouteRuntime private constructor(context: Context) {
                 return
             }
         }
+        val desiredInputCap = remoteInputController.capability(sharedScreen.state?.peer)
+        if (snapshot.entry(Capability.REMOTE_INPUT) != desiredInputCap) {
+            onLocalCapabilitiesObserved(lastLocalCapabilities)
+            return
+        }
         if (lastPermissionSnapshot !== snapshot) return
         lanController.onPermissionSnapshotChanged(snapshot)
         publish()
         if (listeners.isEmpty() && !lifecycleMachine.snapshot().shouldHoldPermissionListeners &&
+            !(remoteInputEnabled && lifecycleMachine.snapshot().activeSessionCount > 0 && backendPreference.mode != Backend.STANDARD) &&
             !nativeAppRouting.state.active && !nativeRouteRules.active && permissionSession?.awaitingAuthorization == false) {
             main.removeCallbacks(releaseAuthorization)
             main.post(releaseAuthorization)
@@ -1234,6 +1310,7 @@ class SonicRouteRuntime private constructor(context: Context) {
             (Capability.PROMPT_SHARING to CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "local_confirmation",
                 limits = mapOf("targets" to "1", "status" to "1", "cancel" to "1"))) +
             (Capability.MIRROR_DISPLAY to sharedScreen.capability()) +
+            (Capability.REMOTE_INPUT to remoteInputController.capability(sharedScreen.state?.peer)) +
             (Capability.MEDIA_CONTROL to mediaCapability())
         val current = permissionSession?.currentSnapshot() ?: return
         permissionSession?.updateCapabilities(current.generation, lastLocalCapabilities)
@@ -1375,6 +1452,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         internal const val KEY_AUTO_CONNECT_LAN = "auto_connect_lan"
         internal const val KEY_PROJECTION_KEEP_ALIVE = "projection_keep_alive"
         internal const val KEY_SHARING_ALERT = "sharing_request_alert"
+        internal const val KEY_REMOTE_INPUT = "remote_input_enabled"
 
         @Volatile private var instance: SonicRouteRuntime? = null
 

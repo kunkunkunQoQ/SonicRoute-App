@@ -60,4 +60,10 @@
     <string name="notification_reject_sharing">Ablehnen</string>
     <string name="notification_projection_standby">Freigabe bereit zur Wiederverwendung (keine Aufnahme)</string>
     <string name="notification_revoke_projection">Widerrufen</string>
+    <string name="notification_remote_input_active">%1$s steuert diesen Bildschirm</string>
+    <string name="notification_remote_input_paused">Fernsteuerung im Sperrbildschirm pausiert</string>
+    <string name="notification_stop_remote_input">Steuerung stoppen</string>
+    <string name="notification_input_prompt_title">%1$s möchte Ihren Bildschirm steuern</string>
+    <string name="notification_input_prompt_body">Öffnen Sie SonicRoute, um die Bildschirmsteuerung während der Freigabe zu aktivieren.</string>
+    <string name="notification_open_remote_input">Aktivieren</string>
 </resources>

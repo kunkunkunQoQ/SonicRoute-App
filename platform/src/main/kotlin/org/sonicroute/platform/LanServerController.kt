@@ -16,6 +16,9 @@ import org.sonicroute.core.LanHandover
 import org.sonicroute.core.AudioOutputSink
 import org.sonicroute.core.AudioSinkNormalizer
 import org.sonicroute.core.CaptureTargetSelection
+import org.sonicroute.core.DisplayOpenOptions
+import org.sonicroute.core.RemoteInputSessionInfo
+import org.sonicroute.core.RemoteInputSink
 import org.sonicroute.core.OperationResult
 import org.sonicroute.core.PairingWindowController
 import org.sonicroute.core.PendingPairingRequest
@@ -92,7 +95,11 @@ class LanServerController(
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val onSessionLimitsChanged: () -> Unit = {},
     private val controlSharedMedia: (String, String, Long?, (OperationResult<MediaPlayerSnapshot>) -> Unit) -> AutoCloseable =
-        { _, _, _, done -> done(OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)); AutoCloseable {} }
+        { _, _, _, done -> done(OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)); AutoCloseable {} },
+    private val openRemoteInputSession: (String, String, Long, Long) -> OperationResult<Pair<RemoteInputSessionInfo, RemoteInputSink>> =
+        { _, _, _, _ -> OperationResult.Failure(ProtocolError.UNSUPPORTED) },
+    private val promptRemoteInputUser: (String, String) -> OperationResult<String> =
+        { _, _ -> OperationResult.Failure(ProtocolError.UNSUPPORTED) }
 ) : AutoCloseable {
 
     private val appContext = context.applicationContext
@@ -186,8 +193,32 @@ class LanServerController(
                 }
             }
         override fun grantsDisplay(session: String, peer: String) = sharedScreen?.granted(session, peer) == true
-        override fun openDisplay(session: String, peer: String, revision: Long) = openAudioResource(session, revision) {
-            sharedScreen?.open(session, peer) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+        override fun openDisplay(session: String, peer: String, revision: Long) =
+            openDisplay(session, peer, revision, DisplayOpenOptions())
+        override fun openDisplay(session: String, peer: String, revision: Long, options: DisplayOpenOptions) =
+            openAudioResource(session, revision, timeoutSeconds = 5L) {
+                sharedScreen?.open(session, peer, options) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
+            }
+        override fun openRemoteInput(
+            session: String,
+            peer: String,
+            revision: Long,
+            displayStreamId: Long,
+            inputStreamId: Long
+        ): OperationResult<Pair<RemoteInputSessionInfo, RemoteInputSink>> {
+            if (closed || !enabled || tlsServer?.hasTrustedSession(session) != true) {
+                return OperationResult.Failure(ProtocolError.STALE_SESSION)
+            }
+            if (permissionSnapshotProvider().capabilityRevision != revision) {
+                return OperationResult.Failure(ProtocolError.STALE_SESSION, "capability_revision_mismatch", retryable = true)
+            }
+            return openRemoteInputSession(session, peer, displayStreamId, inputStreamId)
+        }
+        override fun promptRemoteInput(session: String, peer: String, revision: Long): OperationResult<String> {
+            if (closed || !enabled || tlsServer?.hasTrustedSession(session) != true) {
+                return OperationResult.Failure(ProtocolError.STALE_SESSION)
+            }
+            return promptRemoteInputUser(session, peer)
         }
         override fun grantsCapture(session: String, peer: String) = sharedCapture?.granted(session, peer) == true
         override fun openCapture(session: String, revision: Long, peer: String, app: String) =
@@ -358,17 +389,19 @@ class LanServerController(
     private fun audioTimeout() = OperationResult.Failure(ProtocolError.TIMEOUT, "audio_command_timeout")
 
     private fun <T> runAudioCommand(sessionId: String, revision: Long, action: () -> OperationResult<T>): OperationResult<T> =
-        runAudioCommand(sessionId, revision, {}, action)
+        runAudioCommand(sessionId, revision, {}, action = action)
 
     private fun <T : AutoCloseable> openAudioResource(sessionId: String, revision: Long,
+        timeoutSeconds: Long = 3L,
         action: () -> OperationResult<T>): OperationResult<T> =
         runAudioCommand(sessionId, revision, { result ->
             if (result is OperationResult.Done) runCatching { result.value.close() }
-        }, action)
+        }, timeoutSeconds = timeoutSeconds, action = action)
 
     private fun <T> runAudioCommand(sessionId: String, revision: Long, onAbandoned: (OperationResult<T>) -> Unit,
+        timeoutSeconds: Long = 3L,
         action: () -> OperationResult<T>): OperationResult<T> =
-        onAudioThread<OperationResult<T>>(audioTimeout(), onAbandoned) {
+        onAudioThread<OperationResult<T>>(audioTimeout(), onAbandoned, timeoutSeconds = timeoutSeconds) {
             when {
                 closed || !enabled -> OperationResult.Failure(ProtocolError.STALE_SESSION, "listener_inactive")
                 tlsServer?.hasTrustedSession(sessionId) != true -> OperationResult.Failure(ProtocolError.STALE_SESSION, "session_not_current")
@@ -380,7 +413,7 @@ class LanServerController(
 
     // All ownership changes, Android writes, readbacks and UI notifications share one looper.
     private fun <T> onAudioThread(timeout: T, onAbandoned: (T) -> Unit = {},
-        mustRun: Boolean = false, action: () -> T): T {
+        mustRun: Boolean = false, timeoutSeconds: Long = 3L, action: () -> T): T {
         if (Looper.myLooper() == main.looper) return action()
         val completion = java.util.concurrent.CompletableFuture<T>()
         val task = Runnable {
@@ -397,7 +430,7 @@ class LanServerController(
         if (!main.post(task)) return timeout
         fun abandon(): T = if (completion.cancel(false)) timeout else completion.getNow(timeout)
         return try {
-            completion.get(3, java.util.concurrent.TimeUnit.SECONDS)
+            completion.get(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
             abandon()
         } catch (_: InterruptedException) {
@@ -609,6 +642,26 @@ class LanServerController(
         worker.execute {
             if (!closed && server === tlsServer) {
                 runCatching { server.notifyCaptureSilenced(sessionId, silenced) }
+            }
+        }
+    }
+
+    fun onRemoteInputStateChanged(sessionId: String, streamId: Long, state: String, engine: String?, reason: String? = null) {
+        val server = tlsServer ?: return
+        if (closed) return
+        worker.execute {
+            if (!closed && server === tlsServer) {
+                runCatching { server.notifyRemoteInputState(sessionId, streamId, state, engine, reason) }
+            }
+        }
+    }
+
+    fun onDisplayGeometryChanged(sessionId: String, geometry: DisplayGeometry) {
+        val server = tlsServer ?: return
+        if (closed) return
+        worker.execute {
+            if (!closed && server === tlsServer) {
+                runCatching { server.notifyDisplayGeometry(sessionId, geometry.width, geometry.height, geometry.rotationDegrees) }
             }
         }
     }

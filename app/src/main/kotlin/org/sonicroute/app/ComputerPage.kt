@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.SpannableStringBuilder
@@ -23,6 +25,7 @@ import org.sonicroute.core.TrustedPeer
 import org.sonicroute.platform.LanServerState
 import org.sonicroute.platform.LocalSharingRequest
 import org.sonicroute.platform.ProjectionKeepAliveMode
+import org.sonicroute.platform.RemoteInputEngineKind
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 
@@ -65,6 +68,10 @@ internal class ComputerPage(
     private val requestNotification: () -> Unit,
     reviewSharing: (LocalSharingRequest) -> Unit
 ) {
+    private val preferences = PageDisclosure(activity, R.id.pc_preferences_toggle, R.id.pc_preferences,
+        saved?.getBoolean("computerPreferences") == true) {
+        renderPreferences(runtime.currentSnapshot())
+    }
     private val management = PageDisclosure(activity, R.id.pc_details_toggle, R.id.pc_management,
         saved?.let { it.getBoolean("computerManagement", it.getBoolean("connectionDetails")) } == true) {
         renderManagement(runtime.currentSnapshot())
@@ -96,6 +103,19 @@ internal class ComputerPage(
         }
         button(R.id.pc_projection_keep_alive).setOnClickListener { chooseProjectionKeepAlive() }
         button(R.id.pc_revoke_projection).setOnClickListener { runtime.stopAllSharing() }
+        activity.findViewById<Switch>(R.id.pc_remote_input).setOnCheckedChangeListener { _, enabled ->
+            if (runtime.remoteInputEnabled != enabled) {
+                runtime.setRemoteInputEnabled(enabled)
+                val st = runtime.currentSnapshot().remoteInput
+                if (enabled && !st.accessibilityReady && !st.privilegedBackendReady && !st.privilegedVerifying) {
+                    showRemoteInputSetupDialog()
+                }
+            }
+        }
+        button(R.id.pc_remote_input_setup).setOnClickListener { showRemoteInputSetupDialog() }
+        button(R.id.pc_remote_input_stop).setOnClickListener { runtime.stopRemoteInputByUser() }
+        button(R.id.pc_remote_input_setup_live).setOnClickListener { showRemoteInputSetupDialog() }
+        button(R.id.pc_remote_input_stop_live).setOnClickListener { runtime.stopRemoteInputByUser() }
         button(R.id.pc_close_pairing).setOnClickListener { runtime.closePairingWindow() }
         button(R.id.pc_wifi_settings).setOnClickListener {
             runCatching { activity.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }.onFailure {
@@ -110,6 +130,7 @@ internal class ComputerPage(
     }
 
     fun save(out: Bundle) {
+        out.putBoolean("computerPreferences", preferences.expanded)
         out.putBoolean("computerManagement", management.expanded)
         out.putBoolean("connectionDetails", diagnostics.expanded)
     }
@@ -166,6 +187,29 @@ internal class ComputerPage(
         show(R.id.btn_lan_pair, pairAction)
         show(R.id.pc_wifi_settings, wifiAction)
         show(R.id.pc_reconnect_help, reconnectHelp)
+        renderPreferencesHeader(snap)
+        renderRemoteInput(snap)
+        if (preferences.expanded) renderPreferences(snap)
+    }
+
+    private fun renderPreferencesHeader(snap: SonicRouteRuntimeSnapshot) {
+        val parts = ArrayList<String>(3)
+        parts += activity.getString(
+            if (snap.remoteInput.enabledByUser) R.string.pc_preferences_control_on
+            else R.string.pc_preferences_control_off
+        )
+        parts += activity.getString(keepAliveModeLabel(snap.projectionKeepAliveMode))
+        if (snap.autoConnectLanEnabled) parts += activity.getString(R.string.pc_preferences_auto_on)
+        val summary = parts.joinToString(" · ")
+        val label = SpannableStringBuilder(activity.getString(R.string.pc_preferences_title))
+            .append('\n')
+            .append(summary, TextAppearanceSpan(activity, R.style.SonicRoute_RowDetail), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        activity.findViewById<TextView>(R.id.pc_preferences_toggle).apply {
+            if (!TextUtils.equals(text, label)) text = label
+        }
+    }
+
+    private fun renderPreferences(snap: SonicRouteRuntimeSnapshot) {
         activity.findViewById<Switch>(R.id.pc_auto_connect).let { sw ->
             if (sw.isChecked != snap.autoConnectLanEnabled) sw.isChecked = snap.autoConnectLanEnabled
         }
@@ -174,6 +218,74 @@ internal class ComputerPage(
         }
         val modeLabel = activity.getString(keepAliveModeLabel(snap.projectionKeepAliveMode))
         setText(R.id.pc_projection_keep_alive, activity.getString(R.string.pc_projection_keep_alive_value, modeLabel))
+        renderRemoteInput(snap)
+    }
+
+    private fun renderRemoteInput(snap: SonicRouteRuntimeSnapshot) {
+        val ri = snap.remoteInput
+        activity.findViewById<Switch>(R.id.pc_remote_input).let { sw ->
+            if (sw.isChecked != ri.enabledByUser) sw.isChecked = ri.enabledByUser
+        }
+        val statusText = when {
+            !ri.enabledByUser -> activity.getString(R.string.pc_remote_input_hint)
+            ri.active && ri.pausedForLock -> activity.getString(R.string.pc_remote_input_paused)
+            ri.active -> {
+                val peerLabel = peerNames.label(snap.lan, ri.activePeer!!)
+                val engineRes = if (ri.activeEngine == RemoteInputEngineKind.PRIVILEGED)
+                    R.string.pc_remote_input_engine_privileged else R.string.pc_remote_input_engine_a11y
+                activity.getString(R.string.pc_remote_input_active_fmt, peerLabel, activity.getString(engineRes))
+            }
+            ri.privilegedBackendReady -> activity.getString(R.string.pc_remote_input_ready_privileged)
+            ri.privilegedVerifying -> activity.getString(R.string.pc_remote_input_ready_privileged)
+            ri.accessibilityReady && ri.privilegedDeniedReason == "miui_security_input_disabled" ->
+                activity.getString(R.string.pc_remote_input_miui_fallback)
+            ri.accessibilityReady -> activity.getString(R.string.pc_remote_input_ready_a11y)
+            ri.privilegedDeniedReason == "miui_security_input_disabled" ->
+                activity.getString(R.string.pc_remote_input_miui_needed)
+            else -> activity.getString(R.string.pc_remote_input_setup_needed)
+        }
+        setText(R.id.pc_remote_input_status, statusText)
+        val needSetupBtn = ri.enabledByUser && !ri.accessibilityReady && !ri.privilegedBackendReady && !ri.privilegedVerifying
+        val showStopBtn = ri.active
+        show(R.id.pc_remote_input_setup, needSetupBtn)
+        show(R.id.pc_remote_input_stop, showStopBtn)
+        show(R.id.pc_remote_input_actions, needSetupBtn || showStopBtn)
+
+        val showLiveBar = showStopBtn || needSetupBtn
+        show(R.id.pc_remote_input_live_bar, showLiveBar)
+        if (showLiveBar) {
+            setText(R.id.pc_remote_input_live_status, statusText)
+            show(R.id.pc_remote_input_setup_live, needSetupBtn)
+            show(R.id.pc_remote_input_stop_live, showStopBtn)
+        }
+    }
+
+    private fun showRemoteInputSetupDialog() {
+        val messageRes = if (Build.VERSION.SDK_INT >= 33) {
+            R.string.pc_remote_input_guide_api33
+        } else {
+            R.string.pc_remote_input_guide_legacy
+        }
+        val builder = AlertDialog.Builder(activity)
+            .setTitle(R.string.pc_remote_input_setup_title)
+            .setMessage(messageRes)
+            .setPositiveButton(R.string.pc_remote_input_open_a11y) { _, _ ->
+                runCatching { activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }.onFailure {
+                    Toast.makeText(activity, R.string.settings_unavailable, Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+        if (Build.VERSION.SDK_INT >= 33) {
+            builder.setNeutralButton(R.string.pc_remote_input_open_app_info) { _, _ ->
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", activity.packageName, null)
+                }
+                runCatching { activity.startActivity(intent) }.onFailure {
+                    Toast.makeText(activity, R.string.settings_unavailable, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        builder.show()
     }
 
     private fun keepAliveModeLabel(mode: ProjectionKeepAliveMode): Int = when (mode) {

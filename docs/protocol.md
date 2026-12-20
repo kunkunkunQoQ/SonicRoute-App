@@ -27,7 +27,7 @@ SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局
 | `PhoneOperationPort` | 输入 `OperationContext(profileId, attachmentGeneration, expectedCapabilityRevision, cancellation)` 及类型化参数。查询目录、媒体、音量和输出，启动和停止音频或画面会话，回读操作结果。App adapter 用协议，ADB adapter 以既有 helper 和数据通道完成相同调用。 |
 | `PermissionBackend` | Android 本地端 `observe`、显式 `requestAuthorization`、`capabilities`、`acquire(operation, scope, generation)`、`invalidate`、`close`。租约提供白名单业务调用及 cancel/close，操作前复查身份、授权、作用对象和系统状态。普通用户授权 UI 在 Android 本地进行。 |
 
-业务请求按能力与作用域协商。目录和音频使用 `catalog.list`、`volume.get` / `volume.set`、`audio.devices.list`、`audio.capture.start`、`audio.play.start`、`audio.route.set`。媒体使用 `media.get`、`media.control` 和 `media.unwatch`。画面使用 `display.start`、`display.next`。各扩展规定 `stream.stop` 或 `cancel` 的作用范围。写操作只在同一代次且具备幂等键时重试，结果不明先回读。输入和媒体启动绑定到当前会话。协议只接受具名业务调用。
+业务请求按能力与作用域协商。目录和音频使用 `catalog.list`、`volume.get` / `volume.set`、`audio.devices.list`、`audio.capture.start`、`audio.play.start`、`audio.route.set`。媒体使用 `media.get`、`media.control` 和 `media.unwatch`。画面使用 `display.start`、`display.next`、`display.credit` 与系统整屏操控 `display.input.open` / `display.input.close` / `display.input.prompt`（及奇数流二进制 `input_v1` DATA 帧、服务端事件 `display.frame` / `display.geometry` / `display.input.state`，详见[屏幕共享扩展](screen-transport.md)）。各扩展规定 `stream.stop` 或 `cancel` 的作用范围。写操作只在同一代次且具备幂等键时重试，结果不明先回读。输入和媒体启动绑定到当前会话。协议只接受具名业务调用。
 
 共用错误包含 `not_implemented`、`permission_required`、`permission_lost`、`unsupported`、`target_unavailable`、`identity_conflict`、`not_paired`、`version_mismatch`、`stale_session`、`invalid_argument`、`busy`、`timeout`、`canceled` 和 `io_failure`。允许携带安全的原因码和短期可重试标记，UI 使用本地文案。返回成功必须有对应 API 或被操作对象的确认；仅接受任务时返回进行中状态。
 

@@ -395,4 +395,27 @@
     <string name="pc_projection_keep_alive_1m">1 минуту после остановки</string>
     <string name="pc_projection_standby_hint">Разрешение сохранено для этого сеанса (запись сейчас не ведётся). ПК может переключать приложения без повторного запроса.</string>
     <string name="pc_revoke_projection">Отозвать разрешение</string>
+    <string name="remote_input_accessibility_label">Удалённое управление SonicRoute</string>
+    <string name="remote_input_accessibility_description">Позволяет доверенным ПК нажимать, прокручивать, использовать навигацию и вводить текст только во время активной трансляции экрана SonicRoute.</string>
+    <string name="pc_remote_input">Разрешить ПК управлять экраном</string>
+    <string name="pc_remote_input_hint">Включите один раз, чтобы доверенные ПК могли управлять телефоном во время трансляции экрана. Использует нативный ввод Shizuku/Root или Спец. возможности.</string>
+    <string name="pc_remote_input_ready_privileged">Готово · Нативный ввод (Shizuku/Root) активен во время трансляции.</string>
+    <string name="pc_remote_input_ready_a11y">Готово · Управление через Спец. возможности активно во время трансляции.</string>
+    <string name="pc_remote_input_miui_fallback">Переход на Спец. возможности · MIUI/HyperOS заблокировала нативный ввод (включите «Отладка по USB (Настройки безопасности)» для полной клавиатуры).</string>
+    <string name="pc_remote_input_miui_needed">MIUI/HyperOS заблокировала нативный ввод. Включите Спец. возможности ниже или «Отладка по USB (Настройки безопасности)».</string>
+    <string name="pc_remote_input_setup_needed">Включено · Активируйте службу «Удалённое управление SonicRoute» в Спец. возможностях (или Shizuku/Root).</string>
+    <string name="pc_remote_input_active_fmt">%1$s управляет экраном (%2$s). Можно остановить в любой момент.</string>
+    <string name="pc_remote_input_paused">Удалённое управление приостановлено, пока экран заблокирован.</string>
+    <string name="pc_remote_input_engine_privileged">Нативный ввод</string>
+    <string name="pc_remote_input_engine_a11y">Спец. возможности</string>
+    <string name="pc_remote_input_setup_title">Включить управление экраном</string>
+    <string name="pc_remote_input_guide_api33">1. Если Android блокирует переключатель («Ограниченные настройки»), откройте «О приложении» → меню (⋮) → «Разрешить ограниченные настройки».\n2. Откройте Спец. возможности и включите «Удалённое управление SonicRoute».\n\nСовет: При активном Shizuku или Root автоматически используется быстрый нативный ввод.</string>
+    <string name="pc_remote_input_guide_legacy">Откройте Спец. возможности и включите «Удалённое управление SonicRoute».\n\nСовет: При активном Shizuku или Root автоматически используется быстрый нативный ввод.</string>
+    <string name="pc_remote_input_open_a11y">Открыть Спец. возможности</string>
+    <string name="pc_remote_input_open_app_info">О приложении</string>
+    <string name="pc_remote_input_stop_now">Остановить управление</string>
+    <string name="pc_preferences_title">Настройки трансляции и управления</string>
+    <string name="pc_preferences_control_on">Управление с ПК вкл.</string>
+    <string name="pc_preferences_control_off">Только просмотр</string>
+    <string name="pc_preferences_auto_on">Автоподключение</string>
 </resources>

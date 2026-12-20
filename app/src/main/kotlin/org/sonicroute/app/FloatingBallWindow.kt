@@ -56,6 +56,7 @@ internal class FloatingBallWindow(
     private var alertBanner: View? = null
     private var alertBannerParams: WindowManager.LayoutParams? = null
     private var alertRequestId: String? = null
+    private var controlEdgeBar: View? = null
     private val dismissAlert = Runnable { hideAlertBanner() }
     private var subscription: AutoCloseable? = null
     private var closed = false
@@ -180,7 +181,41 @@ internal class FloatingBallWindow(
         } else if (alertRequestId != null && snap.sharingRequests.none { it.localId == alertRequestId && it.localId != snap.reviewingSharingRequest }) {
             hideAlertBanner()
         }
+        syncControlEdgeBar(snap.remoteInput.active && !snap.remoteInput.pausedForLock)
         panel?.render(snap)
+    }
+
+    private fun syncControlEdgeBar(active: Boolean) {
+        if (!active) {
+            controlEdgeBar?.let {
+                controlEdgeBar = null
+                remove(it)
+            }
+            return
+        }
+        if (controlEdgeBar != null || wm == null) return
+        val ctx = button?.context ?: return
+        val bar = View(ctx).apply {
+            setBackgroundColor(ctx.themeColor(R.attr.sonicAccentColor))
+            alpha = 0.85f
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            ctx.floatingDp(2).coerceAtLeast(2),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+        if (add(bar, lp)) {
+            controlEdgeBar = bar
+        }
     }
 
     private fun addButton(): Boolean {
@@ -542,6 +577,7 @@ internal class FloatingBallWindow(
     private fun removeWindows() {
         val view = button ?: return
         hideAlertBanner()
+        syncControlEdgeBar(false)
         collapse()
         button = null
         buttonParams = null

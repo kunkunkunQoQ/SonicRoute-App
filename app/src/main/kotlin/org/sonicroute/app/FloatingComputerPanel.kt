@@ -139,6 +139,7 @@ internal class FloatingComputerPanel(
     private var canPlay = false
     private var hasPendingPrompts = false
     private var reusableProjectionPeer: String? = null
+    private var remoteInputActivePeer: String? = null
     private var playbackSharing: SharedPlaybackState? = null
     private var screenSharing: SharedScreenState? = null
     private var lastCatalogState: LauncherCatalogState? = null
@@ -199,6 +200,7 @@ internal class FloatingComputerPanel(
             previous === lan && phase == snap.lifecycle.phase && stop == snap.lifecycle.lastStopReason &&
             enabled == snap.lifecycle.lanEnabled && canPlay == pcm && hasPendingPrompts == pendingNow &&
             reusableProjectionPeer == snap.reusableProjectionPeer &&
+            remoteInputActivePeer == snap.remoteInput.activePeer &&
             playbackSharing == snap.playbackSharing && screenSharing == snap.screenSharing) return
         previous = lan
         phase = snap.lifecycle.phase
@@ -207,6 +209,7 @@ internal class FloatingComputerPanel(
         canPlay = pcm
         hasPendingPrompts = pendingNow
         reusableProjectionPeer = snap.reusableProjectionPeer
+        remoteInputActivePeer = snap.remoteInput.activePeer
         playbackSharing = snap.playbackSharing
         screenSharing = snap.screenSharing
         lastCatalogState = snap.audio.catalogState
@@ -310,6 +313,9 @@ internal class FloatingComputerPanel(
             val pb = snap.playbackSharing?.takeIf { it.peer == pin }
             val sc = snap.screenSharing?.takeIf { it.peer == pin }
             val activeParts = mutableListOf<String>()
+            if (snap.remoteInput.active && snap.remoteInput.activePeer == pin) {
+                activeParts += context.getString(PlatformR.string.notification_remote_input_active, peerName)
+            }
             if (pb != null) activeParts += playbackStatusText(snap, pb, peerName)
             if (sc != null) {
                 activeParts += context.getString(
@@ -470,6 +476,12 @@ internal class FloatingComputerPanel(
                         } else {
                             open("screen:$sid")
                         }
+                    }
+                }
+
+                if (snap.remoteInput.active && snap.remoteInput.activePeer == pin) {
+                    tiles += tile(PlatformR.string.notification_stop_remote_input, R.drawable.ic_clear, secondaryTone = true) {
+                        runtime.stopRemoteInputByUser()
                     }
                 }
 

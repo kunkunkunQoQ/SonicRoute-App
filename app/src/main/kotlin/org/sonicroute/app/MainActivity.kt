@@ -102,6 +102,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         notificationIntent = intent?.takeIf(SonicRouteConnectionService::isShortcut)
         floatingIntent = intent?.takeIf(SonicRouteApplication::isWindowAction)
+        val openPcFromPrompt = intent?.getStringExtra("sonicroute_open_tab") == "pc"
         runtime = SonicRouteRuntime.getInstance(this)
         setContentView(R.layout.activity_main)
         if (Build.VERSION.SDK_INT >= 35) {
@@ -168,7 +169,7 @@ class MainActivity : Activity() {
                 if (tab != activePage) openPage(tab)
             }
         }
-        val restored = when (savedInstanceState?.getString("destination")) {
+        val restored = if (openPcFromPrompt) R.id.nav_pc else when (savedInstanceState?.getString("destination")) {
             "devices" -> R.id.open_devices
             "rules" -> R.id.open_rules
             "computer" -> R.id.nav_pc
@@ -256,6 +257,9 @@ class MainActivity : Activity() {
         floatingSettings.onResume()
         aboutSection.renderStatic()
         runtime.refreshForeground()
+        if (intent.getStringExtra("sonicroute_open_tab") == "pc") {
+            openPage(R.id.nav_pc)
+        }
         handleNotification()
         handleFloatingNavigation()
     }
@@ -265,6 +269,9 @@ class MainActivity : Activity() {
         setIntent(intent)
         notificationIntent = intent.takeIf(SonicRouteConnectionService::isShortcut)
         floatingIntent = intent.takeIf(SonicRouteApplication::isWindowAction)
+        if (intent.getStringExtra("sonicroute_open_tab") == "pc") {
+            openPage(R.id.nav_pc)
+        }
         handleNotification()
         handleFloatingNavigation()
     }

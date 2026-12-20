@@ -60,4 +60,10 @@
     <string name="notification_reject_sharing">Refuser</string>
     <string name="notification_projection_standby">Autorisation prête à réutiliser (hors capture)</string>
     <string name="notification_revoke_projection">Révoquer</string>
+    <string name="notification_remote_input_active">%1$s contrôle cet écran</string>
+    <string name="notification_remote_input_paused">Contrôle à distance en pause (écran verrouillé)</string>
+    <string name="notification_stop_remote_input">Arrêter le contrôle</string>
+    <string name="notification_input_prompt_title">%1$s souhaite contrôler votre écran</string>
+    <string name="notification_input_prompt_body">Ouvrez SonicRoute pour activer le contrôle à distance pendant le partage d\'écran.</string>
+    <string name="notification_open_remote_input">Activer</string>
 </resources>

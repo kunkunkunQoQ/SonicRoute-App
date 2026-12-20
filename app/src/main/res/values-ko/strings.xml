@@ -392,4 +392,27 @@
     <string name="pc_projection_keep_alive_1m">중지 후 1분 유지</string>
     <string name="pc_projection_standby_hint">이 세션 동안 공유 권한이 준비된 상태로 유지됩니다(현재 녹음 안 함). PC에서 다시 묻지 않고 앱을 전환할 수 있습니다.</string>
     <string name="pc_revoke_projection">공유 권한 철회</string>
+    <string name="remote_input_accessibility_label">SonicRoute 원격 제어</string>
+    <string name="remote_input_accessibility_description">SonicRoute로 화면을 공유하는 동안에만 신뢰된 PC에서 탭, 스와이프, 스크롤, 탐색 및 텍스트 입력을 수행할 수 있도록 허용합니다.</string>
+    <string name="pc_remote_input">PC의 화면 제어 허용</string>
+    <string name="pc_remote_input_hint">한 번 켜 두면 화면 공유 중 신뢰된 PC에서 휴대폰을 바로 조작할 수 있습니다. Shizuku/Root가 준비된 경우 네이티브 입력을, 아니면 접근성을 사용합니다.</string>
+    <string name="pc_remote_input_ready_privileged">준비됨 · 화면 공유 중 네이티브 입력(Shizuku/Root)이 자동으로 활성화됩니다.</string>
+    <string name="pc_remote_input_ready_a11y">준비됨 · 화면 공유 중 접근성 제어가 자동으로 활성화됩니다.</string>
+    <string name="pc_remote_input_miui_fallback">접근성으로 자동 전환됨 · MIUI/HyperOS가 네이티브 입력을 차단했습니다(개발자 옵션에서 USB 디버깅 보안 설정을 켜면 전체 키보드 지원).</string>
+    <string name="pc_remote_input_miui_needed">MIUI/HyperOS가 네이티브 입력을 차단했습니다. 아래에서 접근성 서비스를 켜거나 USB 디버깅(보안 설정)을 활성화하세요.</string>
+    <string name="pc_remote_input_setup_needed">켜짐 · \'SonicRoute 원격 제어\' 접근성 서비스(또는 Shizuku/Root)를 활성화하세요.</string>
+    <string name="pc_remote_input_active_fmt">%1$s에서 화면을 제어 중입니다(%2$s). 언제든 중지할 수 있습니다.</string>
+    <string name="pc_remote_input_paused">휴대폰이 잠겨 있어 원격 제어가 일시 중지되었습니다.</string>
+    <string name="pc_remote_input_engine_privileged">네이티브 입력</string>
+    <string name="pc_remote_input_engine_a11y">접근성</string>
+    <string name="pc_remote_input_setup_title">원격 화면 제어 활성화</string>
+    <string name="pc_remote_input_guide_api33">1. Android에서 \'제한된 설정\'으로 스위치가 비활성화된 경우 앱 정보 열기 → 우측 상단(⋮) → 제한된 설정 허용을 선택하세요.\n2. 접근성 설정 열기에서 \'SonicRoute 원격 제어\'를 켭니다.\n\n팁: Shizuku 또는 Root를 사용 중이면 자동으로 네이티브 고속 입력으로 전환됩니다.</string>
+    <string name="pc_remote_input_guide_legacy">접근성 설정 열기에서 \'SonicRoute 원격 제어\'를 켜세요.\n\n팁: Shizuku 또는 Root를 사용 중이면 자동으로 네이티브 고속 입력으로 전환됩니다.</string>
+    <string name="pc_remote_input_open_a11y">접근성 설정 열기</string>
+    <string name="pc_remote_input_open_app_info">앱 정보 열기</string>
+    <string name="pc_remote_input_stop_now">제어 중지</string>
+    <string name="pc_preferences_title">공유 및 제어 설정</string>
+    <string name="pc_preferences_control_on">PC 제어 켜짐</string>
+    <string name="pc_preferences_control_off">보기 전용</string>
+    <string name="pc_preferences_auto_on">자동 연결</string>
 </resources>

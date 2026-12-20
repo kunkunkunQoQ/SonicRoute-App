@@ -2,7 +2,7 @@ package org.sonicroute.core
 
 import java.util.UUID
 
-enum class ConnectionAction { LISTEN, STOP_LISTEN, SCREEN, STOP_SCREEN, PHONE_AUDIO, STOP_PHONE_AUDIO, OPEN_PC, STOP_LAN, OPEN_AUDIO, STOP_LOCAL_ROUTE, LOCAL_COPY_GAIN, LOCAL_COPY_DECREASE, LOCAL_COPY_INCREASE, REJECT_SHARING, REVOKE_PROJECTION }
+enum class ConnectionAction { LISTEN, STOP_LISTEN, SCREEN, STOP_SCREEN, PHONE_AUDIO, STOP_PHONE_AUDIO, OPEN_PC, STOP_LAN, OPEN_AUDIO, STOP_LOCAL_ROUTE, LOCAL_COPY_GAIN, LOCAL_COPY_DECREASE, LOCAL_COPY_INCREASE, REJECT_SHARING, REVOKE_PROJECTION, STOP_REMOTE_INPUT }
 
 data class NotificationPeer(val fingerprint: String, val session: String)
 data class NotificationShare(val target: NotificationPeer, val grant: String)
@@ -14,7 +14,8 @@ data class ConnectionShortcut(val action: ConnectionAction, val targets: List<No
         ConnectionAction.STOP_LISTEN, ConnectionAction.STOP_SCREEN, ConnectionAction.STOP_PHONE_AUDIO,
         ConnectionAction.STOP_LAN, ConnectionAction.STOP_LOCAL_ROUTE, ConnectionAction.LOCAL_COPY_GAIN,
         ConnectionAction.LOCAL_COPY_DECREASE, ConnectionAction.LOCAL_COPY_INCREASE,
-        ConnectionAction.REJECT_SHARING, ConnectionAction.REVOKE_PROJECTION -> true
+        ConnectionAction.REJECT_SHARING, ConnectionAction.REVOKE_PROJECTION,
+        ConnectionAction.STOP_REMOTE_INPUT -> true
         else -> false
     }
 }

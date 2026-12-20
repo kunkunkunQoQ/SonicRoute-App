@@ -68,50 +68,43 @@
                 android:visibility="gone" />
         </org.sonicroute.app.ActionStrip>
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="2dp"
-            android:background="@color/sonic_line"
-            android:importantForAccessibility="no" />
+        <LinearLayout
+            android:id="@+id/pc_remote_input_live_bar"
+            style="@style/SonicRoute.Column"
+            android:visibility="gone">
 
-        <Switch
-            android:id="@+id/pc_auto_connect"
-            style="@style/SonicRoute.Switch"
-            android:saveEnabled="false"
-            android:text="@string/pc_auto_connect" />
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginBottom="8dp"
+                android:background="@color/sonic_line"
+                android:importantForAccessibility="no" />
 
-        <TextView
-            android:id="@+id/pc_auto_connect_hint"
-            style="@style/SonicRoute.Body"
-            android:text="@string/pc_auto_connect_hint" />
+            <TextView
+                android:id="@+id/pc_remote_input_live_status"
+                style="@style/SonicRoute.Body"
+                android:accessibilityLiveRegion="polite" />
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="2dp"
-            android:background="@color/sonic_line"
-            android:importantForAccessibility="no" />
+            <org.sonicroute.app.ActionStrip
+                android:id="@+id/pc_remote_input_live_actions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp">
 
-        <Switch
-            android:id="@+id/pc_sharing_alert"
-            style="@style/SonicRoute.Switch"
-            android:saveEnabled="false"
-            android:text="@string/pc_sharing_alert" />
+                <Button
+                    android:id="@+id/pc_remote_input_setup_live"
+                    style="@style/SonicRoute.ActionButton"
+                    android:text="@string/pc_remote_input_open_a11y"
+                    android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/pc_sharing_alert_hint"
-            style="@style/SonicRoute.Body"
-            android:text="@string/pc_sharing_alert_hint" />
-
-        <Button
-            android:id="@+id/pc_projection_keep_alive"
-            style="@style/SonicRoute.BackendButton"
-            android:layout_marginTop="4dp"
-            android:drawableEnd="@drawable/ic_next"
-            android:text="@string/pc_projection_keep_alive" />
+                <Button
+                    android:id="@+id/pc_remote_input_stop_live"
+                    style="@style/SonicRoute.ActionButton"
+                    android:text="@string/pc_remote_input_stop_now"
+                    android:visibility="gone" />
+            </org.sonicroute.app.ActionStrip>
+        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
@@ -200,6 +193,116 @@
                 android:layout_marginHorizontal="12dp"
                 android:layout_marginBottom="8dp"
                 android:text="@string/pc_revoke_projection" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        style="@style/SonicRoute.ListGroup"
+        android:layout_marginTop="10dp">
+
+        <Button
+            android:id="@+id/pc_preferences_toggle"
+            style="@style/SonicRoute.BackendButton"
+            android:drawableStart="@drawable/ic_settings"
+            android:drawableEnd="@drawable/ic_next"
+            android:text="@string/pc_preferences_title" />
+
+        <LinearLayout
+            android:id="@+id/pc_preferences"
+            style="@style/SonicRoute.Column"
+            android:paddingHorizontal="12dp"
+            android:paddingBottom="10dp"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginBottom="4dp"
+                android:background="@color/sonic_line"
+                android:importantForAccessibility="no" />
+
+            <Switch
+                android:id="@+id/pc_remote_input"
+                style="@style/SonicRoute.Switch"
+                android:saveEnabled="false"
+                android:text="@string/pc_remote_input" />
+
+            <TextView
+                android:id="@+id/pc_remote_input_status"
+                style="@style/SonicRoute.Body"
+                android:text="@string/pc_remote_input_hint" />
+
+            <org.sonicroute.app.ActionStrip
+                android:id="@+id/pc_remote_input_actions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:visibility="gone">
+
+                <Button
+                    android:id="@+id/pc_remote_input_setup"
+                    style="@style/SonicRoute.ActionButton"
+                    android:text="@string/pc_remote_input_open_a11y"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/pc_remote_input_stop"
+                    style="@style/SonicRoute.ActionButton"
+                    android:text="@string/pc_remote_input_stop_now"
+                    android:visibility="gone" />
+            </org.sonicroute.app.ActionStrip>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="2dp"
+                android:background="@color/sonic_line"
+                android:importantForAccessibility="no" />
+
+            <Button
+                android:id="@+id/pc_projection_keep_alive"
+                style="@style/SonicRoute.BackendButton"
+                android:drawableEnd="@drawable/ic_next"
+                android:text="@string/pc_projection_keep_alive" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="2dp"
+                android:background="@color/sonic_line"
+                android:importantForAccessibility="no" />
+
+            <Switch
+                android:id="@+id/pc_sharing_alert"
+                style="@style/SonicRoute.Switch"
+                android:saveEnabled="false"
+                android:text="@string/pc_sharing_alert" />
+
+            <TextView
+                android:id="@+id/pc_sharing_alert_hint"
+                style="@style/SonicRoute.Body"
+                android:text="@string/pc_sharing_alert_hint" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="2dp"
+                android:background="@color/sonic_line"
+                android:importantForAccessibility="no" />
+
+            <Switch
+                android:id="@+id/pc_auto_connect"
+                style="@style/SonicRoute.Switch"
+                android:saveEnabled="false"
+                android:text="@string/pc_auto_connect" />
+
+            <TextView
+                android:id="@+id/pc_auto_connect_hint"
+                style="@style/SonicRoute.Body"
+                android:text="@string/pc_auto_connect_hint" />
         </LinearLayout>
     </LinearLayout>
 
