@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Handler
@@ -39,6 +40,7 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
     private data class Navigation(val ticket: String, val destination: String, val issued: Long)
     private var navigation: Navigation? = null
     private var consentNavigation: Navigation? = null
+    private var notificationConsentNavigation: Navigation? = null
 
     internal fun syncFromActivity() {
         taskRemoved = false
@@ -65,6 +67,7 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
         consentOwners.clear()
         navigation = null
         consentNavigation = null
+        notificationConsentNavigation = null
         syncWindow()
     }
 
@@ -155,12 +158,38 @@ class SonicRouteApplication : Application(), FloatingWindowHost {
         return current.destination.takeIf { SystemClock.elapsedRealtime() - current.issued < 30_000 }
     }
 
+    override fun createSharingConsentIntent(context: Context, localId: String): Intent {
+        val ticket = UUID.randomUUID().toString()
+        notificationConsentNavigation = Navigation(ticket, "sharing:$localId", SystemClock.elapsedRealtime())
+        return Intent(context, FloatingConsentActivity::class.java)
+            .setAction(ACTION_CONSENT)
+            .putExtra(EXTRA_TICKET, ticket)
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+            )
+    }
+
     internal fun takeConsentDestination(intent: Intent?): String? {
         if (intent?.action != ACTION_CONSENT) return null
-        val current = consentNavigation ?: return null
-        if (intent.getStringExtra(EXTRA_TICKET) != current.ticket) return null
-        consentNavigation = null
-        return current.destination.takeIf { SystemClock.elapsedRealtime() - current.issued < 30_000 }
+        val ticket = intent.getStringExtra(EXTRA_TICKET) ?: return null
+        val now = SystemClock.elapsedRealtime()
+        consentNavigation?.let { current ->
+            if (ticket == current.ticket) {
+                consentNavigation = null
+                return current.destination.takeIf { now - current.issued < 30_000 }
+            }
+        }
+        notificationConsentNavigation?.let { current ->
+            if (ticket == current.ticket) {
+                notificationConsentNavigation = null
+                return current.destination.takeIf { now - current.issued < 65_000 }
+            }
+        }
+        return null
     }
 
     override fun standaloneWindowNotification(service: Service): Notification {

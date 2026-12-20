@@ -44,6 +44,7 @@ data class LanServerState(
     val waitingForLan: Boolean = false,
     val port: Int = 0,
     val localIp: String? = null,
+    val hotspot: Boolean = false,
     val androidFingerprintSha256: String = "",
     val nsdServiceName: String? = null,
     val nsdRegistered: Boolean = false,
@@ -87,6 +88,8 @@ class LanServerController(
     private val requestLocalSharing: (String, String, String, String, CaptureTargetSelection?) -> OperationResult<AutoCloseable> = { _, _, _, _, _ ->
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val cancelLocalSharing: (String, String) -> Unit = { _, _ -> },
+    private val cancelLocalSharingByKind: (String, String, String) -> OperationResult<Boolean> = { _, _, _ ->
+        OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val onSessionLimitsChanged: () -> Unit = {},
     private val controlSharedMedia: (String, String, Long?, (OperationResult<MediaPlayerSnapshot>) -> Unit) -> AutoCloseable =
         { _, _, _, done -> done(OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)); AutoCloseable {} }
@@ -120,7 +123,14 @@ class LanServerController(
     private var pairingRequestExpiresAt = 0L
     private var advertisedEndpoint: Triple<Network?, Int, Boolean>? = null
     private var lastManualDiscovery = -4_000L
-    private val activeLanNetworks = LinkedHashMap<Network, LanListenerAddress?>()
+    // null is the downstream hotspot, which Android does not expose as a Network.
+    private val activeLanNetworks = LinkedHashMap<Network?, LanListenerAddress?>()
+    private var hotspotMonitor: HotspotMonitor? = null
+    private var responder: HotspotResponder? = null
+
+    fun refreshHotspot() = hotspotMonitor?.refresh()
+    private fun allowed(network: Network?) = if (network != null) networkAllowed[network] == true
+        else activeLanNetworks[null]?.hotspotPrefix?.let { it > 0 } == true
     /** Absent until Android reports the caller's blocked status for this network. */
     private val networkAllowed = mutableMapOf<Network, Boolean>()
     private var listeningAddress: LanListenerAddress? = null
@@ -167,6 +177,14 @@ class LanServerController(
         override fun cancelSharingRequest(session: String, requestId: String) {
             main.post { cancelLocalSharing(session, requestId) }
         }
+        override fun cancelSharing(session: String, peer: String, kind: String): OperationResult<Boolean> =
+            onAudioThread<OperationResult<Boolean>>(audioTimeout()) {
+                when {
+                    closed || !enabled -> OperationResult.Failure(ProtocolError.STALE_SESSION, "listener_inactive")
+                    tlsServer?.hasTrustedSession(session) != true -> OperationResult.Failure(ProtocolError.STALE_SESSION, "session_not_current")
+                    else -> cancelLocalSharingByKind(session, peer, kind)
+                }
+            }
         override fun grantsDisplay(session: String, peer: String) = sharedScreen?.granted(session, peer) == true
         override fun openDisplay(session: String, peer: String, revision: Long) = openAudioResource(session, revision) {
             sharedScreen?.open(session, peer) ?: OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
@@ -456,19 +474,22 @@ class LanServerController(
             publish()
             return
         }
-        // The initial scan may include networks blocked for this UID. Only NetworkCallback
-        // permission and address reports may activate a listener or publish a pairing invite.
+        hotspotMonitor = HotspotMonitor(appContext, main, worker) { address ->
+            if (address == null) activeLanNetworks.remove(null) else activeLanNetworks[null] = address
+            reconcileLan()
+        }.also { it.start() }
         if (openPairing) openPairingWindow()
         publish()
     }
 
     fun openPairingWindow() {
         if (closed || !enabled) return
+        refreshHotspot()
         pairingRequestExpiresAt = android.os.SystemClock.elapsedRealtime() + 10_000L
-        if (handoverPending || bindingIp == null || networkAllowed[bindingNetwork] != true) return
+        if (handoverPending || bindingIp == null || !allowed(bindingNetwork)) return
         if (tlsServer != null) publishListeningEndpoint()
         else if (state.lastError != null) {
-            val network = bindingNetwork ?: return
+            val network = bindingNetwork
             val ip = bindingIp ?: return
             bindServerAsync(network, ip)
         }
@@ -480,14 +501,15 @@ class LanServerController(
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastManualDiscovery < 4_000L) return
         lastManualDiscovery = now
+        refreshHotspot()
         if (lanCallback == null) {
             val registered = registerLanNetworkCallbackIfNeeded()
             state = state.copy(lastError = if (registered) null else "network_callback_unavailable")
             publish()
             return
         }
-        val network = bindingNetwork ?: return
-        if (networkAllowed[network] != true) return
+        val network = bindingNetwork
+        if (!allowed(network)) return
         if (tlsServer != null) {
             advertisedEndpoint = null
             updateNsdAdvertisement()
@@ -571,6 +593,26 @@ class LanServerController(
         }
     }
 
+    fun onSharingRequestStateChanged(sessionId: String, kind: String, state: String, reason: String? = null) {
+        val server = tlsServer ?: return
+        if (closed) return
+        worker.execute {
+            if (!closed && server === tlsServer) {
+                runCatching { server.notifySharingRequestState(sessionId, kind, state, reason) }
+            }
+        }
+    }
+
+    fun onCaptureSilencedChanged(sessionId: String, silenced: Boolean) {
+        val server = tlsServer ?: return
+        if (closed) return
+        worker.execute {
+            if (!closed && server === tlsServer) {
+                runCatching { server.notifyCaptureSilenced(sessionId, silenced) }
+            }
+        }
+    }
+
     fun onRemotePlaybackFailed() {
         val session = streamOwnerSessionId ?: return
         val stream = streamOwnerStreamId
@@ -587,6 +629,8 @@ class LanServerController(
         enabled = false
         main.removeCallbacks(pairingExpiryRunnable)
         pairingWindow.closeWindow()
+        hotspotMonitor?.close()
+        hotspotMonitor = null
         unregisterLanNetworkCallback()
         activeLanNetworks.clear()
         networkAllowed.clear()
@@ -596,7 +640,7 @@ class LanServerController(
             listening = false,
             waitingForLan = false,
             port = 0,
-            localIp = null,
+            localIp = null, hotspot = false,
             nsdRegistered = false,
             nsdServiceName = null,
             activeInvite = null,
@@ -610,7 +654,7 @@ class LanServerController(
         publish()
     }
 
-    private fun bindServerAsync(network: Network, localIp: String, attempt: Int = 0) {
+    private fun bindServerAsync(network: Network?, localIp: String, attempt: Int = 0) {
         bindRetry?.let(main::removeCallbacks)
         bindRetry = null
         state = state.copy(lastError = null)
@@ -622,6 +666,7 @@ class LanServerController(
         bindingNetwork = network
         bindingIp = localIp
         listeningAddress = activeLanNetworks[network]
+        val hotspotPrefix = listeningAddress?.hotspotPrefix ?: 0
         worker.execute {
             if (generation != bindingGeneration) return@execute
             try {
@@ -645,6 +690,7 @@ class LanServerController(
                     },
                     bindAddress = InetAddress.getByName(localIp),
                     requestedPort = preferredPort,
+                    hotspotPrefix = hotspotPrefix,
                     onActiveSessionsChanged = { _ ->
                         main.post {
                             if (!closed && generation == bindingGeneration) {
@@ -698,7 +744,7 @@ class LanServerController(
         val ip = bindingIp ?: return
         val id = identity ?: return
         val mayOpenPairing = pairingRequestExpiresAt > android.os.SystemClock.elapsedRealtime() &&
-            !handoverPending && networkAllowed[bindingNetwork] == true
+            !handoverPending && allowed(bindingNetwork)
         pairingRequestExpiresAt = 0
         if (mayOpenPairing) {
             pairingWindow.openWindow(id.fingerprintSha256Upper, ip, server.localPort,
@@ -707,7 +753,7 @@ class LanServerController(
             main.postDelayed(pairingExpiryRunnable, PairingWindowController.DEFAULT_WINDOW_TTL_MS)
         }
         state = state.copy(enabled = true, listening = true, waitingForLan = false, port = server.localPort,
-            localIp = ip, androidFingerprintSha256 = id.fingerprintSha256Upper, lastError = null)
+            localIp = ip, hotspot = networkIsHotspot(), androidFingerprintSha256 = id.fingerprintSha256Upper, lastError = null)
         onPairingStateUpdated()
     }
 
@@ -727,6 +773,8 @@ class LanServerController(
         handoverPending = false
         bindRetry?.let(main::removeCallbacks)
         bindRetry = null
+        responder?.close()
+        responder = null
         bindingIp = null
         bindingNetwork = null
         listeningAddress = null
@@ -758,11 +806,13 @@ class LanServerController(
 
     private fun reconcileLan(allowHandover: Boolean = true) {
         if (closed || !enabled) return
-        val eligible = activeLanNetworks.entries.filter { networkAllowed[it.key] == true && it.value != null }
-        val chosen = eligible.firstOrNull { it.key == bindingNetwork }
+        val eligible = activeLanNetworks.entries.filter { allowed(it.key) && it.value != null }
+        val chosen = eligible.firstOrNull { it.key == null && state.connectedPeers.isEmpty() &&
+            state.pendingPairing == null && state.approvedNearbyPairing == null }
+            ?: eligible.firstOrNull { it.key == bindingNetwork }
             ?: eligible.firstOrNull { listeningAddress?.canKeepSocket(it.value) == true } ?: eligible.firstOrNull()
         val handover = if (tlsServer == null) null else
-            listeningAddress?.handover(chosen?.value, networkAllowed[bindingNetwork] == false, allowHandover)
+            listeningAddress?.handover(chosen?.value, networkIsHotspot() || networkAllowed[bindingNetwork] == false, allowHandover)
         if (handover == LanHandover.WAIT) {
             if (!handoverPending) {
                 closePairingWindow()
@@ -784,10 +834,15 @@ class LanServerController(
             if (requestedDuringHandover != 0L) publishListeningEndpoint() else updateNsdAdvertisement()
             return
         }
-        val initialRequestDeadline = if (bindingNetwork == null) pairingRequestExpiresAt else 0L
+        val initialRequestDeadline = when {
+            listeningAddress == null -> pairingRequestExpiresAt
+            chosen?.key == null && chosen != null && state.activeInvite != null && state.pendingPairing == null ->
+                android.os.SystemClock.elapsedRealtime() + 10_000L
+            else -> 0L
+        }
         closePairingWindow()
         teardownSocketAndNsdAsync()
-        state = state.copy(listening = false, waitingForLan = chosen == null, port = 0, localIp = null,
+        state = state.copy(listening = false, waitingForLan = chosen == null, port = 0, localIp = null, hotspot = false,
             nsdRegistered = false, nsdServiceName = null, activeInvite = null, pendingPairing = null, approvedNearbyPairing = null,
             connectedPeers = emptyList())
         onActiveSessionCountChanged(0)
@@ -812,6 +867,8 @@ class LanServerController(
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                 if (lanCallback !== this) return
                 activeLanNetworks[network] = listenerAddress(linkProperties)
+                if (linkProperties.interfaceName == activeLanNetworks[null]?.interfaceName) activeLanNetworks.remove(null)
+                refreshHotspot()
                 reconcileLan()
             }
             override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
@@ -822,6 +879,7 @@ class LanServerController(
             override fun onLost(network: Network) {
                 if (lanCallback !== this) return
                 activeLanNetworks.remove(network)
+                refreshHotspot()
                 networkAllowed.remove(network)
                 reconcileLan()
             }
@@ -835,7 +893,8 @@ class LanServerController(
                 override fun onAvailable(network: Network) {
                     if (defaultCallback !== this || network == last) return
                     last = network
-                    if (!handoverPending && tlsServer != null && networkAllowed[bindingNetwork] == true) {
+                    refreshHotspot()
+                    if (!handoverPending && tlsServer != null && allowed(bindingNetwork)) {
                         advertisedEndpoint = null
                         updateNsdAdvertisement()
                     }
@@ -857,13 +916,24 @@ class LanServerController(
         runCatching { connectivityManager?.unregisterNetworkCallback(callback) }
     }
 
+    private fun networkIsHotspot() = (listeningAddress?.hotspotPrefix ?: 0) > 0
+
     private fun updateNsdAdvertisement(attempt: Int = 0) {
-        val mgr = nsdManager ?: return
         val port = tlsServer?.localPort ?: 0
         if (!enabled || !state.listening || state.waitingForLan || port !in 1..65535) {
             unregisterNsd()
             return
         }
+        if (networkIsHotspot()) {
+            // Never announce on the default upstream network when the AP has no Network handle.
+            val token = nsdInstanceToken ?: SrapCrypto.toHexLower(SrapCrypto.randomBytes(8)).also { nsdInstanceToken = it }
+            val pairing = pairingWindow.isWindowOpen()
+            responder?.let { it.open = pairing } ?: run {
+                responder = HotspotResponder(requireNotNull(listeningAddress), token, port, pairing)
+            }
+            return
+        }
+        val mgr = nsdManager ?: return
         val endpoint = Triple(bindingNetwork, port, pairingWindow.isWindowOpen())
         if (nsdListener != null && advertisedEndpoint == endpoint) return
         unregisterNsd()

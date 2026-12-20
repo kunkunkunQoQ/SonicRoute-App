@@ -301,7 +301,8 @@
     <string name="pc_state_err">%1$s\n%2$s</string>
     <string name="pc_unpaired">Usa la misma red local que tu ordenador.</string>
     <string name="pc_wait_for_peer_confirmation">Confirmado. Esperando a que %1$s complete el emparejamiento.</string>
-    <string name="pc_wait_wifi">Esperando Wi-Fi o Ethernet</string>
+    <string name="pc_wait_wifi">Esperando Wi-Fi, Ethernet o punto de acceso</string>
+    <string name="pc_hotspot">Punto de acceso · %1$s</string>
     <string name="preview_failed">No se pudo reproducir el tono de prueba. Comprueba la salida e inténtalo de nuevo.</string>
     <string name="preview_gain">Volumen de prueba</string>
     <string name="preview_options_label">Ajustes del tono de prueba</string>
@@ -382,4 +383,15 @@
         <item quantity="many">Gestionar emparejamiento · %1$d de ordenadores</item>
         <item quantity="other">Gestionar emparejamiento · %1$d ordenadores</item>
     </plurals>
+    <string name="audio_app_request_from">%1$s quiere reproducir el audio de %2$s</string>
+    <string name="sharing_start_now">Compartir ahora</string>
+    <string name="pc_sharing_alert">Banner para solicitudes del PC</string>
+    <string name="pc_sharing_alert_hint">Muestra un banner rápido cuando el PC solicita audio o pantalla del teléfono para confirmar con un toque.</string>
+    <string name="pc_projection_keep_alive">Mantener autorización de uso compartido</string>
+    <string name="pc_projection_keep_alive_value">Mantener autorización · %1$s</string>
+    <string name="pc_projection_keep_alive_session">Toda la sesión de conexión</string>
+    <string name="pc_projection_keep_alive_15m">15 minutos tras detener</string>
+    <string name="pc_projection_keep_alive_1m">1 minuto tras detener</string>
+    <string name="pc_projection_standby_hint">La autorización sigue lista durante esta sesión (no se está grabando). El PC puede cambiar de app sin pedirla de nuevo.</string>
+    <string name="pc_revoke_projection">Revocar autorización</string>
 </resources>

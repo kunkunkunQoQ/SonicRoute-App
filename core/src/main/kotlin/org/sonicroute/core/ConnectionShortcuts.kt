@@ -2,7 +2,7 @@ package org.sonicroute.core
 
 import java.util.UUID
 
-enum class ConnectionAction { LISTEN, STOP_LISTEN, SCREEN, STOP_SCREEN, PHONE_AUDIO, STOP_PHONE_AUDIO, OPEN_PC, STOP_LAN, OPEN_AUDIO, STOP_LOCAL_ROUTE, LOCAL_COPY_GAIN, LOCAL_COPY_DECREASE, LOCAL_COPY_INCREASE }
+enum class ConnectionAction { LISTEN, STOP_LISTEN, SCREEN, STOP_SCREEN, PHONE_AUDIO, STOP_PHONE_AUDIO, OPEN_PC, STOP_LAN, OPEN_AUDIO, STOP_LOCAL_ROUTE, LOCAL_COPY_GAIN, LOCAL_COPY_DECREASE, LOCAL_COPY_INCREASE, REJECT_SHARING, REVOKE_PROJECTION }
 
 data class NotificationPeer(val fingerprint: String, val session: String)
 data class NotificationShare(val target: NotificationPeer, val grant: String)
@@ -13,7 +13,8 @@ data class ConnectionShortcut(val action: ConnectionAction, val targets: List<No
     val runsInService get() = when (action) {
         ConnectionAction.STOP_LISTEN, ConnectionAction.STOP_SCREEN, ConnectionAction.STOP_PHONE_AUDIO,
         ConnectionAction.STOP_LAN, ConnectionAction.STOP_LOCAL_ROUTE, ConnectionAction.LOCAL_COPY_GAIN,
-        ConnectionAction.LOCAL_COPY_DECREASE, ConnectionAction.LOCAL_COPY_INCREASE -> true
+        ConnectionAction.LOCAL_COPY_DECREASE, ConnectionAction.LOCAL_COPY_INCREASE,
+        ConnectionAction.REJECT_SHARING, ConnectionAction.REVOKE_PROJECTION -> true
         else -> false
     }
 }
@@ -21,7 +22,7 @@ data class ConnectionShortcut(val action: ConnectionAction, val targets: List<No
 /** Each action states one direction. Replaying a start never interprets it as a stop. */
 fun connectionShortcuts(connected: List<NotificationPeer>, multiplePeers: Boolean, listening: PcListeningState,
     pcmAvailable: Boolean, screen: NotificationShare?, playback: NotificationShare?, awaitingConsent: Boolean,
-    reusableProjection: Boolean = false): List<ConnectionShortcut> {
+    reusableProjection: Boolean = false, idleProjection: Boolean = false): List<ConnectionShortcut> {
     val peers = connected.sortedBy { it.fingerprint }
     if (peers.isEmpty()) return listOf(ConnectionShortcut(ConnectionAction.OPEN_PC), ConnectionShortcut(ConnectionAction.STOP_LAN))
     val actions = mutableListOf<ConnectionShortcut>()
@@ -45,6 +46,11 @@ fun connectionShortcuts(connected: List<NotificationPeer>, multiplePeers: Boolea
         actions += ConnectionShortcut(ConnectionAction.SCREEN, peers, choosePeer = multiplePeers, replaces = playbackReplace)
     }
     if (awaitingConsent && actions.size < 3) actions += ConnectionShortcut(ConnectionAction.OPEN_PC)
+    if (idleProjection && !awaitingConsent && screen == null && playback == null) {
+        val revoke = ConnectionShortcut(ConnectionAction.REVOKE_PROJECTION)
+        if (actions.size < 3) actions += revoke
+        else actions[actions.lastIndex] = revoke
+    }
     return actions
 }
 

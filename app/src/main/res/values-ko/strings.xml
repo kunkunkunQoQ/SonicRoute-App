@@ -301,7 +301,8 @@
     <string name="pc_state_err">%1$s\n%2$s</string>
     <string name="pc_unpaired">컴퓨터와 같은 로컬 네트워크를 사용하세요.</string>
     <string name="pc_wait_for_peer_confirmation">확인되었습니다. %1$s에서 페어링을 완료하기를 기다리는 중입니다.</string>
-    <string name="pc_wait_wifi">Wi-Fi 또는 이더넷 연결 대기 중</string>
+    <string name="pc_wait_wifi">Wi-Fi, 이더넷 또는 핫스팟 대기 중</string>
+    <string name="pc_hotspot">모바일 핫스팟 · %1$s</string>
     <string name="preview_failed">테스트음을 재생할 수 없습니다. 출력을 확인한 후 다시 시도하세요.</string>
     <string name="preview_gain">미리 듣기 음량</string>
     <string name="preview_options_label">테스트음 설정</string>
@@ -380,4 +381,15 @@
     <plurals name="pc_manage_pairing">
         <item quantity="other">페어링 관리 · 컴퓨터 %1$d대</item>
     </plurals>
+    <string name="audio_app_request_from">%1$s에서 %2$s 소리를 재생하려 합니다</string>
+    <string name="sharing_start_now">지금 공유</string>
+    <string name="pc_sharing_alert">PC 요청 헤드업 배너 알림</string>
+    <string name="pc_sharing_alert_hint">PC가 소리나 화면 공유를 요청할 때 상단 배너를 띄워 앱을 전환하지 않고 한 번에 승인할 수 있습니다.</string>
+    <string name="pc_projection_keep_alive">공유 권한 유지 시간</string>
+    <string name="pc_projection_keep_alive_value">공유 권한 유지 · %1$s</string>
+    <string name="pc_projection_keep_alive_session">현재 연결 세션 동안 유지</string>
+    <string name="pc_projection_keep_alive_15m">중지 후 15분 유지</string>
+    <string name="pc_projection_keep_alive_1m">중지 후 1분 유지</string>
+    <string name="pc_projection_standby_hint">이 세션 동안 공유 권한이 준비된 상태로 유지됩니다(현재 녹음 안 함). PC에서 다시 묻지 않고 앱을 전환할 수 있습니다.</string>
+    <string name="pc_revoke_projection">공유 권한 철회</string>
 </resources>

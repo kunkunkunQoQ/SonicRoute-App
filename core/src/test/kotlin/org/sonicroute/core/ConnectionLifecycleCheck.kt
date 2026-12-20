@@ -1,6 +1,22 @@
 package org.sonicroute.core
 
 fun main() {
+    check(HotspotDiscovery.candidate("ap0", false, null, true))
+    check(HotspotDiscovery.candidate("vendor_ap", false, setOf("vendor_ap"), null))
+    check(!HotspotDiscovery.candidate("wlan0", true, null, true))
+    check(!HotspotDiscovery.candidate("wlan0", false, emptySet(), true))
+    check(!HotspotDiscovery.candidate("rmnet_data1", false, null, null))
+    check(!HotspotDiscovery.candidate("tun0", false, null, null))
+    val gateway = java.net.InetAddress.getByName("192.168.173.41")
+    check(HotspotDiscovery.sameSubnet(gateway, java.net.InetAddress.getByName("192.168.173.100"), 24))
+    check(!HotspotDiscovery.sameSubnet(gateway, java.net.InetAddress.getByName("192.168.174.100"), 24))
+    check(!HotspotDiscovery.sameSubnet(gateway, java.net.InetAddress.getByName("192.168.173.100"), 26))
+    check(!HotspotDiscovery.sameSubnet(gateway, gateway, 24))
+    val nonce = "a".repeat(32)
+    val query = "SRAP-H1?" + nonce + ".".repeat(32)
+    check(HotspotDiscovery.reply(query, "0123456789abcdef", 43210, true) ==
+        "SRAP-H1!" + nonce + ":0123456789abcdef:43210:1")
+    check(HotspotDiscovery.reply(query + "x", "0123456789abcdef", 43210, true) == null)
     checkDefaultOffAndZeroIdleResources()
     checkBackgroundAndLockScreenPersistence()
     checkWifiToCellularToWifiRecovery()

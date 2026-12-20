@@ -62,6 +62,12 @@ fun main() {
         reusableCast[1].action == ConnectionAction.PHONE_AUDIO && reusableCast[1].replaces == null &&
         reusableAudio[2].action == ConnectionAction.SCREEN && reusableAudio[2].replaces == null &&
         reusableBoth[1].action == ConnectionAction.STOP_PHONE_AUDIO && reusableBoth[2].action == ConnectionAction.STOP_SCREEN)
+    val standbyProjection = connectionShortcuts(listOf(a), false, idle, true, screen = null, playback = null,
+        awaitingConsent = false, reusableProjection = true, idleProjection = true)
+    expect("idle kept-alive projection exposes a background-safe revoke action and reject stays service-side",
+        standbyProjection.any { it.action == ConnectionAction.REVOKE_PROJECTION && it.runsInService } &&
+        ConnectionShortcut(ConnectionAction.REVOKE_PROJECTION).runsInService &&
+        ConnectionShortcut(ConnectionAction.REJECT_SHARING).runsInService)
     val departed = tickets.publish(first)
     tickets.publish(plan(emptyList()))
     expect("disconnection and service replacement invalidate earlier actions", tickets.take(departed.getValue(start), first, false, true) == null &&

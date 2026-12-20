@@ -25,6 +25,8 @@ class SonicRouteConnectionService : Service() {
     private var projectionOwner: Any? = null
     private var foregroundType = 0
     private val shortcutTickets = ConnectionActionTickets()
+    private val rejectTickets = mutableMapOf<String, String>()
+    private var lastAlertSignature: String? = null
     private val main = Handler(Looper.getMainLooper())
     private val postCopyGain = Runnable { if (activeInstance === this) updateIfRunning(this) }
 
@@ -40,6 +42,12 @@ class SonicRouteConnectionService : Service() {
         val runtime = SonicRouteRuntime.getInstance(this)
         if (intent == null) runtime.restoreStandaloneWindow()
         when (intent?.action) {
+            ACTION_REJECT_SHARING -> {
+                val token = intent.data?.schemeSpecificPart
+                val localId = if (token != null) synchronized(rejectTickets) { rejectTickets.remove(token) } else null
+                if (localId != null) runtime.dismissSharingRequestById(localId)
+                return if (runtime.standaloneWindow && runtime.isForegroundServiceRunning()) START_STICKY else START_NOT_STICKY
+            }
             ACTION_SHORTCUT -> {
                 val action = takeShortcut(this, intent, service = true)
                 when (action?.action) {
@@ -50,6 +58,8 @@ class SonicRouteConnectionService : Service() {
                     ConnectionAction.STOP_LISTEN -> runtime.stopPcAudio(action.targets.single().session, action.request!!)
                     ConnectionAction.STOP_SCREEN -> runtime.stopSharingScreen()
                     ConnectionAction.STOP_PHONE_AUDIO -> runtime.stopSharingPlayback()
+                    ConnectionAction.REVOKE_PROJECTION -> runtime.stopAllSharing()
+                    ConnectionAction.REJECT_SHARING -> runtime.dismissSharingRequestById(action.request)
                     else -> if (!runtime.isForegroundServiceRunning() && !runtime.isForegroundServiceStarting()) stopSelf(startId)
                 }
                 return if (runtime.standaloneWindow && runtime.isForegroundServiceRunning()) START_STICKY else START_NOT_STICKY
@@ -84,6 +94,7 @@ class SonicRouteConnectionService : Service() {
 
     override fun onDestroy() {
         main.removeCallbacks(postCopyGain)
+        cancelSharingRequestNotification(this)
         (application as? FloatingWindowHost)?.onWindowServiceDestroyed(this)
         if (activeInstance === this) {
             activeInstance = null
@@ -113,7 +124,10 @@ class SonicRouteConnectionService : Service() {
                 true
             } catch (_: RuntimeException) { false }
         }
-        if (promote(desired)) return true
+        if (promote(desired)) {
+            syncSharingRequestNotification(this, snap)
+            return true
+        }
         // Keep an existing, independently requested activity if Android rejects the additional type.
         val media = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         if (lc.lanEnabled && lc.localRouteActive && foregroundType == media && promote(media)) {
@@ -150,19 +164,36 @@ class SonicRouteConnectionService : Service() {
 
     private fun ensureChannel() {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val existing = mgr.getNotificationChannel(CHANNEL_ID)
         val words = AppAppearance.forStrings(this)
+        val existing = mgr.getNotificationChannel(CHANNEL_ID)
         val name = words.getString(R.string.connection_channel)
         val summary = words.getString(R.string.connection_channel_summary)
-        if (existing?.name == name && existing.description == summary) return
-        val channel = existing ?: NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_LOW).apply {
-            setShowBadge(false)
-            setSound(null, null)
-            enableVibration(false)
+        if (existing?.name != name || existing.description != summary) {
+            val channel = existing ?: NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_LOW).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            }
+            channel.name = name
+            channel.description = summary
+            mgr.createNotificationChannel(channel)
         }
-        channel.name = name
-        channel.description = summary
-        mgr.createNotificationChannel(channel)
+        val existingReq = mgr.getNotificationChannel(SHARING_REQUEST_CHANNEL_ID)
+        val reqName = words.getString(R.string.sharing_request_channel)
+        val reqSummary = words.getString(R.string.sharing_request_channel_summary)
+        if (existingReq?.name != reqName || existingReq.description != reqSummary) {
+            val reqChannel = existingReq ?: NotificationChannel(
+                SHARING_REQUEST_CHANNEL_ID,
+                reqName,
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                setShowBadge(false)
+                enableVibration(true)
+            }
+            reqChannel.name = reqName
+            reqChannel.description = reqSummary
+            mgr.createNotificationChannel(reqChannel)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -172,12 +203,15 @@ class SonicRouteConnectionService : Service() {
 
     companion object {
         const val CHANNEL_ID = "sonicroute_lan_connection"
+        const val SHARING_REQUEST_CHANNEL_ID = "sonicroute_sharing_requests"
         const val NOTIFICATION_ID = 2001
+        const val SHARING_REQUEST_NOTIFICATION_ID = 2002
         const val ACTION_START_OR_UPDATE = "org.sonicroute.platform.action.START_OR_UPDATE"
         private const val EXTRA_LOCAL_PLAYBACK = "local_playback"
         private const val EXTRA_STANDALONE_WINDOW = "standalone_window"
         private const val ACTION_WINDOW_CHANGED = "org.sonicroute.platform.action.WINDOW_CHANGED"
         private const val ACTION_SHORTCUT = "org.sonicroute.platform.action.CONNECTION_SHORTCUT"
+        private const val ACTION_REJECT_SHARING = "org.sonicroute.platform.action.REJECT_SHARING"
         private const val TICKET_SCHEME = "sonicroute-notification"
         @Volatile private var activeInstance: SonicRouteConnectionService? = null
 
@@ -272,8 +306,85 @@ class SonicRouteConnectionService : Service() {
             val mgr = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
             runCatching {
-                mgr.notify(NOTIFICATION_ID, buildStatusNotification(context.applicationContext, runtime.currentSnapshot()))
+                val snap = runtime.currentSnapshot()
+                mgr.notify(NOTIFICATION_ID, buildStatusNotification(context.applicationContext, snap))
+                syncSharingRequestNotification(context.applicationContext, snap)
             }
+        }
+
+        private fun cancelSharingRequestNotification(context: Context) {
+            val svc = activeInstance
+            if (svc != null) {
+                svc.lastAlertSignature = null
+                synchronized(svc.rejectTickets) { svc.rejectTickets.clear() }
+            }
+            val mgr = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            runCatching { mgr.cancel(SHARING_REQUEST_NOTIFICATION_ID) }
+        }
+
+        private fun syncSharingRequestNotification(context: Context, snap: SonicRouteRuntimeSnapshot) {
+            val svc = activeInstance ?: return
+            val mgr = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val pending = snap.sharingRequests.firstOrNull { it.localId != snap.reviewingSharingRequest }
+            if (pending == null || !snap.sharingAlertEnabled || !snap.lifecycle.lanEnabled) {
+                if (svc.lastAlertSignature != null) cancelSharingRequestNotification(context)
+                return
+            }
+            val runtime = SonicRouteRuntime.getInstance(context)
+            val targetLabel = runtime.sharingTargetLabel(pending)
+            val sig = "${pending.localId}|${pending.kind}|${targetLabel.orEmpty()}"
+            if (svc.lastAlertSignature == sig) return
+            svc.lastAlertSignature = sig
+            val words = AppAppearance.forStrings(context)
+            val title = when {
+                pending.kind == "screen" -> words.getString(R.string.notification_request_screen_title, pending.name)
+                targetLabel != null -> words.getString(R.string.notification_request_app_audio_title, pending.name, targetLabel)
+                else -> words.getString(R.string.notification_request_audio_title, pending.name)
+            }
+            val body = words.getString(R.string.notification_request_tap_hint)
+            val allowIntent = (context.applicationContext as? FloatingWindowHost)?.createSharingConsentIntent(context, pending.localId)
+                ?: context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+            val allowPi = allowIntent?.let {
+                PendingIntent.getActivity(
+                    context,
+                    112,
+                    it,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            }
+            val rejectToken = java.util.UUID.randomUUID().toString()
+            synchronized(svc.rejectTickets) {
+                svc.rejectTickets.clear()
+                svc.rejectTickets[rejectToken] = pending.localId
+            }
+            val rejectIntent = Intent(context, SonicRouteConnectionService::class.java)
+                .setAction(ACTION_REJECT_SHARING)
+                .setData(Uri.fromParts(TICKET_SCHEME, rejectToken, null))
+            val rejectPi = PendingIntent.getService(
+                context,
+                113,
+                rejectIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val builder = Notification.Builder(context, SHARING_REQUEST_CHANNEL_ID)
+                .setSmallIcon(R.drawable.brand_mark)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setAutoCancel(false)
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setTimeoutAfter(60_000L)
+            if (allowPi != null) {
+                builder.setContentIntent(allowPi)
+                val allowAction = Notification.Action.Builder(null, words.getString(R.string.notification_allow_sharing), allowPi)
+                if (Build.VERSION.SDK_INT >= 31) allowAction.setAuthenticationRequired(true)
+                builder.addAction(allowAction.build())
+            }
+            builder.addAction(Notification.Action.Builder(null, words.getString(R.string.notification_reject_sharing), rejectPi).build())
+            runCatching { mgr.notify(SHARING_REQUEST_NOTIFICATION_ID, builder.build()) }
         }
 
         internal fun refreshCopyGainIfRunning() {
@@ -306,8 +417,12 @@ class SonicRouteConnectionService : Service() {
             val title = words.getString(if (lc.lanEnabled) R.string.connection_title else R.string.notification_local_title)
             val requests = buildList {
                 for (request in snap.sharingRequests) {
-                    val label = words.getString(if (request.kind == "screen") R.string.connection_request_screen else R.string.connection_request_audio,
-                        request.name)
+                    val targetLabel = runtime.sharingTargetLabel(request)
+                    val label = when {
+                        request.kind == "screen" -> words.getString(R.string.connection_request_screen, request.name)
+                        targetLabel != null -> words.getString(R.string.connection_request_app_audio, request.name, targetLabel)
+                        else -> words.getString(R.string.connection_request_audio, request.name)
+                    }
                     add(if (request.localId == snap.reviewingSharingRequest) label + "\n" + words.getString(R.string.notification_android_confirmation)
                         else label)
                 }
@@ -350,6 +465,9 @@ class SonicRouteConnectionService : Service() {
                     else R.string.notification_screen_waiting, name(it.peer))) }
                 snap.playbackSharing?.let { add(words.getString(if (it.recording) R.string.notification_audio_sending
                     else R.string.notification_audio_waiting, name(it.peer))) }
+                if (snap.reusableProjectionPeer != null && snap.screenSharing == null && snap.playbackSharing == null) {
+                    add(words.getString(R.string.notification_projection_standby))
+                }
             }
             val text = (if (requests.isNotEmpty()) listOf(connectionText) + activity else activity)
                 .takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: connectionText
@@ -411,6 +529,8 @@ class SonicRouteConnectionService : Service() {
                             ConnectionAction.LOCAL_COPY_GAIN -> if (action.localGain?.toPercent == 0)
                                 R.string.notification_local_copy_mute else R.string.notification_local_copy_unmute
                             ConnectionAction.OPEN_AUDIO -> R.string.notification_local_title
+                            ConnectionAction.REVOKE_PROJECTION -> R.string.notification_revoke_projection
+                            ConnectionAction.REJECT_SHARING -> R.string.notification_reject_sharing
                         }
                         val label = if (labelId == R.string.notification_local_copy_unmute)
                             words.getString(labelId, action.localGain!!.toPercent) else words.getString(labelId)

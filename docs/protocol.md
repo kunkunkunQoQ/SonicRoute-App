@@ -14,6 +14,8 @@ SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局
 
 请求绑定到发起端公钥和当前唯一 mTLS 会话，手机同时只保留一个请求，期限为 60 秒。同会话同类型的待处理请求合并。新提示限频，同一电脑在四秒内不能再次唤起选择框。手机已在共享、另一请求未处理时返回 `busy`。后台使用已有连接通知，打开且解锁的手机可进入系统选择框。断线、撤销、切换后端或到期会清理待处理操作。旧端没有此能力时，手机仍能从本地发起共享。
 
+当 `sharing.prompt` 的 `limits` 宣告 `targets=1` 时，`sharing.request` 在 `kind=audio` 下可附带 `mode`（`device_media` 或 `apps`）和 `appKeys` 数组提示目标应用（原始 `uid` 仍拒绝）。宣告 `status=1` 时，手机在用户查看、拒绝、批准、取消或超时待处理请求时向原会话推送事件 `sharing.request.state`（`{kind, state, reason?}`，`state` 为 `reviewing`、`rejected`、`granted`、`canceled` 或 `expired`）。宣告 `cancel=1` 时，发起端可发送 `sharing.cancel`（`{kind}`）主动撤回本会话的待确认请求，返回 `{kind, canceled}`。采集会话运行期间，手机监测到 `AudioRecordingConfiguration.isClientSilenced` 变化时可推送 `audio.capture.silenced`（`{silenced}`），用于向电脑端提示当前应用或系统禁止录制。旧版两端忽略上述可选 `limits` 与事件，完全保持 SRAP 1.0 兼容。
+
 手机允许投屏后，`display.mirror` 向选定的会话发布 `scope=one_projection`、`codec=h264`、本次数字 `grant` 和可选 `autoview=pc_viewer_v1`。Windows 对同一会话同一授权只打开一个查看器，收到并呈现解码画面后才显示。新类型、额外参数、幂等键和原始 UID 都不能触发本地请求。声音方向、权限范围与播放确认见[媒体传输](media-transport.md)。
 
 电脑音频 DATA 流的窗口、序号和信用回执，以及本地授权的播放器控制与变更通知，见[音频与媒体会话扩展](media-transport.md)。
@@ -30,6 +32,16 @@ SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局
 共用错误包含 `not_implemented`、`permission_required`、`permission_lost`、`unsupported`、`target_unavailable`、`identity_conflict`、`not_paired`、`version_mismatch`、`stale_session`、`invalid_argument`、`busy`、`timeout`、`canceled` 和 `io_failure`。允许携带安全的原因码和短期可重试标记，UI 使用本地文案。返回成功必须有对应 API 或被操作对象的确认；仅接受任务时返回进行中状态。
 
 ## 发现和配对
+
+### 本机 Wi-Fi 热点（Windows 2.11 Beta 与安卓测试包）
+
+手机开启接收且选择下行热点时，TLS 和 UDP 只绑定该接口的私有 IPv4，限同子网客户端。普通局域网仍使用 DNS-SD。热点没有可指定的 Android Network，避免把服务广播到上行网络。电脑在已有查找或重连动作内向本机 Wi-Fi 接口的私有网关单播 UDP 41077。监听随热点地址撤销或接收关闭而停止。
+
+- 查询为 72 字节 ASCII，依次为 `SRAP-H1?`、32 个小写十六进制字符的随机数、32 个英文句点。
+- 应答为 `SRAP-H1!<nonce>:<inst>:<port>:<pair>`，依次回显随机数、16 位临时十六进制实例标识、十进制 TLS 端口及配对窗口状态（0 或 1）。电脑只接受目标网关返回的匹配应答。
+- 示例应答为 `SRAP-H1!aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:0123456789abcdef:43210:1`。发现结果只提供候选地址。手动输入手机显示的 IP 和端口也要执行相同的双端核码，重连仍校验受信公钥。发现失败时可使用手动入口。
+
+### 通用配对流程
 
 当前产品从附近列表选手机，双方独立核对八位数字并确认。配对成功后，手机用户可主动播放这台电脑的声音。后续连接绑定同一受信公钥。下面的一次性邀请格式保留供旧端和协议检查使用。
 

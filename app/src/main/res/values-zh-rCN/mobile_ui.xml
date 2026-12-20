@@ -16,7 +16,8 @@
     <string name="pc_closed">接收已停止</string>
     <string name="pc_interrupted">连接已中断，可开启接收以重新连接。</string>
     <string name="pc_failed">Android 未能启动局域网接收。</string>
-    <string name="pc_wait_wifi">等待 Wi-Fi 或有线局域网</string>
+    <string name="pc_wait_wifi">等待 Wi-Fi、有线局域网或本机热点</string>
+    <string name="pc_hotspot">本机热点 · %1$s</string>
     <string name="pc_pairing">配对已开放，有效期两分钟</string>
     <string name="pc_ready">等待已配对电脑连接</string>
     <string name="pc_online">已连接 · %1$d 台</string>

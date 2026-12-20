@@ -561,6 +561,7 @@ private fun checkDynamicCaptureAndReuseMtls(androidId: SrapServerIdentity, winId
     }
     var targets = CaptureTargetSelection.DEVICE_MEDIA
     var lastRequestedTargets: CaptureTargetSelection? = null
+    var lastCanceledKind: String? = null
     val dynamicBridge = object : SrapOperationBridge by bridge {
         override fun requestSharing(
             session: String,
@@ -572,6 +573,10 @@ private fun checkDynamicCaptureAndReuseMtls(androidId: SrapServerIdentity, winId
         ): OperationResult<Unit> {
             lastRequestedTargets = targets
             return bridge.requestSharing(session, peer, revision, kind, requestId)
+        }
+        override fun cancelSharing(session: String, peer: String, kind: String): OperationResult<Boolean> {
+            lastCanceledKind = kind
+            return OperationResult.Done(true)
         }
         override fun grantsCapture(session: String, peer: String) = peer == winId.fingerprintSha256Upper
         override fun readCaptureTargets(session: String, peer: String) = OperationResult.Done(targets)
@@ -650,9 +655,28 @@ private fun checkDynamicCaptureAndReuseMtls(androidId: SrapServerIdentity, winId
             val pushed = readControl(sock)
             check(pushed.type == "event" && (pushed.body["name"] as JsonString).value == "audio.capture.targets.changed")
             check((pushed.body["appKeys"] as JsonArray).items == listOf(JsonString("example.music"), JsonString("example.video")))
+
+            // sharing.cancel + sharing.request.state + audio.capture.silenced over mTLS
+            val cancelRes = sendRequest(sock, sid, "sharing.cancel", rev, StrictJson.obj("kind" to StrictJson.str("audio")))
+            check((cancelRes.body["status"] as JsonString).value == "done" &&
+                ((cancelRes.body["result"] as JsonObject)["canceled"] as JsonBool).value &&
+                lastCanceledKind == "audio")
+
+            srv.notifySharingRequestState(sid, "audio", "reviewing", null)
+            val stateEv = readControl(sock)
+            check(stateEv.type == "event" &&
+                (stateEv.body["name"] as JsonString).value == "sharing.request.state" &&
+                (stateEv.body["kind"] as JsonString).value == "audio" &&
+                (stateEv.body["state"] as JsonString).value == "reviewing")
+
+            srv.notifyCaptureSilenced(sid, true)
+            val silencedEv = readControl(sock)
+            check(silencedEv.type == "event" &&
+                (silencedEv.body["name"] as JsonString).value == "audio.capture.silenced" &&
+                (silencedEv.body["silenced"] as JsonBool).value)
         }
     }
-    println("PASS mTLS dynamic capture targets, sharing.request hints and audio.capture.targets.changed event checks")
+    println("PASS mTLS dynamic capture targets, sharing.request hints, sharing.cancel, sharing.request.state and audio.capture.silenced checks")
 }
 
 private fun checkListenerPortRecovery(identity: SrapServerIdentity) {
@@ -805,7 +829,7 @@ internal class TestOperationBridge : SrapOperationBridge {
         permState.setCapability(
             gen,
             Capability.PROMPT_SHARING,
-            CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "local_confirmation", limits = mapOf("targets" to "1"))
+            CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "local_confirmation", limits = mapOf("targets" to "1", "status" to "1", "cancel" to "1"))
         )
         permState.setCapability(
             gen,

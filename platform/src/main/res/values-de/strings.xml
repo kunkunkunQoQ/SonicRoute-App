@@ -49,4 +49,15 @@
     <string name="notification_screen_waiting">Warten, bis %1$s den Bildschirm öffnet</string>
     <string name="notification_verify_connection">Tippe, um eine Computerverbindung zu prüfen.</string>
     <string name="notification_android_confirmation">Warten auf die Android-Bestätigung</string>
+    <string name="connection_request_app_audio">%1$s möchte Audio von %2$s wiedergeben. Zum Erlauben tippen.</string>
+    <string name="sharing_request_channel">PC-Freigabeanfragen</string>
+    <string name="sharing_request_channel_summary">Banner-Hinweise, wenn ein vertrauenswürdiger PC Handy-Audio oder den Bildschirm anfordert.</string>
+    <string name="notification_request_screen_title">%1$s möchte Ihren Bildschirm sehen</string>
+    <string name="notification_request_audio_title">%1$s möchte Handy-Audio abspielen</string>
+    <string name="notification_request_app_audio_title">%1$s möchte Audio von %2$s abspielen</string>
+    <string name="notification_request_tap_hint">Tippen Sie auf „Freigabe erlauben“, um direkt ohne App-Wechsel zu bestätigen.</string>
+    <string name="notification_allow_sharing">Freigabe erlauben</string>
+    <string name="notification_reject_sharing">Ablehnen</string>
+    <string name="notification_projection_standby">Freigabe bereit zur Wiederverwendung (keine Aufnahme)</string>
+    <string name="notification_revoke_projection">Widerrufen</string>
 </resources>

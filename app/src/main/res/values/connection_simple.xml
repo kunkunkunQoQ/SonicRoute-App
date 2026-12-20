@@ -24,4 +24,15 @@
     <string name="pc_starting">Starting the receiver…</string>
     <string name="pc_connected_to">Connected to %1$s</string>
     <string name="rules_empty_summary">Set the media volume when an audio device connects or disconnects.</string>
+    <string name="audio_app_request_from">%1$s wants to play audio from %2$s</string>
+    <string name="sharing_start_now">Share now</string>
+    <string name="pc_sharing_alert">Heads-up banner for PC requests</string>
+    <string name="pc_sharing_alert_hint">Pop up a quick banner when your computer requests phone audio or screen so you can confirm in one tap.</string>
+    <string name="pc_projection_keep_alive">Keep sharing authorization</string>
+    <string name="pc_projection_keep_alive_value">Keep sharing authorization · %1$s</string>
+    <string name="pc_projection_keep_alive_session">Entire connection session</string>
+    <string name="pc_projection_keep_alive_15m">15 minutes after stop</string>
+    <string name="pc_projection_keep_alive_1m">1 minute after stop</string>
+    <string name="pc_projection_standby_hint">Sharing authorization is ready for reuse during this session (not currently recording). Your PC can switch apps without prompting again.</string>
+    <string name="pc_revoke_projection">Revoke sharing authorization</string>
 </resources>

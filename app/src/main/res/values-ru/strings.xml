@@ -301,7 +301,8 @@
     <string name="pc_state_err">%1$s\n%2$s</string>
     <string name="pc_unpaired">Используйте ту же локальную сеть, что и компьютер.</string>
     <string name="pc_wait_for_peer_confirmation">Подтверждено. Ожидание завершения сопряжения на %1$s.</string>
-    <string name="pc_wait_wifi">Ожидание Wi-Fi или Ethernet</string>
+    <string name="pc_wait_wifi">Ожидание Wi-Fi, Ethernet или точки доступа</string>
+    <string name="pc_hotspot">Точка доступа · %1$s</string>
     <string name="preview_failed">Не удалось воспроизвести тестовый звук. Проверьте выходное устройство и повторите попытку.</string>
     <string name="preview_gain">Громкость тестового звука</string>
     <string name="preview_options_label">Настройки тестового звука</string>
@@ -383,4 +384,15 @@
         <item quantity="many">Управление сопряжением · %1$d компьютеров</item>
         <item quantity="other">Управление сопряжением · %1$d компьютера</item>
     </plurals>
+    <string name="audio_app_request_from">%1$s запрашивает звук приложения %2$s</string>
+    <string name="sharing_start_now">Поделиться сейчас</string>
+    <string name="pc_sharing_alert">Всплывающий баннер для запросов ПК</string>
+    <string name="pc_sharing_alert_hint">Показывать баннер, когда ПК запрашивает звук или экран телефона, чтобы подтвердить в одно касание.</string>
+    <string name="pc_projection_keep_alive">Сохранять разрешение на доступ</string>
+    <string name="pc_projection_keep_alive_value">Сохранять разрешение · %1$s</string>
+    <string name="pc_projection_keep_alive_session">На весь сеанс подключения</string>
+    <string name="pc_projection_keep_alive_15m">15 минут после остановки</string>
+    <string name="pc_projection_keep_alive_1m">1 минуту после остановки</string>
+    <string name="pc_projection_standby_hint">Разрешение сохранено для этого сеанса (запись сейчас не ведётся). ПК может переключать приложения без повторного запроса.</string>
+    <string name="pc_revoke_projection">Отозвать разрешение</string>
 </resources>

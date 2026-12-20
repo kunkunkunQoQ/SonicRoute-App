@@ -395,6 +395,8 @@ interface SrapOperationBridge : SrapMediaBridge, SrapCaptureBridge, SrapDisplayB
         targets: CaptureTargetSelection?
     ): OperationResult<Unit> = requestSharing(session, peer, revision, kind, requestId)
     fun cancelSharingRequest(session: String, requestId: String) = Unit
+    fun cancelSharing(session: String, peer: String, kind: String): OperationResult<Boolean> =
+        OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
     fun currentPermissionSnapshot(): PermissionSnapshot
     fun listAudioOutputs(): List<AudioOutputSink>
     fun listAppCatalog(): AppCatalogSnapshot?
@@ -557,6 +559,25 @@ internal class SrapServerConnection(
                 "appKeys" to StrictJson.arr(selection.appKeys.map(StrictJson::str))
             )
         )
+    }
+
+    fun notifySharingRequestState(kind: String, state: String, reason: String? = null) {
+        val sid = sessionId ?: return
+        val live = synchronized(stateLock) { phase == Phase.AUTHENTICATED }
+        if (!live || !receiverActive() || !hasCurrentTrust()) return
+        val fields = linkedMapOf<String, JsonValue>(
+            "kind" to StrictJson.str(kind),
+            "state" to StrictJson.str(state)
+        )
+        if (!reason.isNullOrBlank()) fields["reason"] = StrictJson.str(reason)
+        sendEvent(sid, "sharing.request.state", fields)
+    }
+
+    fun notifyCaptureSilenced(silenced: Boolean) {
+        val sid = sessionId ?: return
+        val live = synchronized(stateLock) { phase == Phase.AUTHENTICATED }
+        if (!live || !receiverActive() || !hasCurrentTrust()) return
+        sendEvent(sid, "audio.capture.silenced", mapOf("silenced" to StrictJson.bool(silenced)))
     }
 
     fun pushCapabilities(snapshot: PermissionSnapshot) { synchronized(capabilityGate) { publishCapabilities(snapshot) } }
@@ -1167,6 +1188,25 @@ internal class SrapServerConnection(
                     else -> when (val result = bridge.requestSharing(sid, peerFingerprint.orEmpty(), expectedCapRev, kind, reqId, parsedTargets)) {
                         is OperationResult.Done -> doneResponseBody(StrictJson.obj("kind" to StrictJson.str(kind),
                             "state" to StrictJson.str("awaiting_local_consent")))
+                        is OperationResult.Failure -> failureToBody(result)
+                        is OperationResult.Pending -> errorResponseBody(ProtocolError.IO_FAILURE)
+                    }
+                }
+            }
+            "sharing.cancel" -> {
+                val kind = (params["kind"] as? JsonString)?.value
+                val lease = snapshot.acquireLease(Capability.PROMPT_SHARING, "local_confirmation", expectedCapRev)
+                val cancelAllowed = snapshot.entry(Capability.PROMPT_SHARING).limits["cancel"] == "1"
+                when {
+                    kind == null || kind !in setOf("screen", "audio") || params.fields.size != 1 || idempotencyKey != null ->
+                        errorResponseBody(ProtocolError.INVALID_ARGUMENT)
+                    !cancelAllowed -> errorResponseBody(ProtocolError.UNSUPPORTED)
+                    lease is OperationResult.Failure -> failureToBody(lease)
+                    else -> when (val result = bridge.cancelSharing(sid, peerFingerprint.orEmpty(), kind)) {
+                        is OperationResult.Done -> doneResponseBody(StrictJson.obj(
+                            "kind" to StrictJson.str(kind),
+                            "canceled" to StrictJson.bool(result.value)
+                        ))
                         is OperationResult.Failure -> failureToBody(result)
                         is OperationResult.Pending -> errorResponseBody(ProtocolError.IO_FAILURE)
                     }

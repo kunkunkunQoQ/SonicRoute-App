@@ -72,6 +72,7 @@ class SharedPlaybackCapture internal constructor(
     private val projectionSession: SharedProjectionSession,
     private val volumeChanged: () -> Unit,
     private val onTargetsChanged: (session: String, selection: CaptureTargetSelection) -> Unit,
+    private val onSilencedChanged: (session: String, silenced: Boolean) -> Unit = { _, _ -> },
     private val changed: () -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -558,6 +559,7 @@ class SharedPlaybackCapture internal constructor(
                             CompatibilityEventLog.Result.SILENCED
                         )
                     }
+                    projectionSession.activeSession?.let { onSilencedChanged(it, silencedNow) }
                     changed()
                 }
             }
@@ -599,11 +601,13 @@ class SharedPlaybackCapture internal constructor(
 
     private fun onReaderClosed(projectionId: Long, reader: LiveAudioCapture) {
         if (activeReader !== reader) return
+        val wasSilenced = silenced
         activeReader = null
         activeProjectionId = 0L
         pending = false
         silenced = false
         main.removeCallbacks(pendingExpire)
+        if (wasSilenced) projectionSession.activeSession?.let { onSilencedChanged(it, false) }
         if (autoplay) {
             autoplay = false
             audioGeneration++
@@ -620,11 +624,13 @@ class SharedPlaybackCapture internal constructor(
         val lease = projectionSession.currentLease()
         val reader = activeReader
         val hadState = reader != null || pending || autoplay
+        val wasSilenced = silenced
         activeReader = null
         activeProjectionId = 0L
         pending = false
         silenced = false
         main.removeCallbacks(pendingExpire)
+        if (wasSilenced && lease != null) onSilencedChanged(lease.session, false)
         if (autoplay || hadState) {
             autoplay = false
             audioGeneration++
@@ -638,7 +644,8 @@ class SharedPlaybackCapture internal constructor(
         }
         if (lease != null) {
             projectionSession.updateAudioUsage(lease.id, recording = false, pending = false)
-            if (explicitUserStop && !projectionSession.isInUseOrPending()) {
+            if (explicitUserStop && !projectionSession.isInUseOrPending() &&
+                projectionSession.keepAliveMode == ProjectionKeepAliveMode.ONE_MINUTE) {
                 projectionSession.stop()
                 return
             }

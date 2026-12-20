@@ -25,10 +25,14 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
 import org.sonicroute.platform.AppAccent
 import org.sonicroute.platform.AppAppearance
 import org.sonicroute.platform.AppLanguage
 import org.sonicroute.platform.AppTheme
+import org.sonicroute.platform.LocalSharingRequest
+import org.sonicroute.platform.R as PlatformR
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 import kotlin.math.abs
@@ -49,6 +53,10 @@ internal class FloatingBallWindow(
     private var buttonParams: WindowManager.LayoutParams? = null
     private var panel: FloatingQuickPanel? = null
     private var panelParams: WindowManager.LayoutParams? = null
+    private var alertBanner: View? = null
+    private var alertBannerParams: WindowManager.LayoutParams? = null
+    private var alertRequestId: String? = null
+    private val dismissAlert = Runnable { hideAlertBanner() }
     private var subscription: AutoCloseable? = null
     private var closed = false
     private var suppressed = false
@@ -162,8 +170,16 @@ internal class FloatingBallWindow(
         pendingKeys = keys
         if (button == null && !addButton()) return
         button?.showStatus(state, pendingCount, panel != null)
-        if (prefs.requestAlerts && alert) remind()
-        else if (before > 0 && pendingCount == 0) wakeButton()
+        if (prefs.requestAlerts && alert) {
+            remind()
+            val pendingReq = snap.sharingRequests.firstOrNull { it.localId != snap.reviewingSharingRequest }
+            if (panel == null && pendingReq != null) showAlertBanner(snap, pendingReq)
+        } else if (before > 0 && pendingCount == 0) {
+            hideAlertBanner()
+            wakeButton()
+        } else if (alertRequestId != null && snap.sharingRequests.none { it.localId == alertRequestId && it.localId != snap.reviewingSharingRequest }) {
+            hideAlertBanner()
+        }
         panel?.render(snap)
     }
 
@@ -215,6 +231,7 @@ internal class FloatingBallWindow(
                 val slop = ViewConfiguration.get(button!!.context).scaledTouchSlop
                 if (!drag && (abs(dx) > slop || abs(dy) > slop)) {
                     drag = true
+                    hideAlertBanner()
                     collapse()
                 }
                 if (drag) moveButton(startX + dx.roundToInt(), startY + dy.roundToInt())
@@ -262,7 +279,100 @@ internal class FloatingBallWindow(
         view.animate().scaleX(1f).scaleY(1f).setDuration(240).start()
     }
 
+    private fun showAlertBanner(snap: SonicRouteRuntimeSnapshot, request: LocalSharingRequest) {
+        val anchor = button ?: return
+        val ball = buttonParams ?: return
+        hideAlertBanner()
+        val ctx = anchor.context
+        val names = PairedComputerNames(ctx)
+        val peerName = names.label(snap.lan, request.peer)
+        val targetLabel = runtime.sharingTargetLabel(request)
+        val message = when {
+            request.kind == "screen" -> ctx.getString(R.string.screen_request_from, peerName)
+            targetLabel != null -> ctx.getString(R.string.audio_app_request_from, peerName, targetLabel)
+            else -> ctx.getString(R.string.audio_request_from, peerName)
+        }
+        val pad = ctx.floatingDp(10)
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.notice_panel)
+            elevation = ctx.floatingDp(6).toFloat()
+            setPadding(pad, ctx.floatingDp(8), pad, ctx.floatingDp(8))
+            filterTouchesWhenObscured = true
+            addView(TextView(ctx, null, 0, R.style.SonicRoute_Body).apply {
+                text = message
+                textSize = 12.5f
+                maxLines = 2
+            })
+            val actions = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                val top = ctx.floatingDp(6)
+                setPadding(0, top, 0, 0)
+                addView(ctx.rowButton(R.style.SonicRoute_ActionButton).apply {
+                    setText(R.string.action_pair_reject)
+                    textSize = 12f
+                    minHeight = ctx.floatingDp(32)
+                    minimumHeight = ctx.floatingDp(32)
+                    setPadding(ctx.floatingDp(10), ctx.floatingDp(4), ctx.floatingDp(10), ctx.floatingDp(4))
+                    filterTouchesWhenObscured = true
+                    setOnClickListener {
+                        hideAlertBanner()
+                        runtime.dismissSharingRequest(request)
+                    }
+                })
+                addView(ctx.rowButton(R.style.SonicRoute_ActionButton).apply {
+                    val canReuse = snap.reusableProjectionPeer == request.peer
+                    setText(if (canReuse) R.string.sharing_start_now else PlatformR.string.notification_allow_sharing)
+                    textSize = 12f
+                    minHeight = ctx.floatingDp(32)
+                    minimumHeight = ctx.floatingDp(32)
+                    setPadding(ctx.floatingDp(10), ctx.floatingDp(4), ctx.floatingDp(10), ctx.floatingDp(4))
+                    setTextColor(ctx.themeColor(R.attr.sonicAccentColor))
+                    filterTouchesWhenObscured = true
+                    setOnClickListener {
+                        hideAlertBanner()
+                        if (canInteract()) navigate("sharing:${request.localId}")
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = ctx.floatingDp(6)
+                })
+            }
+            addView(actions)
+        }
+        val gap = ctx.floatingDp(6)
+        val leftSpace = ball.x - gap - safe.left
+        val rightSpace = safe.right - ball.x - ball.width - gap
+        val width = minOf(ctx.floatingDp(240), maxOf(leftSpace, rightSpace, ctx.floatingDp(180))).coerceAtMost(safe.width()).coerceAtLeast(1)
+        val x = if (rightSpace >= width) ball.x + ball.width + gap
+            else if (leftSpace >= width) ball.x - gap - width
+            else ball.x.coerceIn(safe.left, maxOf(safe.left, safe.right - width))
+        val y = ball.y.coerceIn(safe.top, maxOf(safe.top, safe.bottom - ctx.floatingDp(96)))
+        val lp = windowParams(outside = false).apply {
+            this.width = width
+            this.x = x
+            this.y = y
+        }
+        if (add(card, lp)) {
+            alertBanner = card
+            alertBannerParams = lp
+            alertRequestId = request.localId
+            main.removeCallbacks(dismissAlert)
+            main.postDelayed(dismissAlert, 10_000L)
+        }
+    }
+
+    private fun hideAlertBanner() {
+        main.removeCallbacks(dismissAlert)
+        alertRequestId = null
+        val old = alertBanner ?: return
+        alertBanner = null
+        alertBannerParams = null
+        remove(old)
+    }
+
     private fun expand(computers: Boolean) {
+        hideAlertBanner()
         val anchor = button ?: return
         if (panel != null) return
         val next = FloatingQuickPanel(anchor.context, runtime, computers, { destination ->
@@ -431,6 +541,7 @@ internal class FloatingBallWindow(
 
     private fun removeWindows() {
         val view = button ?: return
+        hideAlertBanner()
         collapse()
         button = null
         buttonParams = null

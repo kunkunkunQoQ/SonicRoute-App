@@ -16,7 +16,8 @@
     <string name="pc_closed">Receiver stopped</string>
     <string name="pc_interrupted">Connection interrupted. Start the receiver to reconnect.</string>
     <string name="pc_failed">Android could not start the receiver.</string>
-    <string name="pc_wait_wifi">Waiting for Wi-Fi or Ethernet</string>
+    <string name="pc_wait_wifi">Waiting for Wi-Fi, Ethernet or hotspot</string>
+    <string name="pc_hotspot">Phone hotspot · %1$s</string>
     <string name="pc_pairing">Pairing is open for two minutes</string>
     <string name="pc_ready">Ready for paired computers</string>
     <string name="pc_online">Connected · %1$d</string>

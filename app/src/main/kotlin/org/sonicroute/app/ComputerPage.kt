@@ -22,13 +22,14 @@ import org.sonicroute.core.LanStopReason
 import org.sonicroute.core.TrustedPeer
 import org.sonicroute.platform.LanServerState
 import org.sonicroute.platform.LocalSharingRequest
+import org.sonicroute.platform.ProjectionKeepAliveMode
 import org.sonicroute.platform.SonicRouteRuntime
 import org.sonicroute.platform.SonicRouteRuntimeSnapshot
 
 internal fun Context.computerConnectionSummary(snap: SonicRouteRuntimeSnapshot, online: List<TrustedPeer>,
                                               names: PairedComputerNames): String {
     val state = snap.lan
-    val normal = when {
+    val summary = when {
         !snap.lifecycle.lanEnabled -> getString(when (snap.lifecycle.lastStopReason) {
             LanStopReason.PROCESS_RECLAIMED -> R.string.pc_interrupted
             LanStopReason.FGS_START_DENIED -> R.string.pc_failed
@@ -44,6 +45,7 @@ internal fun Context.computerConnectionSummary(snap: SonicRouteRuntimeSnapshot, 
         state.trustedPeers.isEmpty() -> getString(R.string.pc_no_paired_computer)
         else -> getString(R.string.pc_ready)
     }
+    val normal = if (state.hotspot && state.listening) getString(R.string.pc_hotspot, summary) else summary
     val error = state.lastError ?: return normal
     if (snap.lifecycle.lastStopReason == LanStopReason.FGS_START_DENIED) return normal
     val issue = getString(when {
@@ -86,6 +88,14 @@ internal class ComputerPage(
                 runtime.setAutoConnectLanEnabled(enabled)
             }
         }
+        activity.findViewById<Switch>(R.id.pc_sharing_alert).setOnCheckedChangeListener { _, enabled ->
+            if (runtime.sharingAlertEnabled != enabled) {
+                if (enabled) requestNotification()
+                runtime.setSharingAlertEnabled(enabled)
+            }
+        }
+        button(R.id.pc_projection_keep_alive).setOnClickListener { chooseProjectionKeepAlive() }
+        button(R.id.pc_revoke_projection).setOnClickListener { runtime.stopAllSharing() }
         button(R.id.pc_close_pairing).setOnClickListener { runtime.closePairingWindow() }
         button(R.id.pc_wifi_settings).setOnClickListener {
             runCatching { activity.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }.onFailure {
@@ -119,7 +129,8 @@ internal class ComputerPage(
         consentView?.render(snap)
         sharingRequests.render(snap)
         val online = state.connectedPeers.distinctBy { it.fingerprintSha256 }
-        show(R.id.pc_sharing_actions, online.isNotEmpty() || snap.screenSharing != null || snap.playbackSharing != null)
+        show(R.id.pc_sharing_actions, online.isNotEmpty() || snap.screenSharing != null || snap.playbackSharing != null || snap.reusableProjectionPeer != null)
+        show(R.id.pc_projection_standby_row, snap.reusableProjectionPeer != null && snap.screenSharing == null && snap.playbackSharing == null)
         renderSummary(snap, online, pending)
 
         val peerCount = state.trustedPeers.size
@@ -146,8 +157,9 @@ internal class ComputerPage(
         show(R.id.pc_pairing_help, invite || pairAction)
         if (invite) {
             val name = state.nsdServiceName?.takeIf { state.nsdRegistered && it.isNotBlank() }
-            setText(R.id.pc_pairing_help, if (name == null) activity.getString(R.string.pc_discovery_help)
-                else activity.getString(R.string.pc_discovery_named, name))
+            val help = if (name == null) activity.getString(R.string.pc_discovery_help)
+                else activity.getString(R.string.pc_discovery_named, name)
+            setText(R.id.pc_pairing_help, help + "\n" + state.localIp + ":" + state.port)
         } else if (pairAction) setText(R.id.pc_pairing_help, activity.getString(R.string.pc_unpaired))
         show(R.id.pc_close_pairing, invite)
         setText(R.id.pc_receiver_option, activity.getString(if (enabled) R.string.action_lan_stop else R.string.action_lan_start))
@@ -157,6 +169,35 @@ internal class ComputerPage(
         activity.findViewById<Switch>(R.id.pc_auto_connect).let { sw ->
             if (sw.isChecked != snap.autoConnectLanEnabled) sw.isChecked = snap.autoConnectLanEnabled
         }
+        activity.findViewById<Switch>(R.id.pc_sharing_alert).let { sw ->
+            if (sw.isChecked != snap.sharingAlertEnabled) sw.isChecked = snap.sharingAlertEnabled
+        }
+        val modeLabel = activity.getString(keepAliveModeLabel(snap.projectionKeepAliveMode))
+        setText(R.id.pc_projection_keep_alive, activity.getString(R.string.pc_projection_keep_alive_value, modeLabel))
+    }
+
+    private fun keepAliveModeLabel(mode: ProjectionKeepAliveMode): Int = when (mode) {
+        ProjectionKeepAliveMode.ONE_MINUTE -> R.string.pc_projection_keep_alive_1m
+        ProjectionKeepAliveMode.FIFTEEN_MINUTES -> R.string.pc_projection_keep_alive_15m
+        ProjectionKeepAliveMode.SESSION -> R.string.pc_projection_keep_alive_session
+    }
+
+    private fun chooseProjectionKeepAlive() {
+        val modes = arrayOf(
+            ProjectionKeepAliveMode.SESSION,
+            ProjectionKeepAliveMode.FIFTEEN_MINUTES,
+            ProjectionKeepAliveMode.ONE_MINUTE
+        )
+        val labels = modes.map { activity.getString(keepAliveModeLabel(it)) }.toTypedArray()
+        val current = modes.indexOf(runtime.projectionKeepAliveMode).coerceAtLeast(0)
+        AlertDialog.Builder(activity)
+            .setTitle(R.string.pc_projection_keep_alive)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                runtime.setProjectionKeepAliveMode(modes[which])
+                dialog.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun pair() {

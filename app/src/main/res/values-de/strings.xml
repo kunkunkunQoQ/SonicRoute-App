@@ -301,7 +301,8 @@
     <string name="pc_state_err">%1$s\n%2$s</string>
     <string name="pc_unpaired">Verwende dasselbe lokale Netzwerk wie dein Computer.</string>
     <string name="pc_wait_for_peer_confirmation">Bestätigt. Warten, bis %1$s die Kopplung abschließt.</string>
-    <string name="pc_wait_wifi">Warten auf WLAN oder Ethernet</string>
+    <string name="pc_wait_wifi">Warten auf WLAN, Ethernet oder Hotspot</string>
+    <string name="pc_hotspot">Mobiler Hotspot · %1$s</string>
     <string name="preview_failed">Testton konnte nicht abgespielt werden. Prüfe die Ausgabe und versuche es erneut.</string>
     <string name="preview_gain">Vorschaulautstärke</string>
     <string name="preview_options_label">Testton-Einstellungen</string>
@@ -381,4 +382,15 @@
         <item quantity="one">Kopplung verwalten · %1$d Computer</item>
         <item quantity="other">Kopplung verwalten · %1$d Computer</item>
     </plurals>
+    <string name="audio_app_request_from">%1$s möchte Audio von %2$s wiedergeben</string>
+    <string name="sharing_start_now">Jetzt teilen</string>
+    <string name="pc_sharing_alert">Banner für PC-Freigabeanfragen</string>
+    <string name="pc_sharing_alert_hint">Zeigt bei Audio- oder Bildschirmanfragen vom PC ein schnelles Banner zum Bestätigen mit einem Tipp.</string>
+    <string name="pc_projection_keep_alive">Freigabe-Autorisierung behalten</string>
+    <string name="pc_projection_keep_alive_value">Freigabe behalten · %1$s</string>
+    <string name="pc_projection_keep_alive_session">Gesamte Verbindungssitzung</string>
+    <string name="pc_projection_keep_alive_15m">15 Minuten nach Stopp</string>
+    <string name="pc_projection_keep_alive_1m">1 Minute nach Stopp</string>
+    <string name="pc_projection_standby_hint">Die Freigabe bleibt für diese Sitzung bereit (derzeit keine Aufnahme). Ihr PC kann Apps ohne erneute Abfrage wechseln.</string>
+    <string name="pc_revoke_projection">Freigabe widerrufen</string>
 </resources>

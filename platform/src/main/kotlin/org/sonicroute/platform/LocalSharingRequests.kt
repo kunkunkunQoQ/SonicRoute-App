@@ -14,7 +14,11 @@ class LocalSharingRequest internal constructor(
 )
 
 /** Main-looper state shared by the activity, notification and overlay. No permission tokens are stored here. */
-internal class LocalSharingRequests(private val main: Handler, private val changed: () -> Unit) {
+internal class LocalSharingRequests(
+    private val main: Handler,
+    private val onState: (session: String, kind: String, state: String, reason: String?) -> Unit = { _, _, _, _ -> },
+    private val changed: () -> Unit
+) {
     private class Entry(val request: LocalSharingRequest, val expires: Long) {
         val wireIds = mutableSetOf<String>()
     }
@@ -75,7 +79,17 @@ internal class LocalSharingRequests(private val main: Handler, private val chang
         expireDue()
         if (reviewing != null || entries.none { it.request === request }) return false
         reviewing = request.localId
+        onState(request.session, request.kind, "reviewing", null)
         changed()
+        return true
+    }
+
+    fun cancelFromPeer(session: String, kind: String): Boolean {
+        expireDue()
+        val match = entries.firstOrNull {
+            it.request.session == session && it.request.kind == kind && reviewing != it.request.localId
+        } ?: return false
+        removeIf { it === match }
         return true
     }
 
@@ -91,9 +105,25 @@ internal class LocalSharingRequests(private val main: Handler, private val chang
         if (entry.wireIds.isEmpty()) removeIf { it === entry }
     }
 
-    fun dismiss(request: LocalSharingRequest) = removeIf { it.request === request }
+    fun dismiss(request: LocalSharingRequest) {
+        val existed = entries.any { it.request === request }
+        removeIf { it.request === request }
+        if (existed) onState(request.session, request.kind, "rejected", "user_rejected")
+    }
 
-    fun finish(id: String) = removeIf { it.request.localId == id }
+    fun dismissById(localId: String): Boolean {
+        val target = entries.firstOrNull { it.request.localId == localId }?.request ?: return false
+        dismiss(target)
+        return true
+    }
+
+    fun finish(id: String, granted: Boolean = false) {
+        val target = entries.firstOrNull { it.request.localId == id }?.request
+        removeIf { it.request.localId == id }
+        if (target != null) {
+            onState(target.session, target.kind, if (granted) "granted" else "canceled", if (granted) null else "consent_canceled")
+        }
+    }
 
     fun isReviewing(id: String, session: String, peer: String, kind: String): Boolean {
         expireDue()
@@ -109,7 +139,10 @@ internal class LocalSharingRequests(private val main: Handler, private val chang
     fun expireDue() {
         if (entries.isEmpty()) return
         val now = SystemClock.elapsedRealtime()
+        val expired = entries.filter { now >= it.expires }.map { it.request }
+        if (expired.isEmpty()) return
         removeIf { now >= it.expires }
+        for (req in expired) onState(req.session, req.kind, "expired", "timeout")
     }
 
     private fun removeIf(remove: (Entry) -> Boolean) {

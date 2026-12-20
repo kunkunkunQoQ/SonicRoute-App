@@ -301,7 +301,8 @@
     <string name="pc_state_err">%1$s\n%2$s</string>
     <string name="pc_unpaired">パソコンと同じローカルネットワークに接続してください。</string>
     <string name="pc_wait_for_peer_confirmation">確認しました。%1$s でペアリングが完了するのを待っています。</string>
-    <string name="pc_wait_wifi">Wi-Fi または有線 LAN を待機中</string>
+    <string name="pc_wait_wifi">Wi-Fi、イーサネット、テザリングを待機中</string>
+    <string name="pc_hotspot">テザリング · %1$s</string>
     <string name="preview_failed">テスト音を再生できませんでした。出力先を確認してもう一度お試しください。</string>
     <string name="preview_gain">テスト音の音量</string>
     <string name="preview_options_label">テスト音の設定</string>
@@ -379,4 +380,15 @@
     <plurals name="pc_manage_pairing">
         <item quantity="other">ペアリング管理 · %1$d台のパソコン</item>
     </plurals>
+    <string name="audio_app_request_from">%1$s が「%2$s」の音声再生をリクエストしています</string>
+    <string name="sharing_start_now">今すぐ共有</string>
+    <string name="pc_sharing_alert">PC からのリクエストをバナー通知</string>
+    <string name="pc_sharing_alert_hint">PC が音声や画面の共有を求めたときにヘッドアップ通知を表示し、アプリを切り替えずにワンタップで確認できます。</string>
+    <string name="pc_projection_keep_alive">共有許可の保持時間</string>
+    <string name="pc_projection_keep_alive_value">共有許可の保持 · %1$s</string>
+    <string name="pc_projection_keep_alive_session">この接続セッション中ずっと有効</string>
+    <string name="pc_projection_keep_alive_15m">停止後 15 分間保持</string>
+    <string name="pc_projection_keep_alive_1m">停止後 1 分間保持</string>
+    <string name="pc_projection_standby_hint">共有許可を保持しています（現在は録音していません）。この接続中は PC 側で再確認なしにアプリを切り替えられます。</string>
+    <string name="pc_revoke_projection">共有許可を取り消す</string>
 </resources>

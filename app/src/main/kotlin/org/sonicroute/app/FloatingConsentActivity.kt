@@ -35,6 +35,7 @@ class FloatingConsentActivity : Activity() {
     private var reviewId: String? = null
     private var pendingTargets: CaptureTargetSelection? = null
     private var waitingForWindowFocus = false
+    private var completedGrant = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyAccentTheme()
@@ -122,7 +123,9 @@ class FloatingConsentActivity : Activity() {
             if (request.kind == "screen") {
                 if (runtime.canReuseScreenProjection(request.session, request.peer)) {
                     val (w, h) = projectionDisplaySize()
-                    if (!runtime.reuseScreen(request.session, request.peer, w, h, resources.displayMetrics.densityDpi)) {
+                    if (runtime.reuseScreen(request.session, request.peer, w, h, resources.displayMetrics.densityDpi)) {
+                        completedGrant = true
+                    } else {
                         Toast.makeText(this, R.string.screen_failed, Toast.LENGTH_LONG).show()
                     }
                     finishSilently()
@@ -198,7 +201,9 @@ class FloatingConsentActivity : Activity() {
             return
         }
         if (runtime.hasReusableProjection(sid, pin)) {
-            if (!runtime.reusePlayback(sid, pin, pendingTargets)) {
+            if (runtime.reusePlayback(sid, pin, pendingTargets)) {
+                completedGrant = true
+            } else {
                 Toast.makeText(this, R.string.capture_refused, Toast.LENGTH_LONG).show()
             }
             finishSilently()
@@ -243,14 +248,18 @@ class FloatingConsentActivity : Activity() {
         when (mode) {
             "screen" -> {
                 val (w, h) = projectionDisplaySize()
-                if (pin == null || sid == null || !isTargetStillValid(pin, sid, "screen") ||
-                    !runtime.shareScreen(sid, pin, resultCode, data, w, h, resources.displayMetrics.densityDpi)) {
+                if (pin != null && sid != null && isTargetStillValid(pin, sid, "screen") &&
+                    runtime.shareScreen(sid, pin, resultCode, data, w, h, resources.displayMetrics.densityDpi)) {
+                    completedGrant = true
+                } else {
                     Toast.makeText(this, R.string.screen_failed, Toast.LENGTH_LONG).show()
                 }
             }
             "audio" -> {
-                if (pin == null || sid == null || !isTargetStillValid(pin, sid, "audio") ||
-                    !runtime.sharePlayback(pendingTargets, pin, sid, resultCode, data)) {
+                if (pin != null && sid != null && isTargetStillValid(pin, sid, "audio") &&
+                    runtime.sharePlayback(pendingTargets, pin, sid, resultCode, data)) {
+                    completedGrant = true
+                } else {
                     Toast.makeText(this, R.string.capture_refused, Toast.LENGTH_LONG).show()
                 }
             }
@@ -275,7 +284,7 @@ class FloatingConsentActivity : Activity() {
 
     override fun onDestroy() {
         if (!isChangingConfigurations) {
-            runtime.finishSharingReview(reviewId)
+            runtime.finishSharingReview(reviewId, granted = completedGrant)
             reviewId = null
             floatingHost.setConsentInProgress(FloatingConsentActivity::class.java, false)
         }
@@ -285,7 +294,7 @@ class FloatingConsentActivity : Activity() {
     private fun finishSilently() {
         if (isFinishing) return
         waitingForWindowFocus = false
-        runtime.finishSharingReview(reviewId)
+        runtime.finishSharingReview(reviewId, granted = completedGrant)
         reviewId = null
         floatingHost.setConsentInProgress(FloatingConsentActivity::class.java, false)
         finish()

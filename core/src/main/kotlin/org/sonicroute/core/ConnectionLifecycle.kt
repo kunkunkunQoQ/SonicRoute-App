@@ -1,7 +1,7 @@
 package org.sonicroute.core
 
 /** Only the same physical listener address can survive a connectivity-service network replacement. */
-data class LanListenerAddress(val ipv4: String, val interfaceName: String?) {
+data class LanListenerAddress(val ipv4: String, val interfaceName: String?, val hotspotPrefix: Int = 0) {
     fun canKeepSocket(next: LanListenerAddress?) = !interfaceName.isNullOrBlank() && this == next
 
     fun handover(next: LanListenerAddress?, blocked: Boolean, waitAllowed: Boolean): LanHandover = when {
@@ -57,7 +57,7 @@ data class ConnectionLifecycleSnapshot(
     /** An explicit output reserves playback during setup and releases it with the audio operation. */
     val shouldIncludeMediaPlaybackFgsType: Boolean get() = localRouteActive || lanEnabled && (remoteAudioActive || localUiAudioActive)
 
-    /** Socket listener and NSD operate ONLY when LAN (Wi-Fi/Ethernet) is available; never on cellular alone. */
+    /** Socket listener and NSD operate ONLY when LAN (Wi-Fi/Ethernet/local hotspot) is available; never on cellular alone. */
     val shouldBindLanServer: Boolean get() = lanEnabled && lanAvailable
     val shouldAdvertiseNsd: Boolean get() = lanEnabled && lanAvailable
 

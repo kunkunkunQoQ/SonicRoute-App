@@ -13,6 +13,17 @@ import android.os.Looper
 import android.view.Surface
 import org.sonicroute.core.TrustedPeer
 
+enum class ProjectionKeepAliveMode(val prefValue: String, val idleTimeoutMs: Long) {
+    ONE_MINUTE("60s", 60_000L),
+    FIFTEEN_MINUTES("15m", 15 * 60_000L),
+    SESSION("session", -1L);
+
+    companion object {
+        fun fromPref(raw: String?): ProjectionKeepAliveMode =
+            entries.firstOrNull { it.prefValue == raw } ?: SESSION
+    }
+}
+
 /**
  * Single process-wide owner of the active Android MediaProjection, its foreground-service
  * mediaProjection promotion, and at most one lazily created VirtualDisplay.
@@ -59,9 +70,17 @@ internal class SharedProjectionSession(
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0L
     @Volatile private var active: Active? = null
+    @Volatile var keepAliveMode: ProjectionKeepAliveMode = ProjectionKeepAliveMode.SESSION
+        private set
     private val idleExpire = Runnable {
         val current = active ?: return@Runnable
         if (!current.inUseOrPending) stop()
+    }
+
+    fun setKeepAliveMode(mode: ProjectionKeepAliveMode) {
+        if (keepAliveMode == mode) return
+        keepAliveMode = mode
+        active?.let(::scheduleIdleCheck)
     }
 
     val isActive: Boolean get() = active != null
@@ -267,7 +286,8 @@ internal class SharedProjectionSession(
     private fun scheduleIdleCheck(current: Active) {
         main.removeCallbacks(idleExpire)
         if (!current.stopped && active === current && !current.inUseOrPending) {
-            main.postDelayed(idleExpire, IDLE_REUSE_MS)
+            val timeoutMs = keepAliveMode.idleTimeoutMs
+            if (timeoutMs > 0L) main.postDelayed(idleExpire, timeoutMs)
         }
     }
 

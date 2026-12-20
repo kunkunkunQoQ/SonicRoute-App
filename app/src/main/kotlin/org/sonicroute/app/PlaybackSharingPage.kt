@@ -446,7 +446,7 @@ internal class PlaybackSharingPage(
         if (pin == null || sid == null || !currentTarget(pin, sid)) { clear(); show(R.string.capture_expired); return }
         if (runtime.hasReusableProjection(sid, pin)) {
             val reused = runtime.reusePlayback(sid, pin, pendingTargets)
-            clear()
+            clear(granted = reused)
             if (!reused) show(R.string.capture_refused)
             return
         }
@@ -473,13 +473,14 @@ internal class PlaybackSharingPage(
         val pin = peer
         val sid = session
         val requestedTargets = pendingTargets
+        var granted = false
         try {
-            if (result == Activity.RESULT_OK && data != null &&
-                (pin == null || sid == null || !currentTarget(pin, sid) ||
-                    !runtime.sharePlayback(requestedTargets, pin, sid, result, data))) {
-                show(R.string.capture_refused)
+            if (result == Activity.RESULT_OK && data != null) {
+                granted = pin != null && sid != null && currentTarget(pin, sid) &&
+                    runtime.sharePlayback(requestedTargets, pin, sid, result, data)
+                if (!granted) show(R.string.capture_refused)
             }
-        } finally { clear() }
+        } finally { clear(granted = granted) }
     }
 
     fun save(bundle: Bundle) {
@@ -498,13 +499,13 @@ internal class PlaybackSharingPage(
     private fun currentTarget(pin: String, sid: String) = runtime.captureSessionForPeer(pin) == sid &&
         reviewId?.let { runtime.canCompleteSharingReview(it, sid, pin, "audio") } != false
 
-    private fun clear() {
+    private fun clear(granted: Boolean = false) {
         val finished = reviewId
         peer = null
         session = null
         reviewId = null
         pendingTargets = null
-        runtime.finishSharingReview(finished)
+        runtime.finishSharingReview(finished, granted = granted)
     }
 
     private fun show(id: Int) { Toast.makeText(page, id, Toast.LENGTH_LONG).show() }

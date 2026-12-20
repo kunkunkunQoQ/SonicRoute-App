@@ -49,4 +49,15 @@
     <string name="notification_screen_waiting">%1$s で画面が開かれるのを待機中</string>
     <string name="notification_verify_connection">タップしてパソコンの接続を確認してください。</string>
     <string name="notification_android_confirmation">Android の確認待ち</string>
+    <string name="connection_request_app_audio">%1$s が「%2$s」の音声を再生しようとしています。タップして許可。</string>
+    <string name="sharing_request_channel">PC からの共有リクエスト</string>
+    <string name="sharing_request_channel_summary">信頼済み PC がスマホの音声や画面をリクエストしたときにヘッドアップ通知を表示します。</string>
+    <string name="notification_request_screen_title">%1$s が画面共有をリクエスト</string>
+    <string name="notification_request_audio_title">%1$s がスマホ音声をリクエスト</string>
+    <string name="notification_request_app_audio_title">%1$s が「%2$s」の音声をリクエスト</string>
+    <string name="notification_request_tap_hint">「共有を許可」をタップすると現在のアプリのまま確認できます。</string>
+    <string name="notification_allow_sharing">共有を許可</string>
+    <string name="notification_reject_sharing">拒否</string>
+    <string name="notification_projection_standby">共有許可を保持中（現在は録音なし）</string>
+    <string name="notification_revoke_projection">許可を取り消す</string>
 </resources>

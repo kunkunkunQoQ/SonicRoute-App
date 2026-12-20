@@ -86,6 +86,32 @@
             android:id="@+id/pc_auto_connect_hint"
             style="@style/SonicRoute.Body"
             android:text="@string/pc_auto_connect_hint" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="2dp"
+            android:background="@color/sonic_line"
+            android:importantForAccessibility="no" />
+
+        <Switch
+            android:id="@+id/pc_sharing_alert"
+            style="@style/SonicRoute.Switch"
+            android:saveEnabled="false"
+            android:text="@string/pc_sharing_alert" />
+
+        <TextView
+            android:id="@+id/pc_sharing_alert_hint"
+            style="@style/SonicRoute.Body"
+            android:text="@string/pc_sharing_alert_hint" />
+
+        <Button
+            android:id="@+id/pc_projection_keep_alive"
+            style="@style/SonicRoute.BackendButton"
+            android:layout_marginTop="4dp"
+            android:drawableEnd="@drawable/ic_next"
+            android:text="@string/pc_projection_keep_alive" />
     </LinearLayout>
 
     <LinearLayout
@@ -153,6 +179,28 @@
             android:layout_marginBottom="6dp"
             android:accessibilityLiveRegion="polite"
             android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/pc_projection_standby_row"
+            style="@style/SonicRoute.Column"
+            android:visibility="gone">
+
+            <View style="@style/SonicRoute.Divider" />
+
+            <TextView
+                android:id="@+id/pc_projection_standby_status"
+                style="@style/SonicRoute.Body"
+                android:layout_marginHorizontal="12dp"
+                android:layout_marginTop="8dp"
+                android:text="@string/pc_projection_standby_hint" />
+
+            <Button
+                android:id="@+id/pc_revoke_projection"
+                style="@style/SonicRoute.ActionButton"
+                android:layout_marginHorizontal="12dp"
+                android:layout_marginBottom="8dp"
+                android:text="@string/pc_revoke_projection" />
+        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout

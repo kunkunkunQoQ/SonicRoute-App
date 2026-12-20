@@ -301,7 +301,8 @@
     <string name="pc_state_err">%1$s\n%2$s</string>
     <string name="pc_unpaired">Utilisez le même réseau local que votre ordinateur.</string>
     <string name="pc_wait_for_peer_confirmation">Confirmé. En attente de %1$s pour terminer l’association.</string>
-    <string name="pc_wait_wifi">En attente du Wi-Fi ou d’Ethernet</string>
+    <string name="pc_wait_wifi">En attente du Wi-Fi, Ethernet ou point d’accès</string>
+    <string name="pc_hotspot">Point d’accès · %1$s</string>
     <string name="preview_failed">Impossible de lire le son de test. Vérifiez la sortie et réessayez.</string>
     <string name="preview_gain">Volume du son de test</string>
     <string name="preview_options_label">Paramètres du son de test</string>
@@ -382,4 +383,15 @@
         <item quantity="many">Gérer l’association · %1$d d’ordinateurs</item>
         <item quantity="other">Gérer l’association · %1$d ordinateurs</item>
     </plurals>
+    <string name="audio_app_request_from">%1$s souhaite lire l\'audio de %2$s</string>
+    <string name="sharing_start_now">Partager maintenant</string>
+    <string name="pc_sharing_alert">Bannière pour les demandes du PC</string>
+    <string name="pc_sharing_alert_hint">Affiche une bannière rapide lorsque votre PC demande l\'audio ou l\'écran afin de confirmer en un geste.</string>
+    <string name="pc_projection_keep_alive">Conserver l\'autorisation de partage</string>
+    <string name="pc_projection_keep_alive_value">Conserver l\'autorisation · %1$s</string>
+    <string name="pc_projection_keep_alive_session">Toute la session de connexion</string>
+    <string name="pc_projection_keep_alive_15m">15 minutes après l\'arrêt</string>
+    <string name="pc_projection_keep_alive_1m">1 minute après l\'arrêt</string>
+    <string name="pc_projection_standby_hint">L\'autorisation reste prête pour cette session (aucun enregistrement en cours). Le PC peut changer d\'app sans redemander.</string>
+    <string name="pc_revoke_projection">Révoquer l\'autorisation</string>
 </resources>

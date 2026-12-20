@@ -225,7 +225,8 @@ class SharedScreenProjection internal constructor(
         }
         if (lease != null) {
             projectionSession.updateScreenUsage(lease.id, streaming = false, pending = false)
-            val willTeardown = !projectionSession.isInUseOrPending()
+            val willTeardown = !projectionSession.isInUseOrPending() &&
+                projectionSession.keepAliveMode == ProjectionKeepAliveMode.ONE_MINUTE
             encoder?.close(forceReleaseDisplay = willTeardown)
             if (willTeardown) {
                 projectionSession.stop()

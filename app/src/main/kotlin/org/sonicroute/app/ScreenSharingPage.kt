@@ -132,7 +132,7 @@ internal class ScreenSharingPage(
         if (runtime.canReuseScreenProjection(sid, pin)) {
             val (w, h) = page.projectionDisplaySize()
             val reused = runtime.reuseScreen(sid, pin, w, h, page.resources.displayMetrics.densityDpi)
-            clear()
+            clear(granted = reused)
             if (!reused) failed()
             return
         }
@@ -177,12 +177,14 @@ internal class ScreenSharingPage(
         if (code != PROJECT) return
         val pin = peer
         val sid = session
+        var granted = false
         try {
             if (result != Activity.RESULT_OK || data == null) return
             val (w, h) = page.projectionDisplaySize()
-            if (pin == null || sid == null || !currentTarget(pin, sid) ||
-                !runtime.shareScreen(sid, pin, result, data, w, h, page.resources.displayMetrics.densityDpi)) failed()
-        } finally { clear() }
+            granted = pin != null && sid != null && currentTarget(pin, sid) &&
+                runtime.shareScreen(sid, pin, result, data, w, h, page.resources.displayMetrics.densityDpi)
+            if (!granted) failed()
+        } finally { clear(granted = granted) }
     }
 
     fun save(bundle: Bundle) {
@@ -194,12 +196,12 @@ internal class ScreenSharingPage(
     private fun currentTarget(pin: String, sid: String) = runtime.captureSessionForPeer(pin) == sid &&
         reviewId?.let { runtime.canCompleteSharingReview(it, sid, pin, "screen") } != false
 
-    private fun clear() {
+    private fun clear(granted: Boolean = false) {
         val finished = reviewId
         peer = null
         session = null
         reviewId = null
-        runtime.finishSharingReview(finished)
+        runtime.finishSharingReview(finished, granted = granted)
     }
 
     private fun failed() { Toast.makeText(page, R.string.screen_failed, Toast.LENGTH_LONG).show() }

@@ -49,4 +49,15 @@
     <string name="notification_screen_waiting">正在等待 %1$s 開啟投放畫面</string>
     <string name="notification_verify_connection">有電腦連線需要確認，輕觸以檢視。</string>
     <string name="notification_android_confirmation">等待 Android 系統確認</string>
+    <string name="connection_request_app_audio">%1$s 請求播放「%2$s」的聲音。點擊允許共用。</string>
+    <string name="sharing_request_channel">電腦共用請求提醒</string>
+    <string name="sharing_request_channel_summary">信任的電腦請求手機聲音或畫面時顯示頂部橫幅，可一鍵允許或拒絕。</string>
+    <string name="notification_request_screen_title">%1$s 請求檢視手機畫面</string>
+    <string name="notification_request_audio_title">%1$s 請求播放手機聲音</string>
+    <string name="notification_request_app_audio_title">%1$s 請求播放「%2$s」聲音</string>
+    <string name="notification_request_tap_hint">點擊「允許共用」即可原地確認，無需離開目前應用程式。</string>
+    <string name="notification_allow_sharing">允許共用</string>
+    <string name="notification_reject_sharing">拒絕</string>
+    <string name="notification_projection_standby">已保持共用授權（目前未錄製）</string>
+    <string name="notification_revoke_projection">撤銷授權</string>
 </resources>

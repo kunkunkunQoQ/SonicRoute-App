@@ -49,4 +49,15 @@
     <string name="notification_screen_waiting">%1$s에서 화면 열기 대기 중</string>
     <string name="notification_verify_connection">탭하여 컴퓨터 연결을 확인하세요.</string>
     <string name="notification_android_confirmation">Android 확인 대기 중</string>
+    <string name="connection_request_app_audio">%1$s에서 %2$s 소리를 재생하려 합니다. 탭하여 허용하세요.</string>
+    <string name="sharing_request_channel">PC 공유 요청</string>
+    <string name="sharing_request_channel_summary">신뢰된 PC가 소리나 화면 공유를 요청할 때 헤드업 알림을 표시합니다.</string>
+    <string name="notification_request_screen_title">%1$s의 화면 공유 요청</string>
+    <string name="notification_request_audio_title">%1$s의 휴대폰 소리 요청</string>
+    <string name="notification_request_app_audio_title">%1$s의 %2$s 소리 요청</string>
+    <string name="notification_request_tap_hint">공유 허용을 누르면 현재 앱을 떠나지 않고 바로 승인할 수 있습니다.</string>
+    <string name="notification_allow_sharing">공유 허용</string>
+    <string name="notification_reject_sharing">거절</string>
+    <string name="notification_projection_standby">공유 권한 유지 중 (녹음 안 함)</string>
+    <string name="notification_revoke_projection">권한 철회</string>
 </resources>

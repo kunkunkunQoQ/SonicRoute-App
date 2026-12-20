@@ -37,4 +37,12 @@
     <string name="notification_pair_waiting">Waiting for pairing confirmation on %1$s</string>
     <string name="notification_verify_connection">Tap to review a computer connection.</string>
     <string name="notification_android_confirmation">Waiting for Android confirmation</string>
+    <string name="notification_request_screen_title">%1$s wants to view your screen</string>
+    <string name="notification_request_audio_title">%1$s wants to play phone audio</string>
+    <string name="notification_request_app_audio_title">%1$s wants to play %2$s audio</string>
+    <string name="notification_request_tap_hint">Tap Allow sharing to confirm directly without leaving your current app.</string>
+    <string name="notification_allow_sharing">Allow sharing</string>
+    <string name="notification_reject_sharing">Decline</string>
+    <string name="notification_projection_standby">Sharing permission ready for reuse (not recording)</string>
+    <string name="notification_revoke_projection">Revoke access</string>
 </resources>

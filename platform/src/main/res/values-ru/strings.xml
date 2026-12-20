@@ -49,4 +49,15 @@
     <string name="notification_screen_waiting">Ожидание открытия экрана на %1$s</string>
     <string name="notification_verify_connection">Нажмите, чтобы проверить подключение компьютера.</string>
     <string name="notification_android_confirmation">Ожидание подтверждения в Android</string>
+    <string name="connection_request_app_audio">%1$s запрашивает звук %2$s. Нажмите, чтобы разрешить.</string>
+    <string name="sharing_request_channel">Запросы доступа от ПК</string>
+    <string name="sharing_request_channel_summary">Всплывающие уведомления, когда доверенный ПК запрашивает звук или экран.</string>
+    <string name="notification_request_screen_title">%1$s запрашивает доступ к экрану</string>
+    <string name="notification_request_audio_title">%1$s запрашивает звук телефона</string>
+    <string name="notification_request_app_audio_title">%1$s запрашивает звук %2$s</string>
+    <string name="notification_request_tap_hint">Нажмите «Разрешить», чтобы подтвердить, не выходя из текущего приложения.</string>
+    <string name="notification_allow_sharing">Разрешить</string>
+    <string name="notification_reject_sharing">Отклонить</string>
+    <string name="notification_projection_standby">Доступ сохранён (запись не ведётся)</string>
+    <string name="notification_revoke_projection">Отозвать</string>
 </resources>

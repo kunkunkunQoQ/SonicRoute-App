@@ -17,4 +17,15 @@
     <string name="pc_starting">正在开启接收…</string>
     <string name="pc_connected_to">已连接到 %1$s</string>
     <string name="rules_empty_summary">音频设备接入或断开时，自动调整媒体音量。</string>
+    <string name="audio_app_request_from">%1$s 请求播放「%2$s」的声音</string>
+    <string name="sharing_start_now">立即共享</string>
+    <string name="pc_sharing_alert">收到电脑共享请求时横幅提醒</string>
+    <string name="pc_sharing_alert_hint">电脑发起声音或画面共享请求时弹出顶部横幅，无需切进 App 即可直接确认或拒绝。</string>
+    <string name="pc_projection_keep_alive">共享授权复用时长</string>
+    <string name="pc_projection_keep_alive_value">共享授权复用时长 · %1$s</string>
+    <string name="pc_projection_keep_alive_session">本次连接会话有效</string>
+    <string name="pc_projection_keep_alive_15m">停播后 15 分钟</string>
+    <string name="pc_projection_keep_alive_1m">停播后 1 分钟</string>
+    <string name="pc_projection_standby_hint">已保持本次会话的共享授权（当前未录制），电脑端可随时拖拽切换应用免再确认。</string>
+    <string name="pc_revoke_projection">撤销共享授权</string>
 </resources>

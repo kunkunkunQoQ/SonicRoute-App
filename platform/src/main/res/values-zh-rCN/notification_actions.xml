@@ -35,4 +35,12 @@
     <string name="notification_pair_waiting">正在等待 %1$s 确认配对</string>
     <string name="notification_verify_connection">有电脑连接需要确认，点按查看。</string>
     <string name="notification_android_confirmation">等待 Android 系统确认</string>
+    <string name="notification_request_screen_title">%1$s 请求查看手机画面</string>
+    <string name="notification_request_audio_title">%1$s 请求播放手机声音</string>
+    <string name="notification_request_app_audio_title">%1$s 请求播放「%2$s」声音</string>
+    <string name="notification_request_tap_hint">点「允许共享」直接确认系统弹窗，不打断当前应用。</string>
+    <string name="notification_allow_sharing">允许共享</string>
+    <string name="notification_reject_sharing">拒绝</string>
+    <string name="notification_projection_standby">已保持共享授权（当前未录制）</string>
+    <string name="notification_revoke_projection">撤销授权</string>
 </resources>

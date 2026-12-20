@@ -44,6 +44,7 @@ class SrapTlsServer(
     private val bindAddress: InetAddress? = null,
     private val requestedPort: Int = 0,
     private val maxConcurrentConnections: Int = 6,
+    private val hotspotPrefix: Int = 0,
     private val onActiveSessionsChanged: (List<TrustedPeer>) -> Unit = {},
     onAliasChanged: (() -> Unit)? = null,
     elapsedMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
@@ -154,6 +155,14 @@ class SrapTlsServer(
         activeConnections.firstOrNull { it.sessionId == sessionId }?.notifyCaptureTargetsChanged(selection)
     }
 
+    fun notifySharingRequestState(sessionId: String, kind: String, state: String, reason: String? = null) {
+        activeConnections.firstOrNull { it.sessionId == sessionId }?.notifySharingRequestState(kind, state, reason)
+    }
+
+    fun notifyCaptureSilenced(sessionId: String, silenced: Boolean) {
+        activeConnections.firstOrNull { it.sessionId == sessionId }?.notifyCaptureSilenced(silenced)
+    }
+
     fun revokePeer(fingerprintSha256: String): Boolean {
         val removed = peers.removePeer(fingerprintSha256)
         pairingWindow.clearReceiptForPeer(fingerprintSha256)
@@ -204,7 +213,8 @@ class SrapTlsServer(
                 continue
             }
             synchronized(this) {
-                if (isRunning() && serverSocket === srv && acceptedSockets.size < maxConcurrentConnections) {
+                if (isRunning() && serverSocket === srv && acceptedSockets.size < maxConcurrentConnections &&
+                    (hotspotPrefix == 0 || HotspotDiscovery.sameSubnet(socket.localAddress, socket.inetAddress, hotspotPrefix))) {
                     acceptedSockets[socket] = null
                     setAdmissionDeadline(socket, HANDSHAKE_TIMEOUT_MS.toLong())
                     pool.execute { handleSocket(socket) }

@@ -28,7 +28,7 @@
 
 1. **四层独立生命周期**（`ConnectionLifecycle.kt` + `SonicRouteRuntime.kt`）：
    - **界面生命周期（UI）**：`MainActivity.onStart` 附着观察者，`onResume` 刷新状态，`onStop` 脱离界面、取消 UI 探针、自动关闭未完成配对窗口并停止仅限本地 UI 的测试音；若用户已启用电脑连接，不中断后台服务与活跃 mTLS 会话。
-   - **网络与前台服务生命周期（Network / FGS）**。电脑接收和本机单应用输出共用 `SonicRouteConnectionService`。电脑接收使用 `connectedDevice`，本机播放使用 `mediaPlayback`。停止任一用途时只释放其资源，两者都停止时结束服务。通知中的第二路音量按键仅属于当前已验证输出。连续操作复用增益队列，最后一次播放头回读也会更新通知。用户启用接收后，`LanServerController` 在 Wi-Fi 和以太网监听，离开局域网时关闭端口与发现，回到局域网后恢复可信电脑连接。关闭接收后保留可信电脑档案。前台服务使用 `START_NOT_STICKY`。
+   - **网络与前台服务生命周期（Network / FGS）**。电脑接收和本机单应用输出共用 `SonicRouteConnectionService`。电脑接收使用 `connectedDevice`，本机播放使用 `mediaPlayback`。停止任一用途时只释放其资源，两者都停止时结束服务。通知中的第二路音量按键仅属于当前已验证输出。连续操作复用增益队列，最后一次播放头回读也会更新通知。用户启用接收后，`LanServerController` 在 Wi-Fi、以太网或本机 Wi-Fi 热点上选择一个接收地址。热点优先保留已有在线会话，空闲时优先下行热点。Android 16 起使用公开共享网络回调，旧系统根据热点状态广播、网络变化及界面恢复检查网卡。离开局域网时关闭端口与发现，回到局域网后恢复可信电脑连接。关闭接收后保留可信电脑档案。前台服务使用 `START_NOT_STICKY`。
    - **特权后端生命周期（Privileged Backend）**。`PermissionSession` 由可见界面、已启用的电脑接收、正在处理的本机输出或用户刚启用的路由首选项持有。新会话从普通权限开始。声音页选定的后端单独保存在手机上，解锁后的应用窗口可按此偏好重新核实实际身份。授权撤销、Shizuku Binder 死亡、Root 复核失败或进程被回收时结束受影响的操作并回退。
    - **音视频会话生命周期（Audio / Media）**：`LocalAudioController` 采用功耗门控（仅在 UI 可见或至少有 1 台已连 PC 时注册 `AudioDeviceCallback`、音量广播与蓝牙 Profile 代理；后台 0 PC 空闲监听时自动撤回）；每条音频流在断线、撤销权限或用户停止时立即释放 `AudioTrack`。
 2. **零无意义保活与低功耗约束**：全程零应用层轮询、零自定义 `WakeLock`、零开机自启广播、零静默全网扫描；长连接依赖系统级 TCP `SO_KEEPALIVE` 与平台回调，配对窗口限定 120 秒一次性过期。

@@ -473,6 +473,12 @@ internal class FloatingComputerPanel(
                     }
                 }
 
+                if (snap.reusableProjectionPeer == pin && audioHere == null && screenHere == null) {
+                    tiles += tile(PlatformR.string.notification_revoke_projection, R.drawable.ic_clear, secondaryTone = true) {
+                        runtime.stopAllSharing()
+                    }
+                }
+
                 tiles += tile(R.string.floating_end_session, R.drawable.ic_clear, secondaryTone = true) {
                     runtime.disconnectPeerSession(pin, sid)
                 }

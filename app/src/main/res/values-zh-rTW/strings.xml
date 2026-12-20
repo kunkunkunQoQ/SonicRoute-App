@@ -301,7 +301,8 @@
     <string name="pc_state_err">%1$s\n%2$s</string>
     <string name="pc_unpaired">請與電腦連線至同一個區域網路。</string>
     <string name="pc_wait_for_peer_confirmation">已確認，正在等待「%1$s」完成配對。</string>
-    <string name="pc_wait_wifi">等待 Wi-Fi 或乙太網路</string>
+    <string name="pc_wait_wifi">等待 Wi-Fi、乙太網路或本機熱點</string>
+    <string name="pc_hotspot">本機熱點 · %1$s</string>
     <string name="preview_failed">無法播放測試音，請檢查輸出裝置後再試一次。</string>
     <string name="preview_gain">試聽音量</string>
     <string name="preview_options_label">測試音設定</string>
@@ -380,4 +381,15 @@
     <plurals name="pc_manage_pairing">
         <item quantity="other">配對管理 · %1$d 台電腦</item>
     </plurals>
+    <string name="audio_app_request_from">%1$s 請求播放「%2$s」的聲音</string>
+    <string name="sharing_start_now">立即共用</string>
+    <string name="pc_sharing_alert">電腦請求彈窗橫幅提醒</string>
+    <string name="pc_sharing_alert_hint">電腦請求手機聲音或畫面時，在頂部彈出快捷橫幅通知，免切回 App 即可一鍵允許或拒絕。</string>
+    <string name="pc_projection_keep_alive">共用授權保持時間</string>
+    <string name="pc_projection_keep_alive_value">共用授權保持 · %1$s</string>
+    <string name="pc_projection_keep_alive_session">本次連線工作階段有效</string>
+    <string name="pc_projection_keep_alive_15m">停止後保留 15 分鐘</string>
+    <string name="pc_projection_keep_alive_1m">停止後保留 1 分鐘</string>
+    <string name="pc_projection_standby_hint">已保持共用授權（目前未錄製），本次連線期間電腦切換或重新收聽應用無需再次確認。</string>
+    <string name="pc_revoke_projection">撤銷共用授權</string>
 </resources>
