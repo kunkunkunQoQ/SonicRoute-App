@@ -415,4 +415,5 @@
     <string name="pc_preferences_control_on">PC 제어 켜짐</string>
     <string name="pc_preferences_control_off">보기 전용</string>
     <string name="pc_preferences_auto_on">자동 연결</string>
+    <string name="pc_mirror_clipboard">이번 미러링 중 이 앱이 화면에 있을 때 PC에서 클립보드 텍스트 읽기와 쓰기 허용</string>
 </resources>

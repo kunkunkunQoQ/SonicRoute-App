@@ -417,4 +417,5 @@
     <string name="pc_preferences_control_on">Contrôle PC activé</string>
     <string name="pc_preferences_control_off">Affichage seul</string>
     <string name="pc_preferences_auto_on">Connexion auto</string>
+    <string name="pc_mirror_clipboard">Autoriser ce PC à lire et écrire du texte dans le presse-papiers pendant ce partage avec l’appli au premier plan</string>
 </resources>

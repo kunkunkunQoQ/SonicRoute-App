@@ -38,6 +38,10 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
     private var lastY = 0f
     private var downTimeMs = 0L
     private var streamingStroke: GestureDescription.StrokeDescription? = null
+    private var inputEpoch = 0L
+    private val pendingTaps = ArrayDeque<GestureDescription.StrokeDescription>()
+    private var activeTap: GestureDescription.StrokeDescription? = null
+    private val tapDeadline = Runnable { synchronized(gestureLock) { clearTapsLocked() } }
     private data class TimedPoint(val x: Float, val y: Float, val timeMs: Long)
     private var pendingPoints = ArrayList<Pair<Float, Float>>()
     private val recentSamples = ArrayList<TimedPoint>(8)
@@ -84,8 +88,9 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
             geom = lastGeometry
             scrollAccumH = 0f
             scrollAccumV = 0f
+            if (primaryActive || (h == 0f && v == 0f)) return@Runnable
+            lastScrollDispatchMs = android.os.SystemClock.uptimeMillis()
         }
-        if (h == 0f && v == 0f) return@Runnable
         dispatchScrollGesture(x, y, h, v, geom)
     }
 
@@ -120,30 +125,33 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
 
     override fun dispatch(command: RemoteInputProtocol.Command, geometry: DisplayGeometry): Boolean {
         if (!isReady) return false
-        synchronized(gestureLock) { lastGeometry = geometry }
+        val epoch = synchronized(gestureLock) { lastGeometry = geometry; inputEpoch }
+        fun enqueue(action: () -> Unit) {
+            main.post { if (isReady && synchronized(gestureLock) { inputEpoch == epoch }) action() }
+        }
         return when (command) {
             is RemoteInputProtocol.Command.Touch -> {
-                main.post { handleTouch(command, geometry) }
+                enqueue { handleTouch(command, geometry) }
                 true
             }
             is RemoteInputProtocol.Command.Scroll -> {
-                handleScroll(command, geometry)
+                enqueue { handleScroll(command, geometry) }
                 true
             }
             is RemoteInputProtocol.Command.NavAction -> {
-                main.post { handleNav(command.navCode) }
+                enqueue { handleNav(command.navCode) }
                 true
             }
             is RemoteInputProtocol.Command.KeyEvent -> {
-                main.post { handleKey(command) }
+                enqueue { handleKey(command) }
                 true
             }
             is RemoteInputProtocol.Command.TextCommit -> {
-                main.post { handleTextCommit(command) }
+                enqueue { handleTextCommit(command) }
                 true
             }
             is RemoteInputProtocol.Command.PinchGesture -> {
-                main.post { handlePinch(command, geometry) }
+                enqueue { handlePinch(command, geometry) }
                 true
             }
             RemoteInputProtocol.Command.PointerReset -> {
@@ -172,8 +180,10 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
     }
 
     override fun resetAll() {
+        synchronized(gestureLock) { inputEpoch++ }
         main.post {
             synchronized(gestureLock) {
+                clearTapsLocked()
                 main.removeCallbacks(promoteHoldRunnable)
                 main.removeCallbacks(strokeTickRunnable)
                 main.removeCallbacks(scrollFlushRunnable)
@@ -199,6 +209,12 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
                     if (primaryActive && primaryPointerId != cmd.pointerId) {
                         // Ignore secondary pointer in continuous single-finger drag; pinch uses PINCH_GESTURE
                         return
+                    }
+                    if (scrollFlushScheduled) {
+                        main.removeCallbacks(scrollFlushRunnable)
+                        scrollFlushScheduled = false
+                        scrollAccumH = 0f
+                        scrollAccumV = 0f
                     }
                     main.removeCallbacks(promoteHoldRunnable)
                     main.removeCallbacks(strokeTickRunnable)
@@ -232,7 +248,8 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
                     if (!fallbackFullPathMode && streamingStroke == null) {
                         if (hypot((x - downX).toDouble(), (y - downY).toDouble()) >= slopPx) {
                             main.removeCallbacks(promoteHoldRunnable)
-                            startStreamingStrokeLocked()
+                            // A MOVE and UP arriving in the same batch make one complete swipe.
+                            main.post(promoteHoldRunnable)
                         }
                     }
                 }
@@ -247,6 +264,7 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
     }
 
     private fun startStreamingStrokeLocked() {
+        clearTapsLocked()
         val path = Path().apply {
             moveTo(downX, downY)
             if (pendingPoints.size > 1) {
@@ -254,8 +272,6 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
                     val (px, py) = pendingPoints[i]
                     lineTo(px, py)
                 }
-            } else {
-                lineTo(downX + 0.5f, downY)
             }
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, STROKE_STEP_MS, true)
@@ -375,8 +391,44 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
         pendingPoints.clear()
         runCatching {
             val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
-            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, main)
+            if (durationMs == TAP_DURATION_MS) {
+                // Android cancels the previous gesture when another is dispatched.
+                if (pendingTaps.size < 6) pendingTaps.addLast(stroke)
+                dispatchNextTapLocked()
+            } else {
+                clearTapsLocked()
+                dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, main)
+            }
         }
+    }
+
+    private fun clearTapsLocked() {
+        main.removeCallbacks(tapDeadline)
+        pendingTaps.clear()
+        activeTap = null
+    }
+
+    private fun dispatchNextTapLocked() {
+        if (activeTap != null) return
+        val stroke = pendingTaps.removeFirstOrNull() ?: return
+        activeTap = stroke
+        val callback = object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                synchronized(gestureLock) {
+                    if (activeTap !== stroke) return
+                    main.removeCallbacks(tapDeadline)
+                    activeTap = null
+                    dispatchNextTapLocked()
+                }
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                synchronized(gestureLock) { if (activeTap === stroke) clearTapsLocked() }
+            }
+        }
+        val ok = runCatching {
+            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), callback, main)
+        }.getOrDefault(false)
+        if (ok) main.postDelayed(tapDeadline, 180L) else clearTapsLocked()
     }
 
     /** Preserves tangential release velocity for natural list flings in Accessibility mode. */
@@ -403,35 +455,22 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
     private fun handleScroll(cmd: RemoteInputProtocol.Command.Scroll, geometry: DisplayGeometry) {
         val x = RemoteInputProtocol.mapNormalizedToPixel(cmd.normX, geometry.width)
         val y = RemoteInputProtocol.mapNormalizedToPixel(cmd.normY, geometry.height)
-        val nowMs = android.os.SystemClock.uptimeMillis()
-        var immediateH = 0f
-        var immediateV = 0f
-        var dispatchNow = false
         synchronized(gestureLock) {
             scrollAnchorX = x
             scrollAnchorY = y
             scrollAccumH = (scrollAccumH + cmd.hDelta / 1000f).coerceIn(-6f, 6f)
             scrollAccumV = (scrollAccumV + cmd.vDelta / 1000f).coerceIn(-6f, 6f)
-            if (!scrollFlushScheduled && nowMs - lastScrollDispatchMs >= SCROLL_DURATION_MS) {
-                // Zero-delay first wheel tick for instant scroll response
-                immediateH = scrollAccumH
-                immediateV = scrollAccumV
-                scrollAccumH = 0f
-                scrollAccumV = 0f
-                lastScrollDispatchMs = nowMs
-                dispatchNow = true
-            } else if (!scrollFlushScheduled) {
+            if (!scrollFlushScheduled) {
+                // A new dispatchGesture cancels the previous swipe. Keep the first tick
+                // immediate, then combine wheel deltas until the current gesture ends.
                 scrollFlushScheduled = true
-                main.postDelayed(scrollFlushRunnable, SCROLL_COALESCE_MS)
+                val remaining = lastScrollDispatchMs + SCROLL_DURATION_MS - android.os.SystemClock.uptimeMillis()
+                main.postDelayed(scrollFlushRunnable, remaining.coerceAtLeast(0L))
             }
-        }
-        if (dispatchNow && (immediateH != 0f || immediateV != 0f)) {
-            main.post { dispatchScrollGesture(x, y, immediateH, immediateV, geometry) }
         }
     }
 
     private fun dispatchScrollGesture(x: Float, y: Float, hSteps: Float, vSteps: Float, geometry: DisplayGeometry) {
-        synchronized(gestureLock) { lastScrollDispatchMs = android.os.SystemClock.uptimeMillis() }
         val maxW = (geometry.width - 2).coerceAtLeast(1).toFloat()
         val maxH = (geometry.height - 2).coerceAtLeast(1).toFloat()
         val startX = x.coerceIn(16f, (maxW - 16f).coerceAtLeast(16f))
@@ -689,7 +728,6 @@ class RemoteControlAccessibilityService : AccessibilityService(), RemoteInputEng
         private const val HOLD_PROMOTE_MS = 100L
         private const val STROKE_STEP_MS = 18L
         private const val FINAL_STEP_MS = 16L
-        private const val SCROLL_COALESCE_MS = 25L
         private const val SCROLL_DURATION_MS = 95L
         private const val MAX_PATH_POINTS = 64
 

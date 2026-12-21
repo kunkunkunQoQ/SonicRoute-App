@@ -32,6 +32,8 @@ import org.sonicroute.core.SrapCodec
 import org.sonicroute.core.SrapAliasPrompt
 import org.sonicroute.core.SrapCrypto
 import org.sonicroute.core.SrapOperationBridge
+import org.sonicroute.core.ScreenFrames
+import org.sonicroute.core.JsonObject
 import org.sonicroute.core.SrapPairingInvite
 import org.sonicroute.core.SrapServerIdentity
 import org.sonicroute.core.SrapTlsServer
@@ -88,6 +90,7 @@ class LanServerController(
     private val onSessionEnded: (String) -> Unit = {},
     private val sharedCapture: SharedPlaybackCapture? = null,
     private val sharedScreen: SharedScreenProjection? = null,
+    private val mirrorClipboard: (String?) -> OperationResult<JsonObject> = { OperationResult.Failure(ProtocolError.UNSUPPORTED) },
     private val requestLocalSharing: (String, String, String, String, CaptureTargetSelection?) -> OperationResult<AutoCloseable> = { _, _, _, _, _ ->
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED) },
     private val cancelLocalSharing: (String, String) -> Unit = { _, _ -> },
@@ -192,6 +195,11 @@ class LanServerController(
                 }
             }
         override fun grantsDisplay(session: String, peer: String) = sharedScreen?.granted(session, peer) == true
+        override fun clipboard(session: String, peer: String, revision: Long, frames: ScreenFrames, text: String?) =
+            runAudioCommand(session, revision) {
+                if (sharedScreen?.allowsClipboard(frames) == true && grantsDisplay(session, peer)) mirrorClipboard(text)
+                else OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED)
+            }
         override fun openDisplay(session: String, peer: String, revision: Long) =
             openDisplay(session, peer, revision, DisplayOpenOptions())
         override fun openDisplay(session: String, peer: String, revision: Long, options: DisplayOpenOptions) =

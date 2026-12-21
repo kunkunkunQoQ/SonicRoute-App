@@ -415,4 +415,5 @@
     <string name="pc_preferences_control_on">允許電腦操控</string>
     <string name="pc_preferences_control_off">投螢幕僅檢視</string>
     <string name="pc_preferences_auto_on">自動連線</string>
+    <string name="pc_mirror_clipboard">本次投影允許電腦讀寫剪貼簿純文字（僅限此應用程式在前景）</string>
 </resources>

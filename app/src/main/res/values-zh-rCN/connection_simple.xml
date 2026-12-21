@@ -51,4 +51,5 @@
     <string name="pc_preferences_control_on">允许电脑操控</string>
     <string name="pc_preferences_control_off">投屏仅查看</string>
     <string name="pc_preferences_auto_on">自动连接</string>
+    <string name="pc_mirror_clipboard">本次投屏允许电脑读写剪贴板纯文本（仅限此应用在前台）</string>
 </resources>

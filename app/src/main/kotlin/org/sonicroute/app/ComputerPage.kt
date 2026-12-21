@@ -103,6 +103,11 @@ internal class ComputerPage(
         }
         button(R.id.pc_projection_keep_alive).setOnClickListener { chooseProjectionKeepAlive() }
         button(R.id.pc_revoke_projection).setOnClickListener { runtime.stopAllSharing() }
+        activity.findViewById<Switch>(R.id.pc_mirror_clipboard).setOnClickListener {
+            val toggle = it as Switch
+            runtime.mirrorClipboardEnabled = toggle.isChecked
+            toggle.isChecked = runtime.mirrorClipboardEnabled
+        }
         activity.findViewById<Switch>(R.id.pc_remote_input).setOnCheckedChangeListener { _, enabled ->
             if (runtime.remoteInputEnabled != enabled) {
                 runtime.setRemoteInputEnabled(enabled)
@@ -149,6 +154,10 @@ internal class ComputerPage(
         }
         consentView?.render(snap)
         sharingRequests.render(snap)
+        activity.findViewById<Switch>(R.id.pc_mirror_clipboard).apply {
+            visibility = if (snap.screenSharing?.connected == true) View.VISIBLE else View.GONE
+            isChecked = runtime.mirrorClipboardEnabled
+        }
         val online = state.connectedPeers.distinctBy { it.fingerprintSha256 }
         show(R.id.pc_sharing_actions, online.isNotEmpty() || snap.screenSharing != null || snap.playbackSharing != null || snap.reusableProjectionPeer != null)
         show(R.id.pc_projection_standby_row, snap.reusableProjectionPeer != null && snap.screenSharing == null && snap.playbackSharing == null)

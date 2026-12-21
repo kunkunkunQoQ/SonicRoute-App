@@ -10,7 +10,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-data class ScreenUnit(val bytes: ByteArray, val ptsUs: Long, val config: Boolean, val key: Boolean)
+fun validMirrorText(text: String) = text.length in 1..4096 && '\u0000' !in text && text.encodeToByteArray().size <= 4096
+
+data class ScreenUnit(val bytes: ByteArray, val ptsUs: Long, val config: Boolean, val key: Boolean) {
+    val encodedNs = System.nanoTime()
+}
 
 data class DisplayOpenOptions(
     val codec: String = "h264",
@@ -59,6 +63,7 @@ class ScreenFrames(
     val codec: String = "h264",
     private val maxQueue: Int = 4,
     private val onSyncRequest: () -> Unit = {},
+    internal val choosePreset: ((String) -> Boolean)? = null,
     private val onPacketFeedback: ((packetBytes: Int, writeDurationNs: Long, ptsUs: Long, isKeyFrame: Boolean, isConfig: Boolean, nowNs: Long) -> Unit)? = null,
     private val stopCapture: () -> Unit
 ) : Closeable {
@@ -69,6 +74,28 @@ class ScreenFrames(
     private var config: ScreenUnit? = null
     private var needKey = true
     private var ended = false
+    private var creditTakeover = false
+    private val receiverLagUs = java.util.concurrent.atomic.AtomicLong()
+    fun takeReceiverLagUs() = receiverLagUs.getAndSet(0)
+    internal fun reportLag(lag: Long) = receiverLagUs.set(lag)
+    private val measurements = LongArray(3)
+    internal fun timing() = synchronized(lock) { measurements.clone() }
+    internal fun recordTiming(frame: ScreenUnit, startNs: Long, endNs: Long) {
+        if (frame.config) return
+        synchronized(lock) {
+            measurements[0] = (frame.encodedNs / 1000 - frame.ptsUs).takeIf { it in 0..2_000_000L } ?: -1L
+            measurements[1] = (startNs - frame.encodedNs) / 1000
+            measurements[2] = (endNs - startNs) / 1000
+        }
+    }
+
+    internal fun switchToCredit() = synchronized(lock) {
+        creditTakeover = true
+        queue.clear()
+        videoFrames = 0
+        needKey = true
+        lock.notifyAll()
+    }
 
     internal fun hasQueuedFrame(): Boolean = synchronized(lock) { videoFrames > 0 }
 
@@ -82,36 +109,25 @@ class ScreenFrames(
             videoFrames = 0
             return false
         }
-        val limit = maxQueue.coerceAtLeast(1)
-        if (!hasConsumerRead) {
-            // Startup window before the media_v2 / credit_v1 reader attaches:
-            // preserve [config, latest IDR] so a static/slow-starting screen never wipes its own keyframe.
-            if (unit.key && config != null) {
-                queue.clear()
-                queue.addLast(config!!)
-                queue.addLast(unit)
-                videoFrames = 1
-                needKey = false
-                lock.notifyAll()
-                return false
-            }
-            if (needKey) return false
-            if (videoFrames >= limit) return false
-            queue.addLast(unit)
-            videoFrames++
-            lock.notifyAll()
-            return false
-        }
-        val overrun = videoFrames >= limit
-        if (overrun) {
+        if (unit.key && config != null) {
+            // A new random access point supersedes unsent video. Keep pending codec data,
+            // but don't force the decoder to restart at every periodic keyframe.
+            val sendConfig = needKey || queue.firstOrNull()?.config == true
             queue.clear()
             videoFrames = 0
-            needKey = true
-        }
-        if (needKey) {
-            if (!unit.key || config == null) return true
-            queue.addLast(config!!)
+            if (sendConfig) queue.addLast(config!!)
             needKey = false
+        } else if (needKey) {
+            return hasConsumerRead || videoFrames > 0
+        } else if (videoFrames >= maxQueue.coerceAtLeast(1)) {
+            // Keep the decodable startup prefix for a static screen. Once a delta is
+            // missing, draining the queue must not make later deltas valid again.
+            if (hasConsumerRead) {
+                queue.clear()
+                videoFrames = 0
+            }
+            needKey = true
+            return true
         }
         queue.addLast(unit)
         videoFrames++
@@ -135,10 +151,10 @@ class ScreenFrames(
         onPacketFeedback?.invoke(packetBytes, writeDurationNs, ptsUs, isKeyFrame, isConfig, nowNs)
     }
 
-    internal fun read(): ScreenUnit? = synchronized(lock) {
+    internal fun read(media: Boolean = false): ScreenUnit? = synchronized(lock) {
         hasConsumerRead = true
-        while (!ended && queue.isEmpty()) lock.wait()
-        if (ended) null else {
+        while (!ended && !(media && creditTakeover) && queue.isEmpty()) lock.wait()
+        if (ended || (media && creditTakeover)) null else {
             val next = queue.removeFirst()
             if (!next.config && videoFrames > 0) videoFrames--
             next
@@ -197,6 +213,8 @@ class ScreenFrames(
 }
 
 interface SrapDisplayBridge {
+    fun clipboard(session: String, peer: String, revision: Long, frames: ScreenFrames, text: String?): OperationResult<JsonObject> =
+        OperationResult.Failure(ProtocolError.UNSUPPORTED)
     fun grantsDisplay(session: String, peer: String): Boolean = false
     fun openDisplay(session: String, peer: String, revision: Long): OperationResult<ScreenFrames> =
         OperationResult.Failure(ProtocolError.NOT_IMPLEMENTED)
@@ -231,12 +249,12 @@ internal class SrapDisplay(
         val lease: OperationLease,
         val frames: ScreenFrames,
         var opening: String?,
-        val creditFlow: Boolean,
+        @Volatile var creditFlow: Boolean,
         val mediaChannelFlow: Boolean,
-        val creditWindow: Int
+        val creditWindow: Int,
+        val recoverable: Boolean
     ) {
-        val worker = if (mediaChannelFlow) null
-        else Executors.newSingleThreadExecutor { r -> Thread(r, "SRAP screen sender").apply { isDaemon = true } }
+        val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "SRAP screen sender").apply { isDaemon = true } }
         val creditLock = Object()
         var seq = 0L
         var sentFrames = 0L
@@ -257,7 +275,7 @@ internal class SrapDisplay(
     fun activeStreamId(): Long? = synchronized(lock) { active?.id }
 
     fun open(session: String, peer: String, rev: Long, params: JsonObject, request: String): OperationResult<JsonObject> {
-        val allowedKeys = setOf("codec", "flow", "maxFps", "bitRate", "credit", "maxSide", "abr")
+        val allowedKeys = setOf("codec", "flow", "maxFps", "bitRate", "credit", "maxSide", "abr", "recover")
         if (params.fields.keys.any { it !in allowedKeys }) return failure(ProtocolError.INVALID_ARGUMENT)
         val requestedCodec = SrapCodec.requiredText(params, "codec")
         if (requestedCodec != "h264" && requestedCodec != "h265") return failure(ProtocolError.INVALID_ARGUMENT)
@@ -295,6 +313,9 @@ internal class SrapDisplay(
         val limits = lease.value.authorizedLimits
         val creditMode = flow == ScreenFrames.FLOW_CREDIT
         val mediaMode = flow == ScreenFrames.FLOW_MEDIA_V2
+        val recover = params.has("recover")
+        if (recover && (params["recover"] != JsonBool(true) || !mediaMode || limits["recover"] != "1" ||
+                limits["flow"] != ScreenFrames.FLOW_CREDIT)) return failure(ProtocolError.INVALID_ARGUMENT)
         if (creditMode && limits["flow"] != ScreenFrames.FLOW_CREDIT &&
             limits["flows"]?.split(',')?.contains(ScreenFrames.FLOW_CREDIT) != true
         ) {
@@ -329,13 +350,13 @@ internal class SrapDisplay(
             } else withOpts
         }
         if (opened !is OperationResult.Done) return opened as? OperationResult.Failure ?: failure(ProtocolError.IO_FAILURE)
-        val a = Active(id, session, peer, lease.value, opened.value, request, creditMode, mediaMode, initialCredit)
+        val a = Active(id, session, peer, lease.value, opened.value, request, creditMode, mediaMode, initialCredit, recover)
         val mediaToken = if (mediaMode) SrapCrypto.toHexUpper(SrapCrypto.randomBytes(32)).lowercase() else null
         synchronized(lock) {
             if (closed || active != null || !authorized(a)) {
                 a.stopped = true
                 a.frames.close()
-                a.worker?.shutdown()
+                a.worker.shutdown()
                 return failure(ProtocolError.STALE_SESSION)
             }
             active = a
@@ -384,7 +405,7 @@ internal class SrapDisplay(
      */
     private fun runMediaV2Loop(a: Active, rawOutput: OutputStream, closeTransport: () -> Unit) {
         val admitted = synchronized(lock) {
-            if (active !== a || a.stopped || a.mediaAttached || !authorized(a)) false
+            if (active !== a || a.stopped || a.mediaAttached || a.creditFlow || !authorized(a)) false
             else {
                 a.mediaAttached = true
                 a.closeMediaSocket = closeTransport
@@ -402,9 +423,9 @@ internal class SrapDisplay(
         val header = ByteArray(12)
         val headerBuf = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN)
         try {
-            while (!a.stopped && live(a)) {
-                val frame = runCatching { a.frames.read() }.getOrNull() ?: break
-                if (a.stopped || !live(a)) break
+            while (!a.stopped && !a.creditFlow && live(a)) {
+                val frame = a.frames.read(media = true) ?: break
+                if (a.stopped || a.creditFlow || !live(a)) break
                 val ptsAndFlags = if (frame.config) {
                     ScreenFrames.PACKET_FLAG_CONFIG
                 } else {
@@ -420,6 +441,7 @@ internal class SrapDisplay(
                 buffered.write(frame.bytes, 0, frame.bytes.size)
                 buffered.flush()
                 val nowNs = System.nanoTime()
+                a.frames.recordTiming(frame, writeStartNs, nowNs)
                 a.frames.reportPacketWritten(
                     packetBytes = frame.bytes.size + 12,
                     writeDurationNs = (nowNs - writeStartNs).coerceAtLeast(0L),
@@ -430,17 +452,25 @@ internal class SrapDisplay(
                 )
             }
         } catch (_: IOException) {
-            // Media socket closed by PC or transport error.
+            synchronized(lock) {
+                if (active === a && a.recoverable && !a.creditFlow && authorized(a)) {
+                    a.closeMediaSocket = null
+                    a.deadline = deadlines.schedule({
+                        stop(a.id, notifyClient = true, mediaOnly = true)
+                    }, 8, TimeUnit.SECONDS)
+                    return
+                }
+            }
         } finally {
             runCatching { closeTransport() }
-            if (synchronized(lock) { active === a }) {
-                stop(a.id, notifyClient = true)
+            if (synchronized(lock) { active === a && !a.creditFlow && a.deadline == null }) {
+                stop(a.id, notifyClient = true, mediaOnly = true)
             }
         }
     }
 
     private fun startCreditPushLoop(a: Active) {
-        val worker = a.worker ?: return
+        val worker = a.worker
         try {
             worker.execute {
                 try {
@@ -489,6 +519,7 @@ internal class SrapDisplay(
                         }
                         sendFrameEvent(a.id, frameSeq, offset, frame.ptsUs, frame.config, frame.key)
                         val nowNs = System.nanoTime()
+                        a.frames.recordTiming(frame, writeStartNs, nowNs)
                         a.frames.reportPacketWritten(
                             packetBytes = offset,
                             writeDurationNs = (nowNs - writeStartNs).coerceAtLeast(0L),
@@ -504,6 +535,63 @@ internal class SrapDisplay(
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
             stop(a.id, notifyClient = true)
+        }
+    }
+
+    fun control(op: String, params: JsonObject, rev: Long, audio: () -> LongArray?): OperationResult<JsonObject> {
+        val id = SrapCodec.requiredLong(params, "streamId")
+        val a = synchronized(lock) { active?.takeIf { it.id == id } } ?: return failure(ProtocolError.STALE_SESSION)
+        if (!live(a)) return failure(ProtocolError.PERMISSION_LOST)
+        val limits = a.lease.authorizedLimits
+        when (op) {
+            "display.recover" -> {
+                if (params.fields.size != 1 || !a.recoverable) return failure(ProtocolError.INVALID_ARGUMENT)
+                val close = synchronized(lock) {
+                    if (active !== a || a.creditFlow) return failure(ProtocolError.STALE_SESSION)
+                    a.creditFlow = true
+                    a.deadline?.cancel(false)
+                    a.lastResponse = System.nanoTime()
+                    arm(a)
+                    a.closeMediaSocket.also { a.closeMediaSocket = null }
+                }
+                revokeMediaTickets?.invoke(a.session, id)
+                a.frames.switchToCredit()
+                runCatching { close?.invoke() }
+                a.frames.requestSyncFrame()
+                return OperationResult.Done(StrictJson.obj("streamId" to StrictJson.num(id),
+                    "flow" to StrictJson.str(ScreenFrames.FLOW_CREDIT)))
+            }
+            "display.timing" -> {
+                if (params.fields.size != 2 || limits["timing"] != "1") return failure(ProtocolError.INVALID_ARGUMENT)
+                val lag = SrapCodec.requiredLong(params, "lagUs")
+                if (lag !in 0..2_000_000L) return failure(ProtocolError.INVALID_ARGUMENT)
+                a.frames.reportLag(lag)
+                val video = a.frames.timing()
+                val pcm = audio()
+                return OperationResult.Done(StrictJson.obj("streamId" to StrictJson.num(id),
+                    "nowUs" to StrictJson.num(System.nanoTime() / 1000),
+                    "encodeUs" to StrictJson.num(video[0]),
+                    "queueUs" to StrictJson.num(video[1]),
+                    "writeUs" to StrictJson.num(video[2]),
+                    "audioId" to pcm?.get(0)?.let(StrictJson::num),
+                    "audioFrame" to pcm?.get(1)?.let(StrictJson::num),
+                    "audioUs" to pcm?.get(2)?.let(StrictJson::num)))
+            }
+            "display.preset" -> {
+                val preset = SrapCodec.requiredText(params, "preset")
+                if (params.fields.size != 2 || limits["presets"] != "1" || preset !in listOf("fast", "balanced", "hd"))
+                    return failure(ProtocolError.INVALID_ARGUMENT)
+                if (a.frames.choosePreset?.invoke(preset) != true) return failure(ProtocolError.BUSY)
+                return OperationResult.Done(StrictJson.obj("preset" to StrictJson.str(preset)))
+            }
+            "display.clipboard" -> {
+                if (limits["clipboard"] != "foreground_text" || params.fields.keys.any { it != "streamId" && it != "text" })
+                    return failure(ProtocolError.INVALID_ARGUMENT)
+                val text = (params["text"] as? JsonString)?.value
+                if (params.has("text") && (text == null || !validMirrorText(text))) return failure(ProtocolError.INVALID_ARGUMENT)
+                return bridge.clipboard(a.session, a.peer, rev, a.frames, text)
+            }
+            else -> return failure(ProtocolError.UNSUPPORTED)
         }
     }
 
@@ -564,7 +652,7 @@ internal class SrapDisplay(
             candidate.request = request
             candidate
         }
-        val worker = a.worker ?: return result(failure(ProtocolError.STALE_SESSION))
+        val worker = a.worker
         try {
             worker.execute {
                 val frame = runCatching { a.frames.read() }.getOrNull()
@@ -599,8 +687,7 @@ internal class SrapDisplay(
 
     private fun armMediaAttachDeadline(a: Active) {
         a.deadline = deadlines.schedule({
-            val unattached = synchronized(lock) { active === a && !a.mediaAttached && !a.stopped }
-            if (unattached) stop(a.id, notifyClient = true)
+            stop(a.id, notifyClient = true, mediaOnly = true, unattachedOnly = true)
         }, 10, TimeUnit.SECONDS)
     }
 
@@ -618,9 +705,10 @@ internal class SrapDisplay(
     }
     fun revalidate() { val a = synchronized(lock) { active } ?: return; if (!authorized(a)) stop(a.id, notifyClient = true) }
     fun cancelRequest(id: String) { synchronized(lock) { active?.takeIf { it.request == id || it.opening == id }?.id }?.let { stop(it, notifyClient = false) } }
-    fun stop(id: Long, notifyClient: Boolean = false): Boolean {
+    fun stop(id: Long, notifyClient: Boolean = false, mediaOnly: Boolean = false, unattachedOnly: Boolean = false): Boolean {
         val a = synchronized(lock) {
             val a = active?.takeIf { it.id == id } ?: return false
+            if ((mediaOnly && a.creditFlow) || (unattachedOnly && a.mediaAttached)) return false
             active = null
             a.stopped = true
             a.deadline?.cancel(false)
@@ -630,7 +718,7 @@ internal class SrapDisplay(
         synchronized(a.creditLock) { a.creditLock.notifyAll() }
         runCatching { a.closeMediaSocket?.invoke() }
         synchronized(a) { a.frames.close() }
-        a.worker?.shutdown()
+        a.worker.shutdown()
         onStopped(id, notifyClient && (a.creditFlow || a.mediaChannelFlow))
         return true
     }

@@ -418,4 +418,5 @@
     <string name="pc_preferences_control_on">Управление с ПК вкл.</string>
     <string name="pc_preferences_control_off">Только просмотр</string>
     <string name="pc_preferences_auto_on">Автоподключение</string>
+    <string name="pc_mirror_clipboard">Разрешить ПК читать и записывать текст буфера обмена при этой трансляции, пока приложение открыто</string>
 </resources>

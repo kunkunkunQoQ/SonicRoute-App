@@ -130,6 +130,13 @@
 
         <View style="@style/SonicRoute.Divider" />
 
+        <Switch
+            android:id="@+id/pc_mirror_clipboard"
+            style="@style/SonicRoute.Switch"
+            android:saveEnabled="false"
+            android:text="@string/pc_mirror_clipboard"
+            android:visibility="gone" />
+
         <Button
             android:id="@+id/capture_playback"
             style="@style/SonicRoute.BackendButton"

@@ -87,6 +87,7 @@ internal class SrapCapture(
         var sent = 0L
         var acknowledged = 0L
         var position = 0L
+        var lastReadUs = 0L
         var enabled = false
         var pumping = false
         var activity = System.nanoTime()
@@ -235,6 +236,10 @@ internal class SrapCapture(
     private fun authorized(a: Active) = current() && bridge.grantsCapture(a.session, a.peer) &&
         a.lease.isValidFor(bridge.currentPermissionSnapshot(), requireExactCapabilityRevision = false)
 
+    fun timing(): LongArray? = synchronized(lock) {
+        active?.takeIf { it.lastReadUs > 0 }?.let { longArrayOf(it.id, it.position, it.lastReadUs) }
+    }
+
     private fun pump(a: Active) {
         try {
             while (true) {
@@ -245,6 +250,7 @@ internal class SrapCapture(
                 if (!authorized(a)) { stop(a.id, ProtocolError.PERMISSION_LOST); return }
                 val buffer = ByteArray(SrapPcmInput.HEADER + 3840)
                 val size = a.input.read(buffer, SrapPcmInput.HEADER, 3840)
+                val readUs = System.nanoTime() / 1000
                 if (size !in 4..3840 || size % 4 != 0) { stop(a.id, ProtocolError.IO_FAILURE); return }
                 val volume = a.input.sendVolume
                 val percent = volume?.applyTo(buffer, SrapPcmInput.HEADER, size)
@@ -252,6 +258,7 @@ internal class SrapCapture(
                     if (active !== a) return
                     ByteBuffer.wrap(buffer).putInt(a.sent.toInt()).putLong(a.position)
                     a.position += size / 4
+                    a.lastReadUs = readUs
                     a.sent++
                 }
                 if (!authorized(a) || !send(a.id, if (size == 3840) buffer else buffer.copyOf(SrapPcmInput.HEADER + size))) {

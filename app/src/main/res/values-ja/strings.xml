@@ -414,4 +414,5 @@
     <string name="pc_preferences_control_on">PC 操作オン</string>
     <string name="pc_preferences_control_off">表示のみ</string>
     <string name="pc_preferences_auto_on">自動接続</string>
+    <string name="pc_mirror_clipboard">今回のミラーリング中、このアプリが前面にあるときに PC にクリップボードのテキストの読み書きを許可</string>
 </resources>

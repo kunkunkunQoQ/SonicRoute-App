@@ -417,4 +417,5 @@
     <string name="pc_preferences_control_on">Control PC activado</string>
     <string name="pc_preferences_control_off">Solo ver</string>
     <string name="pc_preferences_auto_on">Conexión automática</string>
+    <string name="pc_mirror_clipboard">Permitir al PC leer y escribir texto del portapapeles durante esta proyección con la app en primer plano</string>
 </resources>

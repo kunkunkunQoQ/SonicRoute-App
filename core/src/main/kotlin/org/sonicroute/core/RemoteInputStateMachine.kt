@@ -20,8 +20,10 @@ class RemoteInputStateMachine(
     private val lock = Any()
     private val pointers = LinkedHashMap<Int, ActivePointer>()
     private val keys = LinkedHashMap<Int, ActiveKey>()
-    private var eventWindowStartMs = 0L
+    private var eventWindowStartMs = -1L
     private var eventCountInWindow = 0
+    private var motionBudget = RemoteInputProtocol.MAX_BATCH_ITEMS
+    private var motionRefillMs = 0L
 
     val hasActiveInputs: Boolean
         get() = synchronized(lock) { pointers.isNotEmpty() || keys.isNotEmpty() }
@@ -31,7 +33,7 @@ class RemoteInputStateMachine(
      * (e.g., MOVE/UP for an unknown pointer) or violates the anti-flood cap.
      */
     fun accept(command: RemoteInputProtocol.Command, nowMs: Long): Boolean = synchronized(lock) {
-        if (nowMs - eventWindowStartMs >= 1000L || eventWindowStartMs == 0L) {
+        if (nowMs - eventWindowStartMs >= 1000L || eventWindowStartMs < 0L) {
             eventWindowStartMs = nowMs
             eventCountInWindow = 0
         }
@@ -41,6 +43,17 @@ class RemoteInputStateMachine(
                 command.action != RemoteInputProtocol.TOUCH_HOVER_MOVE) ||
             (command is RemoteInputProtocol.Command.KeyEvent && command.action == RemoteInputProtocol.KEY_UP)
         if (!critical && eventCountInWindow >= MAX_EVENTS_PER_SECOND) return false
+        if (!critical && command is RemoteInputProtocol.Command.Touch) {
+            // Admit a full input_v2 batch, then replenish throughout the second. This leaves
+            // room for keys/scroll even during a continuous high-polling-rate mouse drag.
+            val refill = (nowMs - motionRefillMs) / MOTION_INTERVAL_MS
+            if (refill > 0) {
+                motionBudget = minOf(motionBudget + refill, RemoteInputProtocol.MAX_BATCH_ITEMS.toLong()).toInt()
+                motionRefillMs += refill * MOTION_INTERVAL_MS
+            }
+            if (motionBudget == 0) return false
+            motionBudget--
+        }
         eventCountInWindow++
 
         when (command) {
@@ -126,6 +139,7 @@ class RemoteInputStateMachine(
     companion object {
         const val DEFAULT_WATCHDOG_MS: Long = 500L
         const val MAX_EVENTS_PER_SECOND: Int = 600
+        private const val MOTION_INTERVAL_MS = 2L
         const val MAX_ACTIVE_KEYS: Int = 16
     }
 }

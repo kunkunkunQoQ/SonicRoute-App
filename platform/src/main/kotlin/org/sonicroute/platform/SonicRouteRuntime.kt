@@ -26,6 +26,7 @@ import org.sonicroute.core.connectionShortcuts
 import org.sonicroute.core.FeasibilityReport
 import org.sonicroute.core.JsonBool
 import org.sonicroute.core.JsonObject
+import org.sonicroute.core.validMirrorText
 import org.sonicroute.core.LanStopReason
 import org.sonicroute.core.LocalVolumeRule
 import org.sonicroute.core.LocalCopyVolumeChange
@@ -236,6 +237,7 @@ class SonicRouteRuntime private constructor(context: Context) {
         onSessionEnded = projectionSession::endSession,
         sharedCapture = sharedCapture,
         sharedScreen = sharedScreen,
+        mirrorClipboard = ::exchangeMirrorText,
         requestLocalSharing = ::requestLocalSharing,
         cancelLocalSharing = sharingPrompts::withdraw,
         cancelLocalSharingByKind = ::cancelLocalSharingByKind,
@@ -380,6 +382,28 @@ class SonicRouteRuntime private constructor(context: Context) {
     fun reuseScreen(session: String, peer: String, width: Int, height: Int, dpi: Int): Boolean =
         canReuseScreenProjection(session, peer) && sharedScreen.reuseForPeer(session, peer, width, height, dpi)
     fun stopSharingScreen() = sharedScreen.stop()
+
+    var mirrorClipboardEnabled: Boolean
+        get() = sharedScreen.clipboardEnabled
+        set(value) { sharedScreen.clipboardEnabled = value && hasFocusedAppWindow() }
+
+    private fun exchangeMirrorText(text: String?): OperationResult<JsonObject> {
+        if (!hasFocusedAppWindow()) return OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED)
+        val manager = appContext.getSystemService(android.content.ClipboardManager::class.java)
+        return try {
+            if (text != null) {
+                manager.setPrimaryClip(android.content.ClipData.newPlainText("SonicRoute", text))
+                OperationResult.Done(StrictJson.obj("written" to JsonBool(true)))
+            } else {
+                val clip = manager.primaryClip
+                val plain = clip?.takeIf { it.itemCount == 1 && it.description.hasMimeType("text/plain") &&
+                    it.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") != true }
+                    ?.getItemAt(0)?.takeIf { it.uri == null && it.intent == null && it.htmlText == null }?.text?.toString()
+                if (plain == null || !validMirrorText(plain)) OperationResult.Failure(ProtocolError.TARGET_UNAVAILABLE)
+                else OperationResult.Done(StrictJson.obj("text" to StrictJson.str(plain)))
+            }
+        } catch (_: RuntimeException) { OperationResult.Failure(ProtocolError.IO_FAILURE) }
+    }
     fun stopAllSharing() = projectionSession.stop()
 
     private fun onProjectionStopped(projectionId: Long) {

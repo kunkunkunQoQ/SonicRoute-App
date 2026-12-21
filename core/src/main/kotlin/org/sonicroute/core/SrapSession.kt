@@ -1219,7 +1219,8 @@ internal class SrapServerConnection(
             }
             return
         }
-        if (op == "display.start" || op == "display.next" || op == "display.credit" || op == "display.sync") {
+        if (op == "display.start" || op == "display.next" || op == "display.credit" || op == "display.sync" ||
+            op == "display.recover" || op == "display.timing" || op == "display.preset" || op == "display.clipboard") {
             if (idempotencyKey != null) { sendResponseError(sid, reqId, ProtocolError.INVALID_ARGUMENT); return }
             fun reply(result: OperationResult<JsonObject>) {
                 val body = when (result) {
@@ -1234,6 +1235,8 @@ internal class SrapServerConnection(
                     "display.next" -> display.next(reqId, params, ::reply)
                     "display.credit" -> reply(display.credit(params))
                     "display.sync" -> reply(display.sync(params))
+                    "display.recover", "display.timing", "display.preset", "display.clipboard" ->
+                        reply(display.control(op, params, expectedCapRev, capture::timing))
                     else -> reply(display.open(sid, peerFingerprint.orEmpty(), expectedCapRev, params, reqId))
                 }
             } catch (_: SrapProtocolException) { sendResponseError(sid, reqId, ProtocolError.INVALID_ARGUMENT) }

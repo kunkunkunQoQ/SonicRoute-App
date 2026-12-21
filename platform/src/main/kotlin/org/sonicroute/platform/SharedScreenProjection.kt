@@ -92,6 +92,11 @@ class SharedScreenProjection internal constructor(
     }
 
     val isStreaming: Boolean get() = activeEncoder != null
+    var clipboardEnabled: Boolean
+        get() = activeEncoder?.allowClipboard == true
+        set(value) { activeEncoder?.allowClipboard = value }
+
+    fun allowsClipboard(frames: ScreenFrames) = activeEncoder?.let { it.allowClipboard && it.owns(frames) } == true
     val isPending: Boolean get() = pending
     val state: SharedScreenState?
         get() {
@@ -134,6 +139,10 @@ class SharedScreenProjection internal constructor(
             put("flows", "${ScreenFrames.FLOW_MEDIA_V2},${ScreenFrames.FLOW_CREDIT},${ScreenFrames.FLOW_PULL}")
             put("sync", "1")
             put("abr", "1")
+            put("recover", "1")
+            put("timing", "1")
+            put("presets", "1")
+            put("clipboard", "foreground_text")
             if (autoview) put("autoview", "pc_viewer_v1")
         }
         return CapabilityEntry(CapabilityStatus.AVAILABLE, scope = "one_projection", limits = limits)
@@ -317,10 +326,10 @@ private class ScreenEncoder(
     private val projectionId: Long,
     private val dpi: Int,
     private val requestedCodec: String,
-    private val maxFps: Int,
-    private val bitRate: Int,
-    private val maxSide: Int,
-    private val useLegacyFit: Boolean,
+    private var maxFps: Int,
+    private var bitRate: Int,
+    private var maxSide: Int,
+    private var useLegacyFit: Boolean,
     private val abrEnabled: Boolean,
     private val initialTargetSize: Pair<Int, Int>,
     private val onGeometryChanged: (DisplayGeometry) -> Unit
@@ -335,6 +344,8 @@ private class ScreenEncoder(
 
     private lateinit var handler: Handler
     @Volatile private var frames: ScreenFrames? = null
+    var allowClipboard = false
+    fun owns(candidate: ScreenFrames) = !closed && frames === candidate
     @Volatile private var codec: MediaCodec? = null
     private var surface: Surface? = null
     private var display: VirtualDisplay? = null
@@ -409,9 +420,45 @@ private class ScreenEncoder(
         return createdFrames
     }
 
+    private var pendingSize: Pair<Int, Int>? = null
+    private var lastGeometry: DisplayGeometry? = null
+    private val applyResize = Runnable {
+        pendingSize?.let { configure(it) }
+        pendingSize = null
+    }
+
     fun resize(width: Int, height: Int) {
         if (!closed && width > 0 && height > 0 && ::handler.isInitialized) {
-            handler.post { configure(fitDisplaySize(width, height)) }
+            handler.post {
+                if (closed) return@post
+                val next = fitDisplaySize(width, height)
+                if (pendingSize == next) return@post
+                // DisplayListener and MediaProjection can both report intermediate sizes.
+                handler.removeCallbacks(applyResize)
+                pendingSize = next.takeUnless { it == size }
+                if (pendingSize != null) handler.postDelayed(applyResize, 45L)
+            }
+        }
+    }
+
+    private var lastPresetMs = -1000L
+    @Synchronized private fun choosePreset(preset: String): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (closed || now - lastPresetMs < 1000L) return false
+        lastPresetMs = now
+        return handler.post {
+            if (closed) return@post
+            val raw = defaultDisplayRawSize() ?: initialTargetSize
+            val side = when (preset) { "fast" -> 1280; "hd" -> 1920; else -> 1600 }
+            val rate = when (preset) { "fast" -> 4_000_000; "hd" -> 12_000_000; else -> 6_000_000 }
+            if (!useLegacyFit && maxSide == side && bitRate == rate && maxFps == 60) return@post
+            handler.removeCallbacks(applyResize)
+            pendingSize = null
+            maxFps = 60
+            maxSide = side
+            bitRate = rate
+            useLegacyFit = false
+            configure(fitDisplaySize(raw.first, raw.second), force = true)
         }
     }
 
@@ -438,7 +485,8 @@ private class ScreenEncoder(
         if (!abrEnabled || closed) return
         val writeStartNs = (nowNs - writeDurationNs).coerceAtLeast(0L)
         val frameAgeUs = clockTracker.updateAndComputeFrameAgeUs(ptsUs, writeStartNs, nowNs, isConfig)
-        abr.onPacketSent(packetBytes, writeDurationNs, frameAgeUs, isKeyFrame, isConfig, nowNs)
+        val lag = if (isConfig) 0L else frames?.takeReceiverLagUs() ?: 0L
+        abr.onPacketSent(packetBytes, writeDurationNs, max(frameAgeUs, lag), isKeyFrame, isConfig, nowNs)
     }
 
     private fun fitDisplaySize(width: Int, height: Int): Pair<Int, Int> =
@@ -460,8 +508,10 @@ private class ScreenEncoder(
         override fun onDisplayChanged(displayId: Int) {
             if (displayId == Display.DEFAULT_DISPLAY) {
                 val geom = readDefaultDisplayGeometry(context)
+                if (lastGeometry == geom) return
+                lastGeometry = geom
                 onGeometryChanged(geom)
-                defaultDisplayRawSize()?.let { (w, h) -> configure(fitDisplaySize(w, h)) }
+                resize(geom.width, geom.height)
             }
         }
     }
@@ -484,6 +534,7 @@ private class ScreenEncoder(
                 stopCapture = stopCapture,
                 codec = configured.codecName,
                 maxQueue = 3,
+                choosePreset = ::choosePreset,
                 onSyncRequest = { requestSyncFrame(bypassGate = false) },
                 onPacketFeedback = ::onPacketWritten
             )
@@ -500,8 +551,8 @@ private class ScreenEncoder(
         }
     }
 
-    private fun configure(next: Pair<Int, Int>) {
-        if (closed || size == next) return
+    private fun configure(next: Pair<Int, Int>, force: Boolean = false) {
+        if (closed || !force && size == next) return
         try {
             val (width, height) = next
             val hadDisplay = synchronized(displayHoldLock) {

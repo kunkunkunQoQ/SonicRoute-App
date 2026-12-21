@@ -54,11 +54,11 @@ internal class RemoteInputController(
         val displayStreamId: Long,
         val inputStreamId: Long,
         val stateMachine: RemoteInputStateMachine,
-        var engine: RemoteInputEngine,
+        @Volatile var engine: RemoteInputEngine,
         var privilegedBridge: PrivilegedInputBridge?,
-        var geometry: DisplayGeometry,
-        var pausedForLock: Boolean = false,
-        var closed: Boolean = false
+        @Volatile var geometry: DisplayGeometry,
+        @Volatile var pausedForLock: Boolean = false,
+        @Volatile var closed: Boolean = false
     )
 
     private var active: ActiveSession? = null

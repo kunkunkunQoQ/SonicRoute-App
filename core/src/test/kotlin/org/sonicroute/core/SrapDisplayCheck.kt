@@ -117,6 +117,28 @@ private fun checkRemoteInputProtocolAndStateMachine() {
     check(sm.accept(RemoteInputProtocol.Command.KeyEvent(RemoteInputProtocol.KEY_DOWN, 66, 0, 0), 2000L))
     val drained = sm.drainAll()
     check(drained.pointers.size == 1 && drained.keys.size == 1 && !sm.hasActiveInputs)
+
+    // A 1000 Hz mouse must not exhaust a whole second of input before a drag ends.
+    val drag = RemoteInputStateMachine()
+    val down = RemoteInputProtocol.Command.Touch(RemoteInputProtocol.TOUCH_DOWN, 0, 0, 0, 65535, 1)
+    check(drag.accept(down, 1000L))
+    var last = 1000L
+    var maxGap = 0L
+    var accepted = 0
+    for (ms in 1001L..1999L) {
+        if (drag.accept(down.copy(action = RemoteInputProtocol.TOUCH_MOVE, normX = ms.toInt()), ms)) {
+            maxGap = maxOf(maxGap, ms - last)
+            last = ms
+            accepted++
+        }
+    }
+    maxGap = maxOf(maxGap, 2000L - last)
+    println("1000 Hz drag: accepted=$accepted longestGapMs=$maxGap")
+    check(accepted in 240 until RemoteInputStateMachine.MAX_EVENTS_PER_SECOND && maxGap <= 5)
+    check(drag.accept(RemoteInputProtocol.Command.KeyEvent(RemoteInputProtocol.KEY_DOWN, 66, 0, 0), 1999L))
+    check(drag.accept(down.copy(action = RemoteInputProtocol.TOUCH_UP), 1999L))
+    check(drag.accept(RemoteInputProtocol.Command.KeyEvent(RemoteInputProtocol.KEY_UP, 66, 0, 0), 1999L))
+    check(!drag.hasActiveInputs)
     println("PASS RemoteInputProtocol (7 opcodes + rejection) and RemoteInputStateMachine (watchdog + drain)")
 }
 
@@ -318,6 +340,7 @@ private fun checkLatencyAndFeelUpgrades() {
                     "codecs" to "h264,h265",
                     "flow" to ScreenFrames.FLOW_CREDIT,
                     "flows" to "media_v2,credit_v1,pull_v1",
+                    "recover" to "1", "timing" to "1", "presets" to "1", "clipboard" to "foreground_text",
                     "sync" to "1",
                     "abr" to "1",
                     "maxSide" to "1920",
@@ -327,15 +350,22 @@ private fun checkLatencyAndFeelUpgrades() {
     )
     val syncCount = AtomicInteger()
     val abrReports = AtomicInteger()
+    var chosen = ""
+    var allowText = false
+    val sent = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
     lateinit var frames: ScreenFrames
     val ops = object : SrapOperationBridge by base {
         override fun currentPermissionSnapshot() = snapshot
         override fun grantsDisplay(session: String, peer: String) = session == "s2" && peer == "p2"
+        override fun clipboard(session: String, peer: String, revision: Long, frames: ScreenFrames, text: String?) =
+            if (!allowText) OperationResult.Failure(ProtocolError.PERMISSION_REQUIRED)
+            else OperationResult.Done(StrictJson.obj("text" to StrictJson.str(text ?: "hello")))
         override fun openDisplay(session: String, peer: String, revision: Long, options: DisplayOpenOptions): OperationResult<ScreenFrames> {
             check(options.mediaChannelFlow && options.maxSide == 1920 && options.maxFps == 60)
             frames = ScreenFrames(
                 width = 864, height = 1920, stopCapture = {}, codec = options.codec, maxQueue = 2,
                 onSyncRequest = { syncCount.incrementAndGet() },
+                choosePreset = { chosen = it; true },
                 onPacketFeedback = { _, _, _, _, _, _ -> abrReports.incrementAndGet() }
             )
             return OperationResult.Done(frames)
@@ -347,7 +377,7 @@ private fun checkLatencyAndFeelUpgrades() {
         bridge = ops,
         current = { true },
         allocate = { evenId += 2; evenId },
-        send = { _, _ -> true },
+        send = { _, bytes -> sent.offer(bytes) },
         registerMediaTicket = { capturedTicket = it },
         revokeMediaTickets = { _, _ -> }
     )
@@ -377,8 +407,8 @@ private fun checkLatencyAndFeelUpgrades() {
         frames.offer(ScreenUnit(cfgBytes, 0L, config = true, key = false))
         frames.offer(ScreenUnit(keyBytes, 12345L, config = false, key = true))
         check(!frames.offer(ScreenUnit(pBytes, 22345L, config = false, key = false)))
-        check(!frames.offer(ScreenUnit(pBytes, 32345L, config = false, key = false)))
-        check(!frames.offer(ScreenUnit(pBytes, 42345L, config = false, key = false)))
+        check(frames.offer(ScreenUnit(pBytes, 32345L, config = false, key = false)))
+        check(frames.offer(ScreenUnit(pBytes, 42345L, config = false, key = false)))
         val out = java.io.ByteArrayOutputStream()
         val doneLatch = java.util.concurrent.CountDownLatch(1)
         Thread {
@@ -397,6 +427,63 @@ private fun checkLatencyAndFeelUpgrades() {
         bb.position((12 + cfgBytes.size) + (12 + keyBytes.size))
         check(bb.long == 22345L && bb.int == pBytes.size)
         check(abrReports.get() == 3)
+
+        val recovering = disp.open("s2", "p2", snapshot.capabilityRevision, StrictJson.obj(
+            "codec" to StrictJson.str("h264"), "flow" to StrictJson.str(ScreenFrames.FLOW_MEDIA_V2),
+            "maxFps" to StrictJson.num(60), "maxSide" to StrictJson.num(1920), "recover" to StrictJson.bool(true)
+        ), "recover") as OperationResult.Done
+        val liveId = SrapCodec.requiredLong(recovering.value, "streamId")
+        val stream = "streamId" to StrictJson.num(liveId)
+        fun control(op: String, args: JsonObject) = disp.control("display.$op", args, snapshot.capabilityRevision) {
+            longArrayOf(8, 480, 12000)
+        }
+        frames.offer(ScreenUnit(cfgBytes, 0L, true, false))
+        frames.offer(ScreenUnit(keyBytes, 1000L, false, true))
+        capturedTicket!!.runStream(object : java.io.OutputStream() {
+            override fun write(b: Int) { throw java.io.IOException("test disconnect") }
+        }) {}
+        check(disp.activeStreamId() == liveId)
+        check(control("recover", StrictJson.obj("streamId" to StrictJson.num(sid))) is OperationResult.Failure)
+        check(control("recover", StrictJson.obj(stream)) is OperationResult.Done)
+        check(control("recover", StrictJson.obj(stream)) is OperationResult.Failure)
+        check(!disp.stop(liveId, notifyClient = true, mediaOnly = true))
+        frames.offer(ScreenUnit(pBytes, 2000L, false, false))
+        frames.offer(ScreenUnit(keyBytes, 3000L, false, true))
+        check(disp.credit(StrictJson.obj(stream, "consumedFrames" to StrictJson.num(0))) is OperationResult.Done)
+        check(sent.poll(2, TimeUnit.SECONDS)?.contentEquals(cfgBytes) == true)
+        check(sent.poll(2, TimeUnit.SECONDS)?.contentEquals(keyBytes) == true)
+        check(control("timing", StrictJson.obj(stream, "lagUs" to StrictJson.num(-1))) is OperationResult.Failure)
+        val timing = control("timing", StrictJson.obj(stream, "lagUs" to StrictJson.num(170000))) as OperationResult.Done
+        check(SrapCodec.requiredLong(timing.value, "audioFrame") == 480L && frames.takeReceiverLagUs() == 170000L)
+        check(control("preset", StrictJson.obj(stream, "preset" to StrictJson.str("hd"))) is OperationResult.Done && chosen == "hd")
+        check(control("preset", StrictJson.obj(stream, "preset" to StrictJson.str("bad"))) is OperationResult.Failure)
+        check(control("clipboard", StrictJson.obj(stream)) is OperationResult.Failure)
+        allowText = true
+        check(control("clipboard", StrictJson.obj(stream)) is OperationResult.Done)
+        check(control("clipboard", StrictJson.obj(stream, "text" to StrictJson.str("x".repeat(4096)))) is OperationResult.Done)
+        check(control("clipboard", StrictJson.obj(stream, "text" to StrictJson.str("x\u0000y"))) is OperationResult.Failure)
+        check(control("clipboard", StrictJson.obj(stream, "text" to StrictJson.str("字".repeat(1400)))) is OperationResult.Failure)
+        check(disp.stop(liveId))
+        check(control("clipboard", StrictJson.obj(stream, "text" to StrictJson.str("abc"))) is OperationResult.Failure)
+        println("PASS interrupted media takeover, same-stream credit restart, timing, presets and clipboard denial")
+
+        // A lost startup delta invalidates later deltas even when the reader has caught up.
+        val startup = ScreenFrames(720, 1280, maxQueue = 2) {}
+        val cfg = ScreenUnit(cfgBytes, 0L, config = true, key = false)
+        val idr = ScreenUnit(keyBytes, 1L, config = false, key = true)
+        val delta = ScreenUnit(pBytes, 2L, config = false, key = false)
+        startup.offer(cfg); startup.offer(idr); startup.offer(delta)
+        check(startup.offer(delta.copy(ptsUs = 3L)))
+        check(startup.read() === cfg && startup.read() === idr && startup.read() === delta)
+        check(startup.offer(delta.copy(ptsUs = 4L)))
+        check(!startup.hasQueuedFrame())
+        check(!startup.offer(idr.copy(ptsUs = 5L)))
+        check(startup.read() === cfg && startup.read()?.ptsUs == 5L)
+        // A fresh independently decodable frame supersedes stale unsent video.
+        startup.offer(delta.copy(ptsUs = 6L))
+        startup.offer(idr.copy(ptsUs = 7L))
+        check(startup.read()?.ptsUs == 7L)
+        startup.close()
 
         // Post-consumer [config, key] + P-frame must NOT self-overrun even with maxQueue = 2
         val postFrames = ScreenFrames(720, 1280, maxQueue = 2) {}

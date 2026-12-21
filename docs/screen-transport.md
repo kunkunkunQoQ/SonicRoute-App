@@ -6,18 +6,28 @@
 
 ## 协议
 
-现有 SRAP 会话发布 `display.mirror`，范围为 `one_projection`，可用时 `limits` 包括字符串 `codec=h264`、`maxUnit=1048576`、`reusable=1`、`fpsMax=60`、`flow=credit_v1` 和授权代号 `grant`（按当前画面代次生成，不在流活跃期间变更 limits）。其他会话收到 `needs_authorization`。每次操作检查配对状态、具体会话、公钥、后端代次和本次授权。
+现有 SRAP 会话发布 `display.mirror`，范围为 `one_projection`。客户端按实际 `limits` 协商，旧客户端仍可使用 H.264 拉帧。当前手机端支持 `maxUnit=2097152`、`fpsMax=120`、`maxSide=1920`、`flow=credit_v1` 和 `flows=media_v2,credit_v1,pull_v1`。仅在双方均支持时选用 H.265。每次操作检查配对状态、具体会话、设备公钥和本次授权。其他会话收到 `needs_authorization`。
 
 | 操作 | 参数 | 完成回执 |
 | --- | --- | --- |
-| `display.start` | `{codec:"h264", flow?:"pull_v1"\|"credit_v1", maxFps?:15..60, bitRate?:500000..12000000, credit?:1..8}` | `{streamId,width,height,codec:"h264",flow?,credit?,displayWidth?,displayHeight?,rotation?}`。手机分配本会话唯一的非零偶数流号；旧客户端仅传 `{codec:"h264"}` 时沿用 `display.next` 拉帧模式。 |
+| `display.start` | 必填 `codec`，可选 `flow`、`maxFps`、`bitRate`、`maxSide`、`abr`、`credit`。仅在同时支持 `recover=1`、媒体直传和信用流时可传 `recover:true`。 | 返回会话唯一的非零偶数 `streamId`、实际宽高、编码和传输方式。媒体直传另返回短时单次 `mediaToken`。 |
+| `display.recover` | `{streamId}`，限已协商恢复的媒体流 | 同一会话、同一流号返回 `flow=credit_v1`，电脑以 `display.credit` 的零计数启动。 |
+| `display.timing` | `{streamId,lagUs}`，限 `timing=1`，积压范围 0 到 2,000,000 微秒 | 返回 `nowUs,encodeUs,queueUs,writeUs`。同时采集音频时附带 `audioId,audioFrame,audioUs`。 |
+| `display.preset` | `{streamId,preset}`，限 `presets=1`，值为 `fast`、`balanced` 或 `hd` | 返回已接受的预设。实际输出由手机编码器、屏幕比例和带宽决定。 |
+| `display.clipboard` | `{streamId,text?}`，限 `clipboard=foreground_text` | 省略文字时读取并返回 `text`，传入文字时写入并返回 `written=true`。 |
 | `display.next` | `{streamId,seq}`（仅 `pull_v1` 模式）。从 0 开始逐帧递增，每次只有一个待处理请求。 | 先发一个或多个同一流号的 DATA，再回 `{streamId,seq,size,ptsUs,config,key}`。最后两个字段均为布尔值。 |
 | `display.credit` | `{streamId,consumedFrames}`（仅 `credit_v1` 模式）。客户端先注册 DATA 监听再发 `consumedFrames=0` 启动推帧，解码后增量补充信用窗口。 | `{streamId,consumedFrames}`。服务端在窗口未满时连续推送偶数流 DATA 块并紧随服务端事件 `display.frame`。 |
 | `stream.stop` | `{streamId}` | `{streamId,stopped}`。停止后不再发送该流的数据，并自动撤销绑定该画面的远程输入流。标准 `cancel` 也可按请求或流号结束。 |
 
-每个访问单元为 H.264 Annex B，DATA 块上限 32 KiB，单元上限 1 MiB。配置单元含 SPS/PPS，上限 64 KiB；其后的第一个画面是关键帧。电脑先注册流号再发送 `display.next`，收到完整单元并解码后才请求下一帧。手机在编码回调交付画面时唤醒发送线程。静止画面的等待可以持续到取消。手机只缓存至多四个待发单元、编码配置和当前发送中的单元。慢速接收方积压时，手机丢弃待发预测帧并请求关键帧恢复。电脑放弃请求下一帧时，手机在约 30 至 60 秒回收停滞的会话。
+媒体直传通过第二条双向认证的 TLS 连接发送 Annex B 单元，每包包含 8 字节时间戳和标志、4 字节长度及载荷。信用流和拉帧模式通过控制连接的 DATA 块传输，每块最多 32 KiB。画面配置单元后须跟关键帧。弱网时手机用新关键帧替换未发送的旧画面，电脑保留解码依赖并减少重复呈现。已协商恢复时，媒体写入失败后保留原流最多 8 秒等待接管。完整会话结束后，电脑只在 45 秒内同一档案和指纹重连时尝试重新请求一次，仍需手机确认。
 
-编码固定画布保持授权时的显示比例，长边至多 1280，短边至多 720，16 像素对齐，目标 20 fps / 2 Mbit/s。Android 根据系统能力把应用窗口、旋转后的内容缩放到画布。重新授权可以按当前方向创建画布。Windows 通过 Media Foundation 解码、D3D11 显示硬件或软件 NV12 输出，窗口缩放保留画面比例。[Android MediaProjection](https://developer.android.com/media/grow/media-projection)
+## Windows Beta 投屏设置与菜单
+
+在电脑「配置设备 → 传输规格」中选择低延迟游戏、高清影音或流畅省流，也可以自定义编码、码率和帧率。设置按手机保存，下次开流生效。未配置的 App 设备默认请求 6 Mbit/s、60 fps。媒体直传最高请求 25 Mbit/s，信用流最高请求 12 Mbit/s，实际输出取决于两端能力和带宽。手机保留 `display.preset` 供支持投屏中切换档位的客户端使用。
+
+手机旋转时合并重复尺寸通知，电脑取消旧手势，按实际解码帧调整窗口。投屏时按帧触发耗时采样，通常每两秒一次。投屏窗口的「⋯」显示网络往返、解码调用和呈现提交耗时等分段指标。音画偏差按同一手机的时间戳及待播放样本估算，无法可靠比较时显示横线。
+
+剪贴板默认关闭。投屏期间在手机「电脑」页开启本次纯文本读写，保持手机解锁且 SonicRoute 在前台有焦点，然后在电脑投屏菜单选择发送或读取。每次只传一段非空、无 NUL、UTF-8 最多 4096 字节的文字。关闭开关或结束投屏后失效。
 
 ## 系统整屏操控（`display.input`）与独立应用窗口
 
