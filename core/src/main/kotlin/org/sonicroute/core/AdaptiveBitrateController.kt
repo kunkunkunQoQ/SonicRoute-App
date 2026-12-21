@@ -286,6 +286,16 @@ class AdaptiveBitrateController(val enabled: Boolean = true) {
         return true
     }
 
+    // Media and credit share an encoder on takeover. Never raise a rate already reduced by congestion.
+    @Synchronized fun limitBitRate(ceiling: Int): Boolean {
+        require(ceiling > 0)
+        if (ceiling >= maxBitRateBps) return true
+        maxBitRateBps = ceiling
+        minBitRateBps = min(minBitRateBps, ceiling)
+        if (currentBitRateBps <= ceiling) return true
+        return tryApplyBitrate(ceiling, System.nanoTime(), upshift = false, minDeltaBps = 0)
+    }
+
     @Synchronized fun currentBitRateBps(): Int = currentBitRateBps
     @Synchronized fun adjustmentCount(): Int = adjustmentCount
     @Synchronized fun downshiftCount(): Int = downshiftCount

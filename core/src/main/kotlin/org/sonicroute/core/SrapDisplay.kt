@@ -63,6 +63,7 @@ class ScreenFrames(
     val codec: String = "h264",
     private val maxQueue: Int = 4,
     private val onSyncRequest: () -> Unit = {},
+    private val onCreditTakeover: () -> Unit = {},
     internal val choosePreset: ((String) -> Boolean)? = null,
     private val onPacketFeedback: ((packetBytes: Int, writeDurationNs: Long, ptsUs: Long, isKeyFrame: Boolean, isConfig: Boolean, nowNs: Long) -> Unit)? = null,
     private val stopCapture: () -> Unit
@@ -89,12 +90,16 @@ class ScreenFrames(
         }
     }
 
-    internal fun switchToCredit() = synchronized(lock) {
-        creditTakeover = true
-        queue.clear()
-        videoFrames = 0
-        needKey = true
-        lock.notifyAll()
+    internal fun switchToCredit() {
+        synchronized(lock) {
+            if (ended || creditTakeover) return
+            creditTakeover = true
+            queue.clear()
+            videoFrames = 0
+            needKey = true
+            lock.notifyAll()
+        }
+        onCreditTakeover()
     }
 
     internal fun hasQueuedFrame(): Boolean = synchronized(lock) { videoFrames > 0 }
@@ -174,6 +179,18 @@ class ScreenFrames(
     }
 
     companion object {
+        const val CREDIT_MAX_BIT_RATE = 12_000_000
+
+        fun encoderRates(maxFps: Int, bitRate: Int) = buildList {
+            add(maxFps to bitRate)
+            for (fps in listOf(60, 30, 20)) {
+                if (fps >= maxFps) continue
+                // A frame-rate limit alone does not require giving up the selected quality.
+                add(fps to bitRate)
+                if (bitRate > 4_000_000) add(fps to 4_000_000)
+            }
+        }
+
         const val MAX_UNIT = 2 * 1024 * 1024
         const val CHUNK = 32768
         const val FLOW_PULL = "pull_v1"
@@ -184,9 +201,9 @@ class ScreenFrames(
         const val PACKET_FLAG_KEY_FRAME = 1L shl 62
         const val PACKET_PTS_MASK = PACKET_FLAG_KEY_FRAME - 1L
 
-        fun fitSize(width: Int, height: Int): Pair<Int, Int> {
+        fun fitSize(width: Int, height: Int, maxSide: Int = 1280): Pair<Int, Int> {
             require(width > 0 && height > 0)
-            val scale = minOf(1.0, 1280.0 / maxOf(width, height), 720.0 / minOf(width, height))
+            val scale = minOf(1.0, maxSide.coerceIn(480, 1280).toDouble() / maxOf(width, height), 720.0 / minOf(width, height))
             fun align(value: Int) = ((value * scale).toInt() / 16 * 16).coerceAtLeast(16)
             return align(width) to align(height)
         }
@@ -334,7 +351,7 @@ internal class SrapDisplay(
         val opts = DisplayOpenOptions(
             codec = requestedCodec,
             maxFps = maxFps,
-            bitRate = bitRate,
+            bitRate = if (creditMode) minOf(bitRate, ScreenFrames.CREDIT_MAX_BIT_RATE) else bitRate,
             maxSide = maxSide,
             creditFlow = creditMode,
             mediaChannelFlow = mediaMode,
@@ -829,11 +846,15 @@ internal class SrapRemoteInput(
             val single = RemoteInputProtocol.decode(payload) ?: return false
             listOf(single)
         }
-        var ok = true
         for (command in commands) {
-            if (!currentActive.sink.onCommand(command)) ok = false
+            // Local control can be revoked while a valid batch is already being delivered.
+            // Retire only this input stream, keeping the display and audio session alive.
+            if (!currentActive.sink.onCommand(command)) {
+                stop(streamId, notify = true, reason = "input_unavailable")
+                break
+            }
         }
-        return ok
+        return true
     }
 
     fun revalidate(snapshot: PermissionSnapshot) {

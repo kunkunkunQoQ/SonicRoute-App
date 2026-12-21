@@ -10,6 +10,11 @@ fun main(args: Array<String>) {
     check(portrait == (576 to 1280))
     check(ScreenFrames.fitSize(2400, 1080) == (portrait.second to portrait.first))
     check(ScreenFrames.fitSize(600, 400) == (592 to 400))
+    check(ScreenFrames.fitSize(1280, 720, 1024) == (1024 to 576))
+    check(ScreenFrames.fitSize(720, 1280, 800) == (448 to 800))
+    check(ScreenFrames.encoderRates(120, 16_000_000).take(3) ==
+        listOf(120 to 16_000_000, 60 to 16_000_000, 60 to 4_000_000))
+    check(ScreenFrames.encoderRates(30, 500_000) == listOf(30 to 500_000, 20 to 500_000))
     val vector = readBusinessVectors(args.single()).getValue("display.annexb")
     val base = TestOperationBridge()
     val initial = base.currentPermissionSnapshot()
@@ -161,6 +166,7 @@ private fun checkCreditFlowAndRemoteInput() {
     lateinit var frames: ScreenFrames
     val receivedCommands = CopyOnWriteArrayList<RemoteInputProtocol.Command>()
     val sinkClosed = AtomicInteger()
+    var accepting = true
     var lastOpts: DisplayOpenOptions? = null
     val ops = object : SrapOperationBridge by base {
         override fun currentPermissionSnapshot() = snapshot
@@ -177,7 +183,7 @@ private fun checkCreditFlowAndRemoteInput() {
             val sink = object : RemoteInputSink {
                 override fun onCommand(command: RemoteInputProtocol.Command): Boolean {
                     receivedCommands.add(command)
-                    return true
+                    return accepting
                 }
                 override fun close() { sinkClosed.incrementAndGet() }
             }
@@ -222,10 +228,11 @@ private fun checkCreditFlowAndRemoteInput() {
             "codec" to StrictJson.str("h264"),
             "flow" to StrictJson.str(ScreenFrames.FLOW_CREDIT),
             "maxFps" to StrictJson.num(60),
-            "bitRate" to StrictJson.num(6_000_000),
+            "bitRate" to StrictJson.num(25_000_000),
             "credit" to StrictJson.num(4)
         ), "req-open") as OperationResult.Done
         check(SrapCodec.requiredText(opened.value, "flow") == ScreenFrames.FLOW_CREDIT && lastOpts?.maxFps == 60)
+        check(lastOpts?.bitRate == 12_000_000)
         val dispId = SrapCodec.requiredLong(opened.value, "streamId")
 
         // Offer config + key frame BEFORE credit(0): nothing pushed yet (race-free!)
@@ -251,6 +258,15 @@ private fun checkCreditFlowAndRemoteInput() {
         check(inputMgr.handleData(1L, RemoteInputProtocol.encode(tapCmd), snapshot) == true)
         check(receivedCommands.single() == tapCmd)
         check(inputMgr.handleData(1L, byteArrayOf(9, 9), snapshot) == false) // malformed rejected
+        accepting = false
+        check(inputMgr.handleData(1L, RemoteInputProtocol.encode(tapCmd), snapshot) == true)
+        check(inputMgr.activeInputStreamId() == null && displayMgr.activeStreamId() == dispId)
+        check(revokedReasons.single() == "input_unavailable" && sinkClosed.get() == 1)
+        accepting = true
+        check(inputMgr.open("s1", "p1", snapshot.capabilityRevision, StrictJson.obj(
+            "displayStreamId" to StrictJson.num(dispId), "inputStreamId" to StrictJson.num(3),
+            "protocol" to StrictJson.str(RemoteInputProtocol.PROTOCOL_ID)
+        )) is OperationResult.Done)
 
         // Out-of-order / duplicate credit ACK stays idempotent instead of erroring
         check(displayMgr.credit(StrictJson.obj("streamId" to StrictJson.num(dispId), "consumedFrames" to StrictJson.num(2))) is OperationResult.Done)
@@ -258,7 +274,7 @@ private fun checkCreditFlowAndRemoteInput() {
 
         // Stopping display automatically revokes and closes remote input sink
         displayMgr.stop(dispId)
-        check(sinkClosed.get() == 1 && revokedReasons.single() == "mirror_stopped")
+        check(sinkClosed.get() == 2 && revokedReasons.last() == "mirror_stopped")
         // Late in-flight input DATA after revoke drains cleanly (returns true) instead of killing the TLS session
         check(inputMgr.handleData(1L, RemoteInputProtocol.encode(tapCmd), snapshot) == true)
         println("PASS credit_v1 race-free push flow and SrapRemoteInput mirror-bound lifecycle")
@@ -349,6 +365,9 @@ private fun checkLatencyAndFeelUpgrades() {
             ))
     )
     val syncCount = AtomicInteger()
+    val takeoverRates = mutableListOf<Int>()
+    val takeoverAbr = AdaptiveBitrateController()
+    takeoverAbr.resetSession(25_000_000, 500_000, 25_000_000, 60f) { takeoverRates.add(it) }
     val abrReports = AtomicInteger()
     var chosen = ""
     var allowText = false
@@ -365,6 +384,7 @@ private fun checkLatencyAndFeelUpgrades() {
             frames = ScreenFrames(
                 width = 864, height = 1920, stopCapture = {}, codec = options.codec, maxQueue = 2,
                 onSyncRequest = { syncCount.incrementAndGet() },
+                onCreditTakeover = { check(takeoverAbr.limitBitRate(ScreenFrames.CREDIT_MAX_BIT_RATE)) },
                 choosePreset = { chosen = it; true },
                 onPacketFeedback = { _, _, _, _, _, _ -> abrReports.incrementAndGet() }
             )
@@ -446,6 +466,10 @@ private fun checkLatencyAndFeelUpgrades() {
         check(control("recover", StrictJson.obj("streamId" to StrictJson.num(sid))) is OperationResult.Failure)
         check(control("recover", StrictJson.obj(stream)) is OperationResult.Done)
         check(control("recover", StrictJson.obj(stream)) is OperationResult.Failure)
+        check(takeoverRates == listOf(12_000_000) && takeoverAbr.currentBitRateBps() == 12_000_000)
+        check(takeoverAbr.limitBitRate(25_000_000) && takeoverRates.size == 1)
+        takeoverAbr.resetSession(16_000_000, 500_000, 25_000_000, 60f) { false }
+        check(!takeoverAbr.limitBitRate(12_000_000))
         check(!disp.stop(liveId, notifyClient = true, mediaOnly = true))
         frames.offer(ScreenUnit(pBytes, 2000L, false, false))
         frames.offer(ScreenUnit(keyBytes, 3000L, false, true))

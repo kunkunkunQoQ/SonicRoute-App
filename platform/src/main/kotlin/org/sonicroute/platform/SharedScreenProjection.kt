@@ -188,7 +188,7 @@ class SharedScreenProjection internal constructor(
         val dpi = rawGeom.third
         val useLegacyFit = !options.mediaChannelFlow && options.maxSide <= 1280
         val (targetW, targetH) = if (useLegacyFit) {
-            ScreenFrames.fitSize(rawW, rawH)
+            ScreenFrames.fitSize(rawW, rawH, options.maxSide)
         } else {
             ScreenFrames.fitSizeForMaxSide(rawW, rawH, options.maxSide)
         }
@@ -401,6 +401,7 @@ private class ScreenEncoder(
         handler.post {
             try {
                 if (closed) return@post
+                lastGeometry = DisplayGeometry(displayWidth, displayHeight, rotation)
                 watchingDefaultDisplay = runCatching {
                     displayManager.registerDisplayListener(displayListener, handler)
                 }.isSuccess
@@ -490,7 +491,7 @@ private class ScreenEncoder(
     }
 
     private fun fitDisplaySize(width: Int, height: Int): Pair<Int, Int> =
-        if (useLegacyFit) ScreenFrames.fitSize(width, height)
+        if (useLegacyFit) ScreenFrames.fitSize(width, height, maxSide)
         else ScreenFrames.fitSizeForMaxSide(width, height, maxSide)
 
     @Suppress("DEPRECATION")
@@ -535,6 +536,13 @@ private class ScreenEncoder(
                 codec = configured.codecName,
                 maxQueue = 3,
                 choosePreset = ::choosePreset,
+                onCreditTakeover = {
+                    handler.post {
+                        if (closed || bitRate <= ScreenFrames.CREDIT_MAX_BIT_RATE) return@post
+                        bitRate = ScreenFrames.CREDIT_MAX_BIT_RATE
+                        if (!abr.limitBitRate(bitRate)) size?.let { configure(it, force = true) }
+                    }
+                },
                 onSyncRequest = { requestSyncFrame(bypassGate = false) },
                 onPacketFeedback = ::onPacketWritten
             )
@@ -580,16 +588,22 @@ private class ScreenEncoder(
                 runCatching { configured.inputSurface.release() }
                 return
             }
-            val acquired = projectionSession.acquireVirtualDisplay(
-                projectionId, configured.width, configured.height, dpi, configured.inputSurface
-            )
-            display = acquired.display
-        }
-        synchronized(codecLock) {
-            codec = configured.encoder
-            surface = configured.inputSurface
-            activeCodecName = configured.codecName
-            syncRequestGate.reset()
+            // Own both resources before binding. A revoked projection or a failed resize
+            // can throw before the display gets a chance to adopt the new Surface.
+            synchronized(codecLock) {
+                codec = configured.encoder
+                surface = configured.inputSurface
+                activeCodecName = configured.codecName
+                syncRequestGate.reset()
+            }
+            try {
+                display = projectionSession.acquireVirtualDisplay(
+                    projectionId, configured.width, configured.height, dpi, configured.inputSurface
+                ).display
+            } catch (error: Exception) {
+                releaseCodec()
+                throw error
+            }
         }
         size = configured.width to configured.height
         clockTracker.reset()
@@ -621,25 +635,19 @@ private class ScreenEncoder(
             val currentMajor = maxOf(width, height)
             for (limit in DOWNSIZE_FALLBACKS) {
                 if (limit < currentMajor) {
-                    val candidate = if (useLegacyFit) ScreenFrames.fitSize(width, height)
+                    val candidate = if (useLegacyFit) ScreenFrames.fitSize(width, height, limit)
                     else ScreenFrames.fitSizeForMaxSide(width, height, limit)
                     if (candidate !in this) add(candidate)
                 }
             }
         }
+        val rates = ScreenFrames.encoderRates(maxFps, bitRate)
         var lastError: Exception? = null
         for (codecName in codecOrder) {
             val mime = if (codecName == "h265") MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
             for ((candW, candH) in downsizeTargets) {
-                val fpsSteps = buildList {
-                    add(maxFps.toFloat())
-                    if (maxFps > 60) add(60f)
-                    if (maxFps > 30) add(30f)
-                    if (maxFps > 20) add(20f)
-                }
-                for (targetFps in fpsSteps) {
-                    val targetBitRate = if (targetFps < maxFps && bitRate > 4_000_000) 4_000_000 else bitRate
-                    val attempt = tryConfigureSingle(mime, codecName, candW, candH, targetFps, targetBitRate)
+                for ((targetFps, targetBitRate) in rates) {
+                    val attempt = tryConfigureSingle(mime, codecName, candW, candH, targetFps.toFloat(), targetBitRate)
                     if (attempt.isSuccess) return attempt.getOrThrow()
                     lastError = attempt.exceptionOrNull() as? Exception
                 }

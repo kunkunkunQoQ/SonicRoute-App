@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import org.sonicroute.core.*
 
@@ -163,10 +164,12 @@ internal class RemoteInputController(
 
     fun onDisplayGeometryChanged(geometry: DisplayGeometry) {
         val cur = synchronized(lock) { active } ?: return
-        if (cur.geometry == geometry) return
-        cur.geometry = geometry
-        // Release in-flight touches on rotation so coordinates never jump mid-drag.
-        drainAndRelease(cur)
+        synchronized(cur) {
+            if (cur.closed || cur.geometry == geometry) return
+            // Cancel with the old coordinates before accepting input in the new orientation.
+            drainAndRelease(cur)
+            cur.geometry = geometry
+        }
     }
 
     fun stopActiveControlByUser() {
@@ -325,7 +328,8 @@ internal class RemoteInputController(
 
         val geometry = readDefaultDisplayGeometry(context)
         val keyguard = context.getSystemService(KeyguardManager::class.java)
-        val initiallyLocked = keyguard?.isDeviceLocked == true
+        val initiallyLocked = keyguard?.isDeviceLocked == true ||
+            context.getSystemService(PowerManager::class.java)?.isInteractive == false
         val sm = RemoteInputStateMachine()
         val sessionObj = ActiveSession(
             sessionId = session,
@@ -336,7 +340,7 @@ internal class RemoteInputController(
             engine = chosenEngine,
             privilegedBridge = bridge,
             geometry = geometry,
-            pausedForLock = initiallyLocked && !chosenEngine.supportsWake
+            pausedForLock = initiallyLocked
         )
 
         val previous: ActiveSession?
@@ -356,9 +360,11 @@ internal class RemoteInputController(
             main.post {
                 onNotifySessionState(session, inputStreamId, "degraded", chosenEngine.kind.wireId, degradedReason)
             }
-        } else if (sessionObj.pausedForLock) {
+        }
+        if (sessionObj.pausedForLock) {
             main.post {
-                onNotifySessionState(session, inputStreamId, "paused", chosenEngine.kind.wireId, "screen_locked")
+                if (!sessionObj.closed && sessionObj.pausedForLock)
+                    onNotifySessionState(session, inputStreamId, "paused", chosenEngine.kind.wireId, "screen_locked")
             }
         }
 
@@ -410,7 +416,7 @@ internal class RemoteInputController(
         return OperationResult.Done("prompted")
     }
 
-    private fun handleIncomingCommand(sessionObj: ActiveSession, command: RemoteInputProtocol.Command): Boolean {
+    private fun handleIncomingCommand(sessionObj: ActiveSession, command: RemoteInputProtocol.Command): Boolean = synchronized(sessionObj) {
         if (sessionObj.closed) return false
         val now = SystemClock.elapsedRealtime()
         if (command is RemoteInputProtocol.Command.PointerReset) {
@@ -472,7 +478,7 @@ internal class RemoteInputController(
         onNotifySessionState(prev.sessionId, prev.inputStreamId, "revoked", prev.engine.kind.wireId, reason)
     }
 
-    private fun drainAndRelease(sessionObj: ActiveSession) {
+    private fun drainAndRelease(sessionObj: ActiveSession) = synchronized(sessionObj) {
         val batch = sessionObj.stateMachine.drainAll()
         if (!batch.isEmpty) {
             for (p in batch.pointers) sessionObj.engine.releasePointer(p.pointerId, p.normX, p.normY, sessionObj.geometry)
@@ -482,9 +488,11 @@ internal class RemoteInputController(
     }
 
     private fun closeSessionObject(sessionObj: ActiveSession) {
-        if (sessionObj.closed) return
-        sessionObj.closed = true
-        drainAndRelease(sessionObj)
+        synchronized(sessionObj) {
+            if (sessionObj.closed) return
+            sessionObj.closed = true
+            drainAndRelease(sessionObj)
+        }
         val bridge = sessionObj.privilegedBridge
         sessionObj.privilegedBridge = null
         runCatching { bridge?.close() }
@@ -499,7 +507,7 @@ internal class RemoteInputController(
 
     private fun registerScreenReceiver() {
         main.post {
-            if (closed || screenReceiverRegistered) return@post
+            if (closed || screenReceiverRegistered || synchronized(lock) { active == null }) return@post
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
@@ -518,7 +526,7 @@ internal class RemoteInputController(
 
     private fun unregisterScreenReceiver() {
         main.post {
-            if (!screenReceiverRegistered) return@post
+            if (!screenReceiverRegistered || synchronized(lock) { active != null }) return@post
             screenReceiverRegistered = false
             runCatching { context.unregisterReceiver(screenReceiver) }
         }
