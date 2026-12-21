@@ -32,6 +32,7 @@ fun main(args: Array<String>) {
     val winId = createEcIdentity("CN=SonicRoute Windows Test")
     val rogueId = createEcIdentity("CN=Rogue Peer")
     checkListenerPortRecovery(androidId)
+    checkInterruptedAdmission(androidId, winId)
 
     val bridge = TestOperationBridge()
     val registry = InMemoryTrustedPeerRegistry()
@@ -677,6 +678,54 @@ private fun checkDynamicCaptureAndReuseMtls(androidId: SrapServerIdentity, winId
         }
     }
     println("PASS mTLS dynamic capture targets, sharing.request hints, sharing.cancel, sharing.request.state and audio.capture.silenced checks")
+}
+
+private fun checkInterruptedAdmission(android: SrapServerIdentity, pc: SrapServerIdentity) {
+    val pin = pc.fingerprintSha256Upper
+    val registry = InMemoryTrustedPeerRegistry().apply {
+        savePeer(TrustedPeer(pin, "WinPC", "", System.currentTimeMillis()))
+    }
+    val hello = java.io.ByteArrayOutputStream().apply {
+        SrapCodec.writeFrame(this, SrapCodec.encodeControl(SrapControlEnvelope("hello", SrapCodec.encodeHello(appVersion = "win-test"))))
+    }.toByteArray()
+    var admitted = false
+    val broken = object : java.io.OutputStream() {
+        override fun write(b: Int) { throw java.io.IOException("peer closed during hello") }
+    }
+    SrapServerConnection(hello.inputStream(), broken, {}, android.spkiSha256Bytes, pin, "test",
+        registry, PairingWindowController(), TestOperationBridge(), { it.run() }, { true }, {},
+        onAuthenticated = { _, _ -> admitted = true }).run()
+    check(!admitted) { "A failed hello write must not publish a connected PC" }
+
+    val window = PairingWindowController()
+    val invite = window.openWindow(android.fingerprintSha256Upper, "127.0.0.1", 40000)
+    val pending = PendingPairingRequest(invite.inviteIdB64, pin, "WinPC", "")
+    val approved = window.awaitLocalConfirmation(pending, 1000) {
+        window.decidePending(pending, true)
+        false // The peer disconnected while the pending receipt was being written.
+    }
+    check(approved != true && window.currentPendingRequest() == null) { "Failed pairing receipt kept a local approval" }
+    val retry = pending.copy()
+    check(window.awaitLocalConfirmation(retry, 1000) { window.decidePending(retry, false) } == false)
+
+    val consistent = java.util.concurrent.CompletableFuture<Boolean>()
+    lateinit var server: SrapTlsServer
+    server = SrapTlsServer(android, "test", registry, PairingWindowController(), TestOperationBridge(),
+        InetAddress.getLoopbackAddress(), onActiveSessionsChanged = { peers ->
+            if (peers.isNotEmpty()) {
+                val sid = server.uniqueSessionForPeer(pin)!!
+                val listed = server.pcListeningState().sources.singleOrNull()?.session == sid
+                server.disconnectPeerSession(pin, sid)
+                consistent.complete(listed && server.pcListeningState().sources.isEmpty() && !server.hasTrustedSession(sid))
+            }
+        })
+    server.use {
+        openTlsClient(server.start(), pc, android.fingerprintSha256Upper).use { socket ->
+            sendHello(socket)
+            check(consistent.get(3, TimeUnit.SECONDS)) { "Immediate disconnect must retire the PC audio source with the session" }
+        }
+    }
+    println("PASS interrupted hello and immediate disconnect keep PC session and audio source in sync")
 }
 
 private fun checkListenerPortRecovery(identity: SrapServerIdentity) {

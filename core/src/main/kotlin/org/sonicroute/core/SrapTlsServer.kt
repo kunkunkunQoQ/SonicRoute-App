@@ -338,14 +338,19 @@ class SrapTlsServer(
                         socket.soTimeout = 0
                         synchronized(authenticatedPeers) { authenticatedPeers[sid] = peer }
                     }
-                    onActiveSessionsChanged(activeAuthenticatedPeers())
                     pcListening.connected(sid, peer.fingerprintSha256)
+                    // Closing can race registration, including from a session observer.
+                    if (!hasTrustedSession(sid)) {
+                        pcListening.disconnected(sid)
+                        throw IOException("session_expired")
+                    }
+                    onActiveSessionsChanged(activeAuthenticatedPeers())
                 },
                 onClosed = { sid, _ ->
                     if (sid != null) {
                         revokeMediaTickets(sid)
-                        pcListening.disconnected(sid)
                         synchronized(authenticatedPeers) { authenticatedPeers.remove(sid) }
+                        pcListening.disconnected(sid)
                         onActiveSessionsChanged(activeAuthenticatedPeers())
                     }
                 },

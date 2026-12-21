@@ -127,7 +127,8 @@ internal class HotspotMonitor(
 internal class HotspotResponder(private val address: LanListenerAddress, private val instance: String,
                                private val port: Int, pairing: Boolean) : AutoCloseable {
     @Volatile var open = pairing
-    @Volatile private var closed = false
+    @Volatile var closed = false
+        private set
     @Volatile private var socket: DatagramSocket? = null
 
     init {
@@ -150,6 +151,7 @@ internal class HotspotResponder(private val address: LanListenerAddress, private
             } catch (_: java.io.IOException) {
                 // Manual IP:port pairing still works if the discovery port is unavailable.
             } catch (_: SecurityException) { }
+            finally { closed = true } // Let the next discovery request retry a failed bind or receive.
         }
     }
 

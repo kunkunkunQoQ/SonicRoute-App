@@ -316,7 +316,7 @@ class PairingWindowController(
     internal fun awaitLocalConfirmation(
         request: PendingPairingRequest,
         timeoutMs: Long,
-        onPendingCreated: () -> Unit
+        onPendingCreated: () -> Boolean
     ): Boolean? {
         val slot = PendingApprovalSlot(request)
         synchronized(lock) {
@@ -325,7 +325,10 @@ class PairingWindowController(
             pendingApproval = slot
         }
         onStateChanged()
-        onPendingCreated()
+        if (!onPendingCreated()) {
+            releasePending(request)
+            return false
+        }
         val waitMs = timeoutMs.coerceIn(1_000L, DEFAULT_WINDOW_TTL_MS)
         val signaled = runCatching { slot.latch.await(waitMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
         synchronized(lock) {
@@ -851,31 +854,28 @@ internal class SrapServerConnection(
             return false
         }
         negotiatedMinor = minor
-        sendControl(
-            SrapControlEnvelope(
-                type = "hello",
-                id = env.id,
-                body = SrapCodec.encodeHello(appVersion = appVersion)
-            )
-        )
+        val hello = SrapControlEnvelope(type = "hello", id = env.id, body = SrapCodec.encodeHello(appVersion = appVersion))
+        if (!sendControl(hello)) return false
 
         val peer = peerCertSpkiSha256Upper?.let { peers.findByFingerprint(it) }
         if (peer != null) {
             val sid = SrapCrypto.randomSessionId()
             synchronized(capabilityGate) {
                 synchronized(stateLock) {
+                    if (phase == Phase.CLOSED) return false
                     phase = Phase.AUTHENTICATED
                     sessionId = sid
                     trustedPeer = peer
                     peerFingerprint = peer.fingerprintSha256
                 }
                 onAuthenticated(sid, peer)
+                synchronized(stateLock) { if (phase == Phase.CLOSED) return false }
                 val snapshot = bridge.currentPermissionSnapshot()
                 synchronized(stateLock) {
                     lastIdempotencyGeneration = snapshot.generation
                     lastSentCapabilityRevision = snapshot.capabilityRevision
                 }
-                sendControl(SrapControlEnvelope(type = "capabilities", session = sid, body = capabilitiesBody(snapshot)))
+                if (!sendControl(SrapControlEnvelope(type = "capabilities", session = sid, body = capabilitiesBody(snapshot)))) return false
             }
             runCatching { peers.touchLastConnected(peer.fingerprintSha256, System.currentTimeMillis()) }
             return true

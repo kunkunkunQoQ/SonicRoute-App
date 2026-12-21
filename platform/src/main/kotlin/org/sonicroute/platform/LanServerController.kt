@@ -143,7 +143,6 @@ class LanServerController(
     private var listeningAddress: LanListenerAddress? = null
     private var handoverPending = false
     private val finishHandover = Runnable {
-        handoverPending = false
         reconcileLan(allowHandover = false)
     }
 
@@ -504,9 +503,8 @@ class LanServerController(
         if (!registerLanNetworkCallbackIfNeeded()) {
             state = state.copy(lastError = "network_callback_unavailable")
             onLanAvailabilityChanged(false)
-            publish()
-            return
         }
+        // A downstream hotspot has no Network handle and uses its own callback.
         hotspotMonitor = HotspotMonitor(appContext, main, worker) { address ->
             if (address == null) activeLanNetworks.remove(null) else activeLanNetworks[null] = address
             reconcileLan()
@@ -749,6 +747,7 @@ class LanServerController(
                             if (!closed && generation == bindingGeneration) {
                                 tlsServer?.let {
                                     reconcileConnectedPeers(it)
+                                    if (state.connectedPeers.isEmpty() && !networkIsHotspot() && allowed(null)) reconcileLan()
                                     publish()
                                 }
                             }
@@ -888,13 +887,15 @@ class LanServerController(
             return
         }
         val initialRequestDeadline = when {
-            listeningAddress == null -> pairingRequestExpiresAt
+            // Keep an explicit request made while no usable listener was available.
+            pairingRequestExpiresAt != 0L -> pairingRequestExpiresAt
             chosen?.key == null && chosen != null && state.activeInvite != null && state.pendingPairing == null ->
                 android.os.SystemClock.elapsedRealtime() + 10_000L
             else -> 0L
         }
         closePairingWindow()
         teardownSocketAndNsdAsync()
+        pairingRequestExpiresAt = initialRequestDeadline
         state = state.copy(listening = false, waitingForLan = chosen == null, port = 0, localIp = null, hotspot = false,
             nsdRegistered = false, nsdServiceName = null, activeInvite = null, pendingPairing = null, approvedNearbyPairing = null,
             connectedPeers = emptyList())
@@ -903,7 +904,6 @@ class LanServerController(
         onLanAvailabilityChanged(chosen != null)
         publish()
         if (chosen != null) {
-            pairingRequestExpiresAt = initialRequestDeadline
             bindServerAsync(chosen.key, requireNotNull(chosen.value).ipv4)
         }
     }
@@ -981,7 +981,7 @@ class LanServerController(
             // Never announce on the default upstream network when the AP has no Network handle.
             val token = nsdInstanceToken ?: SrapCrypto.toHexLower(SrapCrypto.randomBytes(8)).also { nsdInstanceToken = it }
             val pairing = pairingWindow.isWindowOpen()
-            responder?.let { it.open = pairing } ?: run {
+            responder?.takeUnless { it.closed }?.let { it.open = pairing } ?: run {
                 responder = HotspotResponder(requireNotNull(listeningAddress), token, port, pairing)
             }
             return
@@ -990,6 +990,10 @@ class LanServerController(
         val endpoint = Triple(bindingNetwork, port, pairingWindow.isWindowOpen())
         if (nsdListener != null && advertisedEndpoint == endpoint) return
         unregisterNsd()
+        if (state.nsdRegistered) {
+            state = state.copy(nsdRegistered = false, nsdServiceName = null)
+            publish()
+        }
         advertisedEndpoint = endpoint
 
         // Strictly minimal ephemeral NSD advertisement: ONLY major version, ephemeral token, and pair flag.
