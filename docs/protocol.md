@@ -1,6 +1,6 @@
 # SonicRoute Android 连接接口 · SRAP v1.0
 
-SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局域网连接。[黄金样本](protocol-fixtures/srap-v1.txt)覆盖正常帧及边界。[双通道协议](srap-adb-alias-stage2b.md)定义 App 与 ADB 档案绑定和启用条件。画面授权和帧格式见[屏幕共享扩展](screen-transport.md)。测试版可在投屏期间经手机明确授权，手动双向传递纯文本。文件传输和后台自动剪贴板同步仍走同一手机的 ADB 通道，见 [Windows 互联说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md)。
+SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局域网连接。[黄金样本](protocol-fixtures/srap-v1.txt)覆盖正常帧及边界。[双通道协议](srap-adb-alias-stage2b.md)定义 App 与 ADB 档案绑定和启用条件。画面授权和帧格式见[屏幕共享扩展](screen-transport.md)。Android 1.4 可在投屏期间经手机明确授权，手动双向传递纯文本（默认关闭，仅限解锁且前台有焦点）。文件传输和后台自动剪贴板同步仍走同一手机的 ADB 通道，见 [Windows 互联说明](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/docs/sonicroute-windows-android.md)。
 
 接口变更须核对旧版本、共享设备档案、能力协商和已有 ADB 行为。当前已发布版本与功能范围见 [README](../README.md) 与 [GitHub Releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases)（本地开发交接见 `HANDOFF.md`，v1.0 早期基线存档见[2026-11-28 历史实测](verified-handoff-20261128.md)）。
 
@@ -33,7 +33,7 @@ SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局
 
 ## 发现和配对
 
-### 本机 Wi-Fi 热点（Windows 2.11 Beta 与安卓测试包）
+### 本机 Wi-Fi 热点（Windows 2.11+ 与 Android 1.4）
 
 手机开启接收且选择下行热点时，TLS 和 UDP 只绑定该接口的私有 IPv4，限同子网客户端。普通局域网仍使用 DNS-SD。热点没有可指定的 Android Network，避免把服务广播到上行网络。电脑在已有查找或重连动作内向本机 Wi-Fi 接口的私有网关单播 UDP 41077。监听随热点地址撤销或接收关闭而停止。
 

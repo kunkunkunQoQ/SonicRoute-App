@@ -39,7 +39,7 @@ Windows 与已配对手机建立双向认证连接后，通过 `audio.listen.off
 
 系统音量沿用 SRAP 的 `volume.device`。设备声明 `limits.indexWrite="1"` 时，`volume.set {scope:"system_media",streamIndex:N}` 可写真实系统档位，成功回应带有平台重新读取的 `streamIndex/minIndex/maxIndex/percent`。`percent` 与 `streamIndex` 必须且只能提供一个，未扩展的对端继续使用百分比。可选 `isMuted` 表示系统对 STREAM_MUSIC 的实际静音状态。
 
-用户在手机端或电脑端发起声音共享（或复用同一受信会话中已有效的投影授权）。Android 14 及以上通过 `MediaProjectionConfig.createConfigForDefaultDisplay()` 请求投影授权（API 29–33 及不支持该配置的 ROM 自动降级到默认 `createScreenCaptureIntent()`），跳过系统投送范围选择器，仅保留系统强制的授权确认（及尚未授予时的 `RECORD_AUDIO` 权限）。纯音频共享不创建 `VirtualDisplay` 或画面采集链路。授权统一由 `SharedProjectionSession` 绑定当前 `(session, peer)` 管理：在授权有效且系统允许时，投屏、全部音频与指定应用音频之间可并行或无缝切换，无需重复弹窗授权；授权随显式停止、系统 `onStop()`、断线、撤销对端或无活动 60 秒空闲窗结束而释放。[Android 画面共享](https://developer.android.com/media/grow/media-projection) · [MediaProjection.Callback](https://developer.android.com/reference/android/media/projection/MediaProjection.Callback)
+用户在手机端或电脑端发起声音共享（或复用同一受信会话中已有效的投影授权）。Android 14 及以上通过 `MediaProjectionConfig.createConfigForDefaultDisplay()` 请求投影授权（API 29–33 及不支持该配置的 ROM 自动降级到默认 `createScreenCaptureIntent()`），跳过系统投送范围选择器，仅保留系统强制的授权确认（及尚未授予时的 `RECORD_AUDIO` 权限）。纯音频共享不创建 `VirtualDisplay` 或画面采集链路。授权统一由 `SharedProjectionSession` 绑定当前 `(session, peer)` 管理：在授权有效且系统允许时，投屏、全部音频与指定应用音频之间可并行或无缝切换，无需重复弹窗授权；Android 1.4 可在「电脑」页配置「共享授权复用时长」（本次连接会话有效 / 停播后 15 分钟 / 停播后 1 分钟；默认按原行为在停止或空闲窗口结束时释放），并可随时点「撤销共享授权」或随显式停止、系统 `onStop()`、断线、撤销对端而释放。[Android 画面共享](https://developer.android.com/media/grow/media-projection) · [MediaProjection.Callback](https://developer.android.com/reference/android/media/projection/MediaProjection.Callback)
 
 | 声音来源模式 | 绑定会话公布的能力与限制 | `audio.capture.start` 来源字段 |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ Windows 与已配对手机建立双向认证连接后，通过 `audio.listen.off
 | 历史单包授权兼容路径 | `audio.capture.app`（`other_app:<package>`） | `appKey` 为确切包名 |
 | 未授权、已取消或授权已撤回 | 两项均不可用 | 启动请求失败 |
 
-Windows 2.10 Full 起支持由电脑端动态切换、添加或移出多应用采集目标，并在 `sharing.request` 中携带目标模式或应用列表；Windows v2.02 正式版继续使用 `audio.capture.app` / `audio.capture.device` 的常规兼容共享路径。
+Windows 2.10+ Full（含 2.11）支持由电脑端动态切换、添加或移出多应用采集目标，并在 `sharing.request` 中携带目标模式或应用列表；Windows v2.02 正式版继续使用 `audio.capture.app` / `audio.capture.device` 的常规兼容共享路径。
 
 指定应用音频通过 `AudioPlaybackCaptureConfiguration.Builder.addMatchingUid()` 实现（支持 1–32 个同用户、非自身、非 Shell 的已安装应用，每次打开与切换均重新校验包名、UID 与签名）；整机媒体模式排除 SonicRoute 自身与 Shell UID（遵循 Android API 不混用 `addMatchingUid` 与 `excludeUid` 的约束）。运行中可通过电脑端动态切换、添加或移除目标应用，手机端原地原子热切换 `AudioRecord`，保持流号、PCM 包序号、采样帧位置及发送音量连续，不中断 SRAP 音频流；如目标应用被卸载，动态收窄列表并在清空时干净停止。两条路径都受同一 Android 用户、音轨用途及来源应用捕获策略限制，手机继续播放，受保护来源可能只产生静音数据。[Android 播放捕获](https://developer.android.com/media/platform/av-capture)
 
